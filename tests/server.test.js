@@ -170,15 +170,69 @@ jm = exec("api('25377', 'getMonth', ['2020-01', '', true])");
 ok('J redo rewrites only that month', /2020-01 마감/.test(out) && !jm.closed.rows.some(c => c[0] === '김성휘') && jm.closed.rows.some(c => c[0] === '전병훈') && cl.data.filter(x => x[0] === '2020-01').length === 2, [out, cl.data]);
 ok('J other store has its own state', props.CLOSED_31949 === props.CLOSED && !doc.getSheetByName('두왕점 월별 마감'));
 
-// ----- I. passwords / tokens per store -----
-r = exec("api('31949', 'setPassword', ['김성휘', '', 'abcd'])");
-ok('I password set in 두왕 only', r.token && doc.getSheetByName('두왕점 직원').data[1][3] && !mem.data[1][3], r);
-threw = ''; try { exec("api('31949', 'saveShift', ['', '" + day(2) + "', '김성휘', '09:00', '15:00', '', '" + mon + "', ''])"); } catch (e) { threw = e.message; }
-ok('I 두왕 now needs the token', /\[비밀번호\]/.test(threw), threw);
-r = exec("api('25377', 'saveShift', ['', '" + day(2) + "', '김성휘', '09:00', '10:00', '', '" + mon + "', ''])");
-ok('I 둘리 name still open', !!r && r.shifts.length >= 1);
-r = exec("api('31949', 'login', ['김성휘', 'abcd'])");
-ok('I login gives the token', !!r.token);
+// ----- I. each full name has one password across its store rosters -----
+const staffApi = (store, fn, args) => exec(`api(${JSON.stringify(store)}, ${JSON.stringify(fn)}, ${JSON.stringify(args)})`);
+const denied = (fn, pattern) => { try { fn(); } catch (e) { return pattern.test(e.message); } return false; };
+const bMem = doc.getSheetByName('두왕점 직원');
+const sharedName = '김성휘', aStore = '25377', bStore = '31949';
+const legacyHash = exec("pwHash_('김성휘', 'abcd')");
+bMem.data[1][3] = legacyHash;
+const legacyToken = exec("token_('김성휘', " + JSON.stringify(legacyHash) + ")");
+boot = staffApi(aStore, 'getBoot', [sharedName, legacyToken]);
+ok('I password from old 두왕 row protects 둘리 and preserves its token',
+  boot.init.meOk && boot.init.members.find(m => m.full === sharedName).hasPw);
+ok('I a password is required in both stores', [aStore, bStore].every(store =>
+  !staffApi(store, 'getInit', [sharedName, '']).meOk &&
+  denied(() => staffApi(store, 'saveShift', ['', day(2), sharedName, '09:00', '15:00', '', mon, '']), /\[비밀번호\]/)));
+ok('I a store with a blank cell cannot overwrite the existing password',
+  denied(() => staffApi(aStore, 'setPassword', [sharedName, '', 'test-change']), /\[비밀번호\]/));
+ok('I the same password works in both stores', [aStore, bStore].every(store =>
+  staffApi(store, 'login', [sharedName, 'abcd']).token === legacyToken));
+ok('I unlocking a name does not add it to another store',
+  denied(() => staffApi(aStore, 'login', ['박두왕', 'abcd']), /직원 목록에 없는/));
+
+// If old store passwords disagree, apply the same precedence regardless of the requested store.
+mem.data[1][3] = exec("pwHash_('김성휘', 'other-test')");
+const primaryToken = staffApi(aStore, 'login', [sharedName, 'other-test']).token;
+ok('I conflicting hashes use the first configured password in both stores',
+  staffApi(bStore, 'login', [sharedName, 'other-test']).token === primaryToken &&
+  !staffApi(bStore, 'getInit', [sharedName, legacyToken]).meOk);
+
+const prePasswordVersion = staffApi(aStore, 'getMonth', [mon, '']).version;
+r = staffApi(bStore, 'setPassword', [sharedName, primaryToken, 'changed-test']);
+const sharedToken = r.token;
+ok('I changing the password in 두왕 stores the same hash in both rosters',
+  !!sharedToken && sharedToken !== primaryToken && mem.data[1][3] === bMem.data[1][3] && mem.data[1][3] !== 'changed-test');
+ok('I changing the password refreshes 둘리 and invalidates the old token in both stores',
+  !!staffApi(aStore, 'getMonth', [mon, prePasswordVersion]) &&
+  [aStore, bStore].every(store => !staffApi(store, 'getInit', [sharedName, primaryToken]).meOk));
+r = staffApi(aStore, 'saveShift', ['', day(2), sharedName, '09:00', '10:00', '', mon, sharedToken]);
+ok('I token returned in 두왕 actually saves a shift in 둘리', r.shifts.some(row => row[2] === day(2) && row[3] === sharedName));
+for (let i = 0; i < 5; i++) denied(() => staffApi(i % 2 ? aStore : bStore, 'login', [sharedName, 'wrong-test']), /비밀번호/);
+ok('I failed password attempts are counted together across stores',
+  denied(() => staffApi(aStore, 'login', [sharedName, 'changed-test']), /10분 뒤/));
+const getBRange = bMem.getRange;
+bMem.getRange = function (row, column, ...rest) {
+  if (row === 2 && column === 4) throw new Error('failed to write the second roster');
+  return getBRange.call(this, row, column, ...rest);
+};
+try {
+  ok('I an interrupted removal leaves both stores password-protected',
+    denied(() => staffApi(aStore, 'setPassword', [sharedName, sharedToken, '']), /failed to write/) &&
+    [aStore, bStore].every(store => !staffApi(store, 'getInit', [sharedName, '']).meOk));
+} finally {
+  bMem.getRange = getBRange;
+}
+staffApi(aStore, 'setPassword', [sharedName, sharedToken, '']);
+ok('I removing a password clears both stores', mem.data[1][3] === '' && bMem.data[1][3] === '' &&
+  [aStore, bStore].every(store => staffApi(store, 'getInit', [sharedName, '']).meOk));
+
+const otherToken = staffApi(bStore, 'setPassword', ['박두왕', '', 'new-test']).token;
+const newRoster = staffApi(aStore, 'addMember', ['박두왕']);
+ok('I a newly added roster entry inherits the existing password', newRoster.find(m => m.full === '박두왕').hasPw &&
+  staffApi(aStore, 'getInit', ['박두왕', otherToken]).meOk && !staffApi(aStore, 'getInit', ['박두왕', '']).meOk);
+exec("withLock_(function () { writeMemberPassword_('박두왕', ''); })");
+ok('I the manager reset also clears both stores', [aStore, bStore].every(store => staffApi(store, 'getInit', ['박두왕', '']).meOk));
 
 // ----- K. backups: nightly copies every sheet into its own file; the menu helper brings them back -----
 const kst = fmt(new Date(), 'KST', 'yyyy-MM-dd'), dSlot = 'D' + new Date(kst + 'T00:00:00Z').getUTCDay();

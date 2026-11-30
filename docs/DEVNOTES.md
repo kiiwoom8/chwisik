@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-11-28 (직원별 취식 / 폐기 summed per person over all stores, like 근무 시간, with a 점포 filter; 새 요청 자동 허용: a timed switch on 접근 계정 lets new Google accounts in right after sign-in; 2026-11-26: the Android app updates itself from GitHub Releases; modern adaptive icon with a themed layer; earlier today: 근무 직접 입력 at dawn goes on yesterday; access by Google account)
+Last updated: 2026-11-30 (one staff password per full name across stores)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -87,14 +87,14 @@ Added 2026-11-16. The list is `STORES` at the top of `Code.gs`; the import code 
 |---|---|---|
 | Sheets | `폐기목록`, `직원`, `출근일지`, `월별 합계` | `<short> 폐기목록` … e.g. `두왕점 폐기목록` (`sheetName_`). Made by themselves on the store's first request (`storeSheets_`), then marked with Script Property `SHEETS_<id>`. A sheet deleted by hand is made again (empty). |
 | Script Properties | `VER`, `LIVE_AT`, `BGF_PW`, … | the same key + `_<id>`: `VER_31949`, `BGF_PW_31949` (`pget_` / `pset_` / `pdel_`) |
-| CacheService keys | — | key + `\|<id>` (`ck_`): kept BGF login, `live_running`, password tries |
-| Page localStorage | `chwisik.me`, `chwisik.tok`, `chwisik.cache` | `chwisik.me.<id>`, `chwisik.tok.<id>`, `chwisik.cache.<id>` (`chwisik.sumView`, the 월별 합계 view, `chwisik.hoursView`, the 근무 시간 view, `chwisik.eatStore`, the 직원별 table's store filter, and `chwisik.sumSort`, its table sorting, are one key each for all stores) |
+| CacheService keys | key + `\|25377` | key + `\|<id>` (`ck_`): kept BGF login, `live_running` |
+| Page localStorage | `chwisik.me`, `chwisik.cache` | `chwisik.me.<id>`, `chwisik.cache.<id>` (`chwisik.sumView`, `chwisik.hoursView`, `chwisik.eatStore`, and `chwisik.sumSort` apply across stores) |
 
-**Shared by all stores:** the spreadsheet file, `가져오기 기록` (lines of other stores start with `[두왕점]`), `PW_SALT` / `TOKEN_KEY` / `DEV_PW_HASH`, `LIVE_OFF`, `LIVE_TRIGGER`, `JEO_DIV` (a BGF-wide code), the triggers, the page and the app.
+**Shared by all stores:** the spreadsheet file, `가져오기 기록` (lines of other stores start with `[두왕점]`), staff passwords and failed attempts per full name, `PW_SALT` / `TOKEN_KEY` / `DEV_PW_HASH`, `LIVE_OFF`, `LIVE_TRIGGER`, `JEO_DIV` (a BGF-wide code), the triggers, the page and the app.
 
-**Two things cross stores: 근무 시간 and the 직원별 취식 / 폐기 totals.** The same person (same **full name**) can work in 2 or 3 stores, so the 월별 합계 tab's 근무 시간 table (owner, 2026-11-16) and 직원별 취식 / 폐기 table (owner, 2026-11-28) add up every store per person by default; each has a 모든 점포 / 지금 점포 filter. `getMonth` therefore carries the other stores' shifts and per-person totals of that month (`others`), and a store's data version includes the other stores' `SVER` (moved by 출근일지, 폐기목록 and 월별 마감 writes, not 직원), so a shift or tag saved in 두왕 reaches an open 둘리 page. Everything else (lists, 미등록 tab counts, header counts, the 월별 마감 sheet) stays per store.
+**Cross-store monthly totals.** The same person (same full name) can work in several stores. The 월별 합계 tab's 근무 시간 and 직원별 취식 / 폐기 tables add the stores together by default and offer a 모든 점포 / 지금 점포 filter. `getMonth` carries other stores' shifts and per-person totals in `others`. A store's version includes the other stores' `SVER`, which moves on shift, item, month close, and staff password writes. Adding a name only moves the version of its own store. Lists, 미등록 counts, header counts and 월별 마감 are per store.
 
-**Page.** The title is the store name; with 2+ stores it is a button that opens `점포 바꾸기`. A phone that never chose (and has no name remembered from before stores) is asked `어느 점포인가요?` once. The list puts the store the phone is on first, the others in 가나다 order (first time: plain 가나다, so 두왕점 before 둘리점; owner 2026-11-28: no store should look preferred). Switching keeps a separate name / password token / cached list per store; the name used in the store you came from is taken over when that name is on the new store's 직원 list (a name with a password asks for it).
+**Page.** The title is the store name; with 2+ stores it is a button that opens `점포 바꾸기`. A phone that never chose (and has no name remembered from before stores) is asked `어느 점포인가요?` once. The list puts the current store first and the others in 가나다 order (first time: 가나다 order, so 두왕점 before 둘리점). Each store has its own remembered name and cached list. With no remembered name at the destination, the page carries over the current name if it is on that store's roster. A verified password token follows the name between stores on that device.
 
 ### Adding a CU store
 
@@ -186,7 +186,7 @@ Rules (server-side): from the page a worker can only edit or delete their own ro
 - Live data on 2026-11-15: the 07:30 weekday handover (전병훈 07:30 while 김성휘's night shift runs to 08:00) overlapped 32 of 32 times → kept; every other handover (12:30, 13:00, 22:00, …) met → trimmed.
 
 ### 직원
-A = full name, B = first name for 폐기 (auto: drops a 1-char surname, or a 2-char one such as 남궁/황보/제갈/선우), C = memo ("웹에서 추가" when a worker added themself), D = 비밀번호(암호): salted SHA-256 hash of the worker's password, or empty = no password. Never the password itself. Clearing D removes the password.
+A = full name, B = first name for 폐기 (auto: drops a 1-char surname, or a 2-char one such as 남궁/황보/제갈/선우), C = memo ("웹에서 추가" when a worker added themself), D = 비밀번호(암호): salted SHA-256 hash. A matching name in another store can supply the hash when D is empty. Use **직원 비밀번호 지우기** to clear it across all rosters.
 
 ### 월별 합계
 A QUERY over 폐기목록 grouped by 월, 구분, 직원, 등록이름, with count, quantity, 원가, 매가 totals. Rebuilt by `setup()`. 저회전 rows are counted under their 구분 `취식` / `폐기` like other rows (untagged 저회전 rows have no 구분, so they are not counted).
@@ -340,12 +340,12 @@ google account. one the account is allowed, always allow the account".
 - History: until 2026-11-25 an 8-sign 접근 코드 (`ACCESS_CODE`, `redeem`, invite link `#code=`) and a per-build APK key
   (`AppKeys.gs`, `redeemApp`, `APP_ACCESS_OFF`); all removed. Those Script Properties can be deleted.
 
-## Passwords (optional, per name)
+## Staff passwords across stores
 
-- A worker can make, change or remove a password from the page (나: … **비밀번호**). 4–30 characters. No password is fine; the name then works for anyone.
-- Choosing a name that has a password (🔒) asks for it once per phone. The server returns a token (HMAC of name + hash with `TOKEN_KEY`), kept in localStorage (`chwisik.tok`). Every write sends it: `setTag`, `saveShift`, `deleteShift`, `setPassword`. Changing the password changes the token, so other phones must enter the new one.
-- 5 wrong tries for a name → that name is locked for 10 min (CacheService).
-- **Developer bypass**: menu **개발자 비밀번호 설정** stores `DEV_PW_HASH`. Typing that password in any name's password box unlocks that name. Menu **직원 비밀번호 지우기** removes one worker's password.
+- A worker can make, change or remove a password from **비밀번호**. It applies to that exact full name in every store whose roster includes it. Passwords are optional and use 4–30 characters. A name without a password can be used by any approved Google account.
+- Existing hashes keep working without a migration. If the same full name already has different hashes, the first active store with a saved hash in `STORES` supplies the password for every store. A password change or reset updates all matching rows under the script lock. Adding the same name to a new roster inherits the current password.
+- The server returns the same HMAC token for the name in every store. The device keeps it in localStorage under `chwisik.staffToken.<full name>`. On upgrade the page validates a token from the current store's old `chwisik.tok[.<id>]` map before saving it for all stores. A password change invalidates the previous token. The server checks the token and store membership for `setTag`, `saveShift`, `deleteShift`, and `setPassword`.
+- The five-attempt, ten-minute login limit is shared across stores per full name. The **개발자 비밀번호 설정** menu stores the developer bypass as `DEV_PW_HASH`. The **직원 비밀번호 지우기** menu clears the worker's password from every store by full name.
 
 ## Spreadsheet menu: 취식 관리
 
@@ -359,7 +359,7 @@ google account. one the account is allowed, always allow the account".
 - **실시간 가져오기 켜기 / 끄기**: the 5-min trigger and the on-open refresh, for all stores. 끄기 sets `LIVE_OFF=1`; the nightly import keeps running.
 - **지금 백업하기**: copies everything into the `직접` backup file now (`menuBackupNow`); the alert gives the file's link.
 - **백업에서 되살리기**: lists the backups (newest first), asks which one and which sheets (empty = all, or names with commas), confirms, then restores (`menuRestore` → `restoreFrom_`). See *Backups*.
-- **개발자 비밀번호 설정** (all stores), **직원 비밀번호 지우기** (asks which store): see *Passwords*.
+- **개발자 비밀번호 설정**, **직원 비밀번호 지우기** (all stores by full name): see *Staff passwords across stores*.
 - **접근 계정 (허용 · 끊기)**, **모든 폰 다시 로그인하게 하기**: see *Access (Google 계정)*.
 
 ## Backups (since 2026-11-20)

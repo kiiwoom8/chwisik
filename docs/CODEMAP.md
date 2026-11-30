@@ -48,7 +48,7 @@ Naming rule in Code.gs: a name ending in `_` is private. **Any other top-level f
 - `storeSheets_(st, redo)` — one store's four sheets; makes what is missing (every request of a non-first store, cheap: `SHEETS_<id>` mark), `redo` also rewrites headers / formats / the 월별 합계 QUERY.
 - `onOpen()` — builds the 취식 관리 menu: one password item per store with an adapter, then the shared items.
 - `askStores_(ui, list, all)` — menu prompt "which store?" (skipped when there is one).
-- `menuLiveNow` (every importing store), `menuJeoBackfill` (first store), `menuLiveOn`, `menuLiveOff`, `menuSetPassword` / `menuSetPassword2` / `menuSetPassword3` → `menuSetPasswordFor_(ui, st)`, `menuImportRange` (asks the store), `menuReclose` (asks the store and month → `closeMonth_`), `menuSetDevPw`, `menuClearMemberPw` (asks the store) — menu handlers; each calls `SpreadsheetApp.getUi()` first so web callers fail.
+- `menuLiveNow` (every importing store), `menuJeoBackfill` (first store), `menuLiveOn`, `menuLiveOff`, `menuSetPassword` / `menuSetPassword2` / `menuSetPassword3` → `menuSetPasswordFor_(ui, st)`, `menuImportRange` (asks the store), `menuReclose` (asks the store and month → `closeMonth_`), `menuSetDevPw`, `menuClearMemberPw` (clears every matching full name) — each menu handler calls `SpreadsheetApp.getUi()` first to restrict it to the sheet.
 - `installNightlyTrigger()` (admin), `installLiveTrigger_()`, `removeLiveTrigger_()` — trigger management.
 - `liveTick(e)` — 5-min trigger: `autoOutAll_` for every store, `closeAll_()`, then `liveGate_` for the one store read longest ago.
 - `onEdit(e)` — simple trigger: a hand edit of a store's 폐기목록 / 직원 / 출근일지 / 월별 마감 moves that store's `VER` (and `SVER` for all but 직원).
@@ -101,17 +101,17 @@ liveTick(e) ── one store ──┘                                          
 - `api(store, fn, args)` (public) — the same for the `/exec` page (`google.script.run.api`). **A new public function the page should use must be added to `apiFns_()`** (both entries read it).
 - `getBoot(me, token)` (public) — `getInit` + `getMonth(newest, '')` in one call; the page's first call.
 - `getPage(knownHash)` (public) — `Index.html` source + MD5 hash for the app's self-update; `null` when unchanged.
-- `bumpVersion_(shared)` — flushes the sheet, then sets the store's `VER` (and `SVER` when `shared`: 출근일지, 폐기목록 or 월별 마감 changed, i.e. what other stores show). `version_()` — `VER` + the other stores' `SVER`. `nextVer_(st)` — a version newer than the current one (clock, or +1).
+- `bumpVersion_(shared)` flushes sheet writes, then updates `VER` and, for cross-store changes, `SVER`. Shared changes include 출근일지, 폐기목록, 월별 마감 and staff passwords. `version_()` combines the cache format prefix, `VER` and the other stores' `SVER`. `nextVer_(st)` returns a newer version.
 - `bigPut_(key, obj, sec)` / `bigGet_(key)` — a big value in CacheService, in pieces.
-- Members: `memberRows_()`, `members_()` (public shape `{full, short, hasPw}`), `memberRow_(full)` (throws if unknown), `shortName_(full)`, `addMember(full)` (public; sanitizes, appends).
-- Passwords: `secret_(name)`, `b64_`, `pwHash_(full, pw)`, `devHash_(pw)`, `token_(m)`, `authMember_(full, token)` (the auth check every write uses), `login(full, pw)` (public, rate-limited), `setPassword(full, token, newPw)` (public).
+- `memberRows_(st)` reads a store's roster once per execution. `memberRow_(full)` requires membership at the current store. `members_()` lists its members with `{full, short, hasPw}`. `addMember(full)` sanitizes and appends a name using `shortName_`.
+- `memberPasswords_()` resolves the effective hash per full name from active rosters. `authMember_(full, token)` checks the current roster and the shared token. `login(full, pw)` shares the rate limit across stores. `setPassword(full, token, newPw)` authorizes inside the script lock and calls `writeMemberPassword_` to update matching rows. `pwHash_`, `devHash_`, and `token_(full, hash)` use `secret_` and `b64_`.
 - `withLock_(fn)` — script lock wrapper (15 s).
 - `getInit(me, token)` / `getInitData_()` — boot payload (months list kept in the cache per version; adds `store`, `stores` = `storesInfo_()`).
 - `getMonth(month, knownVersion, fresh)` — the kept answer if there is one (not when `fresh`); else `monthLines_(month)`, `readClose_(month)` (only when `month <= CLOSED`), shifts/usual/members/`others`, and keeps it.
 - `monthLines_(month)` — reads all of 폐기목록 once, runs `cancelMatch_`, returns `{rows, cancels}` for the month (row index 13 = src, cancel index 6 = src).
 - 월별 마감 (section `월별 마감`): `closeTarget_()` (newest month due: last month from the 2nd on), `closeAll_()` (every store, errors swallowed; nightly + liveTick), `closeDue_()` (this store: months ≤ target with lines and no 마감 rows → `closeMonth_`; sets `CLOSED`), `monthTotals_(rows)` (per person 폐기/취식 수량·원가 + 미등록, same rules as the page), `closeMonth_(month)` (lock; rewrites that month's rows, bumps the version), `closeSheet_()` (makes the sheet), `closeRows_()`, `readClose_(month)` (→ `closed` for the page).
 - `otherShifts_(month)` — the other stores' shifts and `eat` totals of the month, for 근무 시간 and 직원별 취식 across stores. `storeEat_(month)` — this store's per-person totals (`readClose_` when closed, else `monthTotals_(monthLines_)`), cached per `SVER`.
-- `memberRows_()` reads 직원 once per execution (`MEM_`; cleared on every write and inside every lock).
+- `MEM_` caches roster rows per store within the execution. Writes and script locks clear it.
 - `cancelMatch_(vals, nums)` — BGF cancel pairing; product key = `src|상품코드-or-품명`. Returns `{neg, left}`.
 - `setTag(rowHint, key, type, memberFull, month, note, me, token)` — the only writer of columns M–R. Checks: valid type, `authMember_`, own name only, row found by hint or key, row not owned by someone else (저회전 rows take 취식 or 폐기). Then writes and returns `getMonth`.
 
@@ -143,7 +143,7 @@ CSS: tokens on `:root` with a dark-mode override; `.row.t-eat` / `.t-void` / `.t
 
 ### State
 
-`S = { store, stores, months, month, version, rows, cancels, shifts, others, usual, members, me, view, who, q, busy, live, refreshing, online, ready, failed, pend }`. `S.store` persists in `chwisik.store` (the store list in `chwisik.stores`); `S.me`, tokens and the kept month persist per store through `K(name)`: `chwisik.me` for the first store (`LEGACY_STORE`), `chwisik.me.<id>` for others. `MONTHS` = months seen this session. Constants: `POLL_MS` 5 s, `LIVE_MS` 1 min, `GRACE_MIN` 30, `OPEN_MAX_MIN` 16 h, `GAP_MIN` 15, `OFFSHIFT`, `JEO`.
+`S = { store, stores, months, month, version, rows, cancels, shifts, others, usual, members, me, view, who, q, busy, live, refreshing, online, ready, failed, pend }`. The selected store lives in `chwisik.store` and the list in `chwisik.stores`. `K(name)` scopes the selected staff name and cached month per store. `tokenKey(name)` reads the shared token for that full name across stores. `MONTHS` tracks months seen this session. Polling is every 5 seconds and live refresh every minute.
 
 Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mamt, type, memberFull, who, date, note, src]`.
 

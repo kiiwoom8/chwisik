@@ -541,7 +541,7 @@ body.gated { overflow: hidden; }
   var JEO = "저회전";          // 저회전상품철수 줄 (row[13]): 취식 / 폐기 둘 다 가능, 등록 안 해도 됨
   var GAP_MIN = 15;            // 지난 날 근무 기록 사이 이보다 긴 빈 시간은 경고 (가게는 24시간 기준)
   var DOW = ["일", "월", "화", "수", "목", "금", "토"];
-  /* 점포: the phone remembers one store (chwisik.store). Each store has its own name / token / cache keys:
+  /* 점포: the phone remembers one store (chwisik.store). Each store has its own name / cache keys:
      "chwisik.me.<id>"; the first store (LEGACY_STORE) keeps the old keys without a store part ("chwisik.me"),
      so phones from before stores existed carry on as that store. "" = no store chosen on this phone yet. */
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
@@ -575,15 +575,22 @@ body.gated { overflow: hidden; }
   function sid() { return S.store || LEGACY_STORE; }
   function K(k) { return "chwisik." + k + (sid() === LEGACY_STORE ? "" : "." + sid()); }
   function curStore() { for (var i = 0; i < S.stores.length; i++) if (S.stores[i].id === sid()) return S.stores[i]; return null; }
-  var TOK = {};
-  /** The name and tokens this phone remembers for the current store. */
+  var oldTokens = {}, sessionTokens = Object.create(null);
+  function tokenKey(name) { return "chwisik.staffToken." + name; }
+  /** Load the remembered name and the old per-store token map for upgrades. */
   function loadIdentity() {
     S.me = lsGet(K("me")) || "";
-    try { TOK = JSON.parse(lsGet(K("tok")) || "{}") || {}; } catch (e) { TOK = {}; }
+    try { oldTokens = JSON.parse(lsGet(K("tok")) || "{}") || {}; } catch (e) { oldTokens = {}; }
   }
   loadIdentity();
-  function tok(name) { return TOK[name || S.me] || ""; }
-  function setTok(name, t) { if (t) TOK[name] = t; else delete TOK[name]; lsSet(K("tok"), JSON.stringify(TOK)); }
+  function tok(name) {
+    name = name || S.me;
+    var saved = lsGet(tokenKey(name));
+    if (saved !== null) return saved;
+    if (name in sessionTokens) return sessionTokens[name];
+    return typeof oldTokens[name] === "string" ? oldTokens[name] : "";
+  }
+  function setTok(name, t) { sessionTokens[name] = t; lsSet(tokenKey(name), t); }
   function isAuthErr(e) { return String((e && e.message) || "").indexOf("[비밀번호]") >= 0; }
 
   /* App mode (app/ loader sets window.CHWISIK_API = the /exec URL): JSON over fetch, no Google page.
@@ -2125,7 +2132,7 @@ body.gated { overflow: hidden; }
   function closeStores() { if (!$("storeSheet").getAttribute("data-must")) $("storeSheet").hidden = true; }
   $("storeBtn").addEventListener("click", function () { if (S.stores.length > 1) openStores(false); });
   $("storeSheet").addEventListener("click", function (e) { if (e.target === this) closeStores(); });
-  /** Switch this phone to another store: its own name / tokens / cache, then a fresh start from the server. */
+  /** Switch stores, keeping the phone's staff tokens and loading the store's own name and cache. */
   function setStore(id) {
     var same = id === sid(), had = !!lsGet(K_STORE);
     lsSet(K_STORE, id);
@@ -2169,8 +2176,7 @@ body.gated { overflow: hidden; }
     var login = mode === "login";
     $("pwTitle").textContent = login ? m.full + " 님 비밀번호" : m.hasPw ? "비밀번호 바꾸기" : "비밀번호 만들기";
     $("pwText").textContent = login ? "이 이름은 비밀번호가 있어요. 잊었으면 점장님께 말해 주세요."
-      : m.hasPw ? "새 비밀번호를 적거나, 비밀번호 없이 쓰려면 [없애기]를 눌러요."
-      : "다른 사람이 내 이름으로 등록하지 못하게 비밀번호를 만들 수 있어요. 없어도 괜찮아요. (4자 이상)";
+      : "같은 이름으로 등록된 모든 점포에서 이 비밀번호를 써요. (4자 이상)";
     $("pwInput").value = ""; $("pwInput").autocomplete = login ? "current-password" : "new-password";
     $("pwInput").placeholder = login ? "비밀번호" : "새 비밀번호 (4자 이상)";
     $("pwRemove").hidden = login || !m.hasPw;
@@ -2181,13 +2187,14 @@ body.gated { overflow: hidden; }
   }
   function closePw() { $("pwSheet").hidden = true; }
   function savePw(newPw) {
+    var name = PW.name;
     $("pwOk").disabled = true;
-    run("setPassword", PW.name, tok(PW.name), newPw).then(function (res) {
-      setTok(PW.name, res.token); S.members = res.members; closePw(); render();
+    run("setPassword", name, tok(name), newPw).then(function (res) {
+      setTok(name, res.token); S.members = res.members; closePw(); render();
       snack(newPw ? "비밀번호를 저장했어요." : "비밀번호를 없앴어요.");
     }, function (e) {
       $("pwOk").disabled = false;
-      if (isAuthErr(e)) { openPw("login", PW.name); }
+      if (isAuthErr(e)) { openPw("login", name); }
       snack(errMsg(e));
     });
   }
@@ -2206,7 +2213,7 @@ body.gated { overflow: hidden; }
     }, function (err) { $("pwOk").disabled = false; snack(errMsg(err)); });
   });
   $("pwRemove").addEventListener("click", function () {
-    confirmBox("비밀번호를 없앨까요?", "없애면 누구나 이 이름으로 등록할 수 있어요.", "없애기", true, function () { savePw(""); });
+    confirmBox("비밀번호를 없앨까요?", "없애면 모든 점포에서 누구나 이 이름으로 등록할 수 있어요.", "없애기", true, function () { savePw(""); });
   });
   $("pwCancel").addEventListener("click", closePw);
   $("pwSheet").addEventListener("click", function (e) { if (e.target === this) closePw(); });
@@ -2412,7 +2419,8 @@ body.gated { overflow: hidden; }
     S.failed = false;
     if (!S.ready) render();
     pend(1);
-    run("getBoot", S.me, tok()).then(function (res) {
+    var name = S.me || carryMe, token = tok(name);
+    run("getBoot", name, token).then(function (res) {
       pend(-1);
       if (seq !== bootSeq) return;
       bootTries = 0;
@@ -2424,7 +2432,12 @@ body.gated { overflow: hidden; }
       setOnline(true); status("");
       if (res.month) take(res.month, true);
       if (!S.ready) { S.ready = true; render(); arrive(); }
-      afterBoot(init);
+      var checked = memberOf(name);
+      if (checked && checked.hasPw && tok(name) === token) {
+        if (init.meOk === false) setTok(name, "");
+        else if (token && lsGet(tokenKey(name)) === null) setTok(name, token);
+      }
+      afterBoot(init, name);
       if (started) return;
       started = true;
       setInterval(function () { if (!document.hidden && S.month) load(false); }, POLL_MS);
@@ -2448,20 +2461,20 @@ body.gated { overflow: hidden; }
     });
   }
   /** After the server answered: store first (a new phone with 2+ stores), then the name, then its password. */
-  function afterBoot(init) {
+  function afterBoot(init, checkedName) {
     if (!lsGet(K_STORE)) {
       // 점포가 하나뿐이거나, 점포가 생기기 전부터 쓰던 폰(이름이 기억돼 있음)은 묻지 않고 지금 점포로
       if (S.stores.length < 2 || lsGet("chwisik.me")) lsSet(K_STORE, sid());
       else { openStores(true); return; }
     }
     S.store = lsGet(K_STORE) || S.store;
+    var carried = memberOf(carryMe); carryMe = "";
     if (!memberOf(S.me)) {
-      var c = memberOf(carryMe); carryMe = "";
-      if (c && c.hasPw && !tok(c.full)) openPw("login", c.full);
-      else if (c) { choose(c.full); snack(c.full + " 님으로 볼게요."); }
+      if (carried && carried.hasPw && (carried.full !== checkedName || !tok(carried.full))) openPw("login", carried.full);
+      else if (carried) { choose(carried.full); snack(carried.full + " 님으로 볼게요."); }
       else openPicker();
     }
-    else if (init && init.meOk === false) { setTok(S.me, ""); openPw("login", S.me); }
+    else if (init && init.meOk === false && !tok(S.me)) openPw("login", S.me);
   }
   $("failRetry").addEventListener("click", function () { bootTries = 0; boot(); });
   window.addEventListener("online", function () {

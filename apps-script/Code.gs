@@ -18,7 +18,7 @@ var BASE = 'https://store.bgfretail.com';
 
 /* ======================= 점포 (multi-store) =======================
  * One entry per store. Every store has its own sheets, Script Properties and cache keys; nothing is shared
- * but 가져오기 기록, the password salt / token key and the developer password.
+ * but 가져오기 기록 and staff passwords (same full name), including the salt / token key and the developer password.
  *   id      what the page sends (and the BGF 점포코드 for a CU store). Never change it once used.
  *   chain   which 전산 the lines come from: a key of CHAINS (the import adapter).
  *   on      false = defined but hidden (not in the page, no sheets, no import).
@@ -1407,7 +1407,7 @@ function getPage(knownHash) {
  * Data version of the current store: VER changes on every write / import (the page polls with it, and the
  * month cache is keyed by it). Sheet writes are flushed BEFORE the new version is set, so anyone who sees
  * the new version reads the new data (and never caches the old data under the new version).
- * SVER = the same for what other stores show too (출근일지, 폐기목록, 월별 마감; not 직원): other stores add it
+ * SVER = the same for what other stores show too (출근일지, 폐기목록, 월별 마감 and staff passwords): other stores add it
  * to their version, because a month's answer carries every store's shifts and 취식 / 폐기 totals
  * (근무 시간 and 직원별 취식 are summed per person across stores). shared = true for those writes.
  */
@@ -1422,7 +1422,7 @@ function bumpVersion_(shared) {
 /** A version newer than the store's current one (the clock, or +1 when two changes fall in the same millisecond). */
 function nextVer_(st) { return String(Math.max(Date.now(), Number(pget_('VER', st) || 0) + 1)); }
 function version_() {
-  var cur = store_(), v = pget_('VER') || '0';
+  var cur = store_(), v = 'pw1.' + (pget_('VER') || '0');   // old cached months have per-store password flags
   onStores_().forEach(function (st) { if (st !== cur) v += '.' + (pget_('SVER', st) || '0'); });
   return v;
 }
@@ -1456,23 +1456,35 @@ var PW_HEADER = '비밀번호(암호)';
 var AUTH_TAG = '[비밀번호]';
 
 var MEM_ = {};   // 직원 rows read in this execution, per store (cleared on every write and inside every lock)
-function memberRows_() {
-  var id = store_().id;
+function memberRows_(st) {
+  var id = (st || store_()).id;
   if (MEM_[id]) return MEM_[id];
-  var sh = sheet_(SH_MEMBERS);
-  var n = sh.getLastRow() - 1;
+  // A cross-store read can run inside the script lock. Skip a missing roster without running store setup here.
+  var sh = st ? doc_().getSheetByName(sheetName_(SH_MEMBERS, st)) : sheet_(SH_MEMBERS);
+  var n = sh ? sh.getLastRow() - 1 : 0;
   if (n < 1) return (MEM_[id] = []);
   return (MEM_[id] = sh.getRange(2, 1, n, 4).getDisplayValues().map(function (r, i) {
     var full = String(r[0]).trim();
     return { row: i + 2, full: full, short: String(r[1]).trim() || shortName_(full), pw: String(r[3]).trim() };
   }).filter(function (m) { return m.full; }));
 }
+/** First existing password in configured store order wins if the old per-store passwords differ. */
+function memberPasswords_() {
+  var passwords = Object.create(null);
+  onStores_().forEach(function (st) {
+    memberRows_(st).forEach(function (m) {
+      if (m.pw && !passwords[m.full]) passwords[m.full] = m.pw;
+    });
+  });
+  return passwords;
+}
 function members_() {
-  return memberRows_().map(function (m) { return { full: m.full, short: m.short, hasPw: !!m.pw }; });
+  var rows = memberRows_(), passwords = memberPasswords_();
+  return rows.map(function (m) { return { full: m.full, short: m.short, hasPw: !!passwords[m.full] }; });
 }
 function memberRow_(full) {
   var m = null;
-  memberRows_().forEach(function (x) { if (x.full === full) m = x; });
+  memberRows_(store_()).forEach(function (x) { if (x.full === full) m = x; });
   if (!m) throw new Error('직원 목록에 없는 이름이에요. 이름을 다시 골라 주세요.');
   return m;
 }
@@ -1496,51 +1508,85 @@ function devHash_(pw) {
   return b64_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, secret_('PW_SALT') + '|개발자|' + pw, Utilities.Charset.UTF_8));
 }
 /** Changes whenever the member's password changes, so old phones must log in again. */
-function token_(m) {
-  return m.pw ? b64_(Utilities.computeHmacSha256Signature(m.full + '|' + m.pw, secret_('TOKEN_KEY'))).slice(0, 32) : '';
+function token_(full, hash) {
+  return hash ? b64_(Utilities.computeHmacSha256Signature(full + '|' + hash, secret_('TOKEN_KEY'))).slice(0, 32) : '';
 }
 /** The acting worker. Throws AUTH_TAG error when their password is set and the token is missing or old. */
 function authMember_(full, token) {
   var m = memberRow_(full);
-  if (m.pw && String(token || '') !== token_(m)) throw new Error(AUTH_TAG + ' ' + m.full + ' 님 비밀번호를 다시 입력해 주세요.');
+  var hash = memberPasswords_()[m.full];
+  if (hash && String(token || '') !== token_(m.full, hash)) throw new Error(AUTH_TAG + ' ' + m.full + ' 님 비밀번호를 다시 입력해 주세요.');
   return { full: m.full, short: m.short };
 }
 
 /** Password check. The developer password (Script Property DEV_PW_HASH) opens any name. */
 function login(full, pw) {
   access_();
-  var m = memberRow_(full);
-  if (!m.pw) return { token: '' };
   pw = String(pw || '');
-  var cache = CacheService.getScriptCache();
-  var ck = ck_('pwfail_' + b64_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, m.full, Utilities.Charset.UTF_8)));
-  var fails = Number(cache.get(ck) || 0);
-  if (fails >= 5) throw new Error('비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 해 주세요.');
-  var dev = gget_('DEV_PW_HASH');
-  if (pw && (pwHash_(m.full, pw) === m.pw || (dev && devHash_(pw) === dev))) {
-    cache.remove(ck);
-    return { token: token_(m) };
+  return withLock_(function () {
+    var m = memberRow_(full);
+    var hash = memberPasswords_()[m.full];
+    if (!hash) return { token: '' };
+    var cache = CacheService.getScriptCache();
+    var ck = 'pwfail_' + b64_(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, m.full, Utilities.Charset.UTF_8));
+    var fails = Number(cache.get(ck) || 0);
+    if (fails >= 5) throw new Error('비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 해 주세요.');
+    var dev = gget_('DEV_PW_HASH');
+    if (pw && (pwHash_(m.full, pw) === hash || (dev && devHash_(pw) === dev))) {
+      cache.remove(ck);
+      return { token: token_(m.full, hash) };
+    }
+    cache.put(ck, String(fails + 1), 600);
+    var left = 5 - fails - 1;
+    if (left <= 0) throw new Error('비밀번호를 5번 틀려서 10분 동안 이 이름을 쓸 수 없어요.');
+    throw new Error('비밀번호가 맞지 않아요.' + (left <= 2 ? ' (' + left + '번 남음)' : ''));
+  });
+}
+
+/** Under withLock_: update matching rows only. Keep one effective hash even if a sheet write fails. */
+function writeMemberPassword_(full, hash) {
+  var matches = [];
+  STORES.forEach(function (st) {
+    memberRows_(st).forEach(function (m) {
+      if (m.full === full) matches.push({ store: st, member: m });
+    });
+  });
+  var primary = matches.find(function (x) { return x.store.on && x.member.pw; })
+    || matches.find(function (x) { return x.store.on; });
+  if (!primary) throw new Error('직원 목록에 없는 이름이에요. 이름을 다시 골라 주세요.');
+  var changed = matches.filter(function (x) { return x.member.pw !== hash; });
+  if (!changed.length) return;
+  function write(x) {
+    var sh = sheet_(SH_MEMBERS, x.store);
+    if (sh.getRange(1, MC.PW).getDisplayValue() !== PW_HEADER) sh.getRange(1, MC.PW).setValue(PW_HEADER).setFontWeight('bold');
+    sh.getRange(x.member.row, MC.PW).setNumberFormat('@').setValue(hash);
   }
-  cache.put(ck, String(fails + 1), 600);
-  var left = 5 - fails - 1;
-  if (left <= 0) throw new Error('비밀번호를 5번 틀려서 10분 동안 이 이름을 쓸 수 없어요.');
-  throw new Error('비밀번호가 맞지 않아요.' + (left <= 2 ? ' (' + left + '번 남음)' : ''));
+  try {
+    // Set the effective hash first. When removing it, clear all the fallbacks before clearing it.
+    if (hash && primary.member.pw !== hash) {
+      write(primary);
+      SpreadsheetApp.flush();
+    }
+    changed.forEach(function (x) { if (x !== primary) write(x); });
+    if (!hash && primary.member.pw) {
+      SpreadsheetApp.flush();
+      write(primary);
+    }
+  } finally {
+    bumpVersion_(true);
+  }
 }
 
 /** Set, change or remove ('') your own password. Needs your current token when one is set. */
 function setPassword(full, token, newPw) {
   access_();
-  authMember_(full, token);
   newPw = String(newPw || '');
   if (newPw && (newPw.length < 4 || newPw.length > 30)) throw new Error('비밀번호는 4~30자로 해 주세요.');
   return withLock_(function () {
-    var sh = sheet_(SH_MEMBERS);
-    var m = memberRow_(full);
-    if (sh.getRange(1, MC.PW).getDisplayValue() !== PW_HEADER) sh.getRange(1, MC.PW).setValue(PW_HEADER).setFontWeight('bold');
-    m.pw = newPw ? pwHash_(m.full, newPw) : '';
-    sh.getRange(m.row, MC.PW).setNumberFormat('@').setValue(m.pw);
-    bumpVersion_();
-    return { token: token_(m), members: members_() };
+    var m = authMember_(full, token);
+    var hash = newPw ? pwHash_(m.full, newPw) : '';
+    writeMemberPassword_(m.full, hash);
+    return { token: token_(m.full, hash), members: members_() };
   });
 }
 
@@ -1554,18 +1600,12 @@ function menuSetDevPw() {
 }
 function menuClearMemberPw() {
   var ui = SpreadsheetApp.getUi();
-  var sts = askStores_(ui, onStores_(), false);
-  if (!sts || !sts.length) return;
-  var r = ui.prompt('직원 비밀번호 지우기 · ' + sts[0].name, '비밀번호를 지울 직원의 전체 이름 (예: 김성휘)', ui.ButtonSet.OK_CANCEL);
+  var r = ui.prompt('직원 비밀번호 지우기', '모든 점포에서 비밀번호를 지울 직원의 전체 이름을 입력하세요.', ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return;
   try {
-    var name = inStore_(sts[0], function () {
-      var m = memberRow_(r.getResponseText().trim());
-      sheet_(SH_MEMBERS).getRange(m.row, MC.PW).setValue('');
-      bumpVersion_();
-      return m.full;
-    });
-    ui.alert(name + ' 님 비밀번호를 지웠어요. 이제 비밀번호 없이 쓸 수 있어요.');
+    var name = r.getResponseText().trim();
+    withLock_(function () { writeMemberPassword_(name, ''); });
+    ui.alert(name + ' 님 비밀번호를 모든 점포에서 지웠어요.');
   } catch (e) { ui.alert(e.message); }
 }
 function shortName_(full) {
@@ -1585,6 +1625,7 @@ function withLock_(fn) {
 /** me/token: the name this phone remembers; meOk = false means it must enter the password again. */
 function getInit(me, token) {
   access_();
+  memberRows_();   // recreate a missing current-store roster outside the script lock
   var meOk = true;
   if (me) { try { authMember_(me, token); } catch (e) { meOk = String(e.message).indexOf(AUTH_TAG) < 0; } }
   var out = getInitData_();
@@ -1855,11 +1896,11 @@ function cancelMatch_(vals, nums) {
 function setTag(rowHint, key, type, memberFull, month, note, me, token) {
   access_();
   if (['취식', '폐기', ''].indexOf(type) < 0) throw new Error('bad type');
-  var actor = authMember_(me || memberFull, token);
-  if (type && memberFull && memberFull !== actor.full) throw new Error('다른 직원 이름으로는 등록할 수 없어요.');
-  var mem = type ? actor : null;
+  var actor;
   note = type === '폐기' && note === OFFSHIFT_NOTE ? OFFSHIFT_NOTE : '';
   withLock_(function () {
+    actor = authMember_(me || memberFull, token);
+    if (type && memberFull && memberFull !== actor.full) throw new Error('다른 직원 이름으로는 등록할 수 없어요.');
     var sh = sheet_(SH_ITEMS);
     var row = Number(rowHint);
     if (!(row >= 2 && row <= sh.getLastRow() && sh.getRange(row, C.KEY).getDisplayValue() === key)) {
@@ -1871,8 +1912,8 @@ function setTag(rowHint, key, type, memberFull, month, note, me, token) {
     if (curMember && curMember !== actor.full) throw new Error(curMember + ' 님이 등록한 항목이라 바꿀 수 없어요.');
     var rng = sh.getRange(row, C.TYPE, 1, 4);
     if (type) {
-      var who = type === '취식' ? mem.full : mem.short;
-      rng.setValues([[type, who, mem.full, Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]]);
+      var who = type === '취식' ? actor.full : actor.short;
+      rng.setValues([[type, who, actor.full, Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]]);
     } else {
       rng.clearContent();
     }
@@ -2151,7 +2192,6 @@ function planTrim_(all, member, a, b, skipKey) {
 /** key '' = new. end '' = still working. */
 function saveShift(key, date, memberFull, start, end, memo, month, token) {
   access_();
-  var mem = authMember_(memberFull, token);
   date = String(date || ''); start = String(start || '').slice(0, 5); end = String(end || '').slice(0, 5);
   memo = String(memo || '').replace(/^[=+\-@]+/, '').trim().slice(0, 40);
   if (!/^\d{4}-\d\d-\d\d$/.test(date)) throw new Error('날짜를 골라 주세요.');
@@ -2169,6 +2209,7 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
   if (!end && a > nowM + SLOT_MIN / 2) throw new Error('퇴근을 비워 두려면 출근 시간이 지금보다 앞이어야 해요.');
   var trimmed = [], closed = [];
   withLock_(function () {
+    var mem = authMember_(memberFull, token);
     var sh = shiftSheet_();
     var all = readShifts_();
     var cur = null;
@@ -2198,7 +2239,7 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
     writeShift_(sh, cur ? cur.row : sh.getLastRow() + 1, s);
     bumpVersion_(true);
   });
-  noteActor_(mem.full);
+  noteActor_(memberFull);
   var res = getMonth(month || '', '');
   if (res && trimmed.length) res.trimmed = trimmed.map(function (t) { return [t.member, t.end]; });
   if (res && closed.length) res.closed = closed.map(function (t) { return [t.member, t.end]; });
@@ -2207,8 +2248,8 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
 
 function deleteShift(key, memberFull, month, token) {
   access_();
-  var mem = authMember_(memberFull, token);
   withLock_(function () {
+    var mem = authMember_(memberFull, token);
     var sh = shiftSheet_();
     var cur = null;
     readShifts_().forEach(function (s) { if (s.key === key) cur = s; });
@@ -2217,7 +2258,7 @@ function deleteShift(key, memberFull, month, token) {
     sh.deleteRow(cur.row);
     bumpVersion_(true);
   });
-  noteActor_(mem.full);
+  noteActor_(memberFull);
   return getMonth(month || '', '');
 }
 
@@ -2225,19 +2266,15 @@ function addMember(full) {
   access_();
   full = String(full || '').replace(/[=+\-@'"<>]/g, '').trim().slice(0, 10);
   if (full.length < 2) throw new Error('이름을 두 글자 이상 적어 주세요.');
-  var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
-  MEM_ = {};
-  try {
-    var exists = members_().some(function (m) { return m.full === full; });
+  var sh = sheet_(SH_MEMBERS);
+  return withLock_(function () {
+    var exists = memberRows_(store_()).some(function (m) { return m.full === full; });
     if (!exists) {
-      sheet_(SH_MEMBERS).appendRow([full, shortName_(full), '웹에서 추가']);
+      sh.appendRow([full, shortName_(full), '웹에서 추가']);
       bumpVersion_();
     }
-  } finally {
-    lock.releaseLock();
-  }
-  return members_();
+    return members_();
+  });
 }
 
 /* ======================= 백업 / 되살리기 ======================= */
