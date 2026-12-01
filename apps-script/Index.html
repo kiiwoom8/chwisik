@@ -400,9 +400,14 @@ body.gated { overflow: hidden; }
 .iosbar .x { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; width: 32px; height: 32px; flex: none; cursor: pointer; border-radius: 8px; }
 .iosbar .x:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (max-width: 380px) { .stamp { min-width: 46px; font-size: 13px; } .tab { font-size: 11.5px; letter-spacing: -0.03em; } }
+/* 캡처방지: the page is covered while it is not in front (DEVNOTES → Page behavior → 캡처방지) */
+.shield { position: fixed; inset: 0; z-index: 2147483647; background: var(--paper); color: var(--muted); display: grid; place-items: center; font-size: 15px; }
+.shield[hidden] { display: none; }
+@media print { body > * { display: none !important; } body::after { content: "인쇄할 수 없어요"; } }
 </style>
 </head>
 <body>
+<div class="shield" id="shield" hidden aria-hidden="true">화면 보호 중 · 누르면 다시 보여요</div>
 <div class="pbar" id="pbar" aria-hidden="true"><i></i></div>
 <div class="gate" id="gate" hidden><div class="gcard" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
   <h2 id="gateTitle">Google 계정으로 들어가기</h2>
@@ -555,10 +560,10 @@ body.gated { overflow: hidden; }
   var K_SUMVIEW = "chwisik.sumView";   // 월별 합계 보기: "eat" (취식, default) or "all" (폐기 + 취식); per phone, all stores
   S.sumView = lsGet(K_SUMVIEW) === "all" ? "all" : "eat";
   var SUM_OPTS = { eat: "취식", all: "폐기 + 취식" };
-  var K_HOURSVIEW = "chwisik.hoursView";   // 근무 시간 표 보기: "all" (모든 점포 합계, default) or "here" (지금 점포만); per phone, all stores
-  S.hoursView = lsGet(K_HOURSVIEW) === "here" ? "here" : "all";
-  var K_EATSTORE = "chwisik.eatStore";   // 직원별 표 점포: "all" (모든 점포 합계, default) or "here" (지금 점포만); per phone, all stores
-  S.eatStore = lsGet(K_EATSTORE) === "here" ? "here" : "all";
+  var K_HOURSVIEW = "chwisik.hoursView";   // 근무 시간 표 보기: "here" (지금 점포만, default) or "all" (모든 점포 합계); per phone, all stores
+  S.hoursView = lsGet(K_HOURSVIEW) === "all" ? "all" : "here";
+  var K_EATSTORE = "chwisik.eatStore";   // 직원별 표 점포: "here" (지금 점포만, default) or "all" (모든 점포 합계); per phone, all stores
+  S.eatStore = lsGet(K_EATSTORE) === "all" ? "all" : "here";
   // 월별 합계 표 정렬: { 표 id: { h: 머리글 이름, d: "asc" | "desc" } }, 이 폰에만. 없거나 깨졌으면 표마다 기본 정렬
   var K_SUMSORT = "chwisik.sumSort";
   function sumSort() { try { var o = JSON.parse(lsGet(K_SUMSORT) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } }
@@ -1334,8 +1339,8 @@ body.gated { overflow: hidden; }
   function renderSum() {
     var box = $("sum"); box.textContent = "";
     var who = curWho(), cl = S.closed, cs = curStore(), here = cs ? cs.short : "", multi = (S.others || []).length > 0;
-    var STORE_OPTS = { all: "모든 점포", here: here || "이 점포" };
-    // 직원별 폐기 / 취식: 근무 시간처럼 같은 사람(같은 전체 이름)의 모든 점포 숫자를 합침 (기본). 지금 점포만 보기도 있음.
+    var STORE_OPTS = { here: here || "이 점포", all: "모든 점포" };
+    // 직원별 폐기 / 취식: 지금 점포 숫자만 (기본). 모든 점포를 고르면 근무 시간처럼 같은 사람(같은 전체 이름)의 모든 점포 숫자를 합침.
     // 각 점포의 마감된 달은 그 점포의 월별 마감 숫자 (서버가 보냄), 아니면 지금 줄을 더한 숫자
     var by, tot, todo, stOrder, away;
     function sumPeople() {
@@ -2398,6 +2403,28 @@ body.gated { overflow: hidden; }
     else if (!$("picker").hidden && memberOf(S.me)) $("picker").hidden = true;
   });
   document.addEventListener("visibilitychange", function () { if (!document.hidden && S.month) { load(false); refreshLive(); } });
+
+  /* ---------- 캡처방지 ---------- */
+  // The Android app blocks screenshots and screen recording itself (FLAG_SECURE in MainActivity.java).
+  // A web page can't block a phone's screenshot; it covers the page while it is not in front
+  // (app switcher, another app, and on a computer the capture tool taking focus), wipes the clipboard
+  // after PrintScreen, and prints blank.
+  (function () {
+    var sh = $("shield"), desk = window.matchMedia && matchMedia("(pointer: fine)").matches;
+    function cover(on) { sh.hidden = !on; }
+    document.addEventListener("visibilitychange", function () { cover(document.hidden); });
+    window.addEventListener("pagehide", function () { cover(true); });
+    window.addEventListener("pageshow", function () { cover(document.hidden); });
+    if (desk) {
+      window.addEventListener("blur", function () { cover(true); });
+      window.addEventListener("focus", function () { cover(false); });
+    }
+    sh.addEventListener("pointerdown", function () { cover(false); });
+    document.addEventListener("keyup", function (e) {
+      if (e.key !== "PrintScreen") return;
+      try { navigator.clipboard.writeText("").catch(function () {}); } catch (x) {}
+    });
+  })();
 
   /* ---------- app self-update (Android / installed web app) ---------- */
   var pendingPage = null, checkingPage = false, reloadingPage = false;
