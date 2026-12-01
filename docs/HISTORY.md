@@ -23,6 +23,7 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 **Stores (점포)**
 - **CU 울산두왕점 is a separate store** (owner, 2026-11-16: "add separate CU 울산두왕점 … current store is CU 울산둘리점"): its own 폐기목록 / 직원 / 출근일지 / 월별 합계 sheets, its own BGF login. Don't mix its lines or staff into 둘리점's sheets. One page and one app for all stores; the worker picks the store.
 - **근무 시간 per month is one total per person over all stores** (owner, 2026-11-16: "combine work time per month as same person can work in 2 or 3 stores"). Same full name = same person. Don't show it per store only.
+- **A shift belongs wholly to the day it starts, also across a month end** (owner, 2026-12-02: "if i got to work in 10pm and off in 8am, i'm treated as i worked for 10hours on 30 nov"). 11/30 22:00 – 08:00 = 10 h of November, 0 h of December. Don't split 근무 시간 at midnight or at the month end.
 - **Staff passwords follow the full name across stores** (owner, 2026-11-30). Creating, changing or removing a password applies everywhere that name is on the roster. An authenticated device can switch between those stores without typing it again.
 - **직원별 취식 / 폐기 per month is one total per person over all stores too** (owner, 2026-11-28: "combine 취식 on every stores as well just like 근무시간"). Was per store only (an agent's reading of the 11-16 request) → now 모든 점포 by default with a 지금 점포 filter, like 근무 시간. Lists, the tabs' 미등록 counts, the header's 이번 달 취식 and the 월별 마감 sheet stay per store.
 - **GS25 울산신정중앙점 is prepared, not on** (owner, 2026-11-16: "its 전산 is different. considering that, prepare it for the future dev (for now, not yet)"). Don't turn it on or guess its 전산 calls until the owner starts that work.
@@ -406,3 +407,11 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 
 - **One staff password across stores.** Staff keep their store rosters. Login, failed attempts and password changes apply across those rosters by exact full name. The existing salted hashes stay in the 직원 sheets. When old store passwords disagree, the first active store with a saved hash in `STORES` supplies the effective password. Changes and resets synchronize the matching rows under a script lock. Phones reuse their verified token on store switches.
   - Checked JavaScript syntax and 159 mock server checks, including legacy hashes, conflicting hashes, token revocation, shared lockout and an interrupted removal. Tested a 360 px Chromium page with a mock API to verify that a saved token carries over and an invalid token prompts for the new password. Staff credentials in production were untouched during verification.
+
+## 2026-12-02
+
+- **Checked: the month-end night shift counts wholly on its start day (no code change).** The owner asked to check that 11/30 22:00 – 08:00 counts as 10 h on 11/30.
+  - How it works: 근무 시간 (page `hoursTable`, own store and `others`) adds a shift to the month of its 날짜 (출근 day) with 퇴근 earlier than 출근 = next day; the sheet's 월 column (`writeShift_`) and 근무시간 (`shiftHours_`) do the same. `shiftsFor_` also sends the month before's last day, but only for the day list (`00:00 – 08:00` row on the 1st) and the empty-time check; it is not added to the hours or the day total.
+  - Live 둘리점 출근일지: 김성휘 2026-11-30 22:00 – 08:00 = 10.00, 월 2026-11. Same rule run on 11/29, 11/30, 12/01 rows: 11월 20 h, 12월 9.5 h (only 12/01's own shift).
+  - Gap, not fixed: if a night shift is entered as two rows (22:00 – 00:00 on the 30th and 00:00 – 08:00 on the 1st, as 두왕점's 이제일 did on 11/27–28 and 11/28–29), the morning part counts in the next month. Not the case for any month end so far.
+
