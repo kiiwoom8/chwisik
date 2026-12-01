@@ -485,4 +485,16 @@ ok('N ACCESS_OFF does not open the 접근 계정 screen without the owner key', 
 threw = ''; try { exec('menuAccounts()'); } catch (e) { threw = e.message; }
 ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
 
+// ----- O. a month's shifts carry the month's edges (owner, 2026-12-02: a night counts on the day it started) -----
+{
+  const sf = (m, rows) => exec("shiftsFor_('" + m + "', " + JSON.stringify(rows) + ")").map(x => x[2] + ' ' + x[4]);
+  const rows = [['2026-10-31', '22:00', '08:00'], ['2026-10-30', '22:00', '08:00'], ['2026-11-15', '09:00', '15:00'], ['2026-11-30', '22:00', '00:00'],
+    ['2026-12-01', '00:00', '08:00'], ['2026-12-01', '07:30', '12:30'], ['2026-12-31', '22:00', '00:00'], ['2027-01-01', '00:00', '08:00'], ['2027-01-01', '08:00', '15:00']]
+    .map((x, i) => ({ row: i + 2, key: 'k' + i, date: x[0], member: '이제일', start: x[1], end: x[2], memo: '' }));
+  let got = sf('2026-11', rows);
+  ok('O November: last day of October, the month, and 12/01 00:00 only', JSON.stringify(got) === JSON.stringify(['2026-10-31 22:00', '2026-11-15 09:00', '2026-11-30 22:00', '2026-12-01 00:00']), got);
+  got = sf('2026-12', rows);
+  ok('O December reaches 2027-01-01 00:00 over the year end', JSON.stringify(got) === JSON.stringify(['2026-11-30 22:00', '2026-12-01 00:00', '2026-12-01 07:30', '2026-12-31 22:00', '2027-01-01 00:00']), got);
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

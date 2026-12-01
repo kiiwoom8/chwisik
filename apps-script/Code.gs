@@ -1814,7 +1814,7 @@ function readClose_(month) {
 }
 
 /**
- * The month of every OTHER store: [{ id, short, shifts: [[date, memberFull, start, end], …], eat }].
+ * The month of every OTHER store: [{ id, short, shifts: [[date, memberFull, start, end], …], eat }] (shifts: monthWindow_).
  * The page adds them to 근무 시간 and 직원별 취식 (월별 합계): the same person (same full name) can work in
  * 2 or 3 stores, and the monthly hours and 취식 are one total per person.
  * eat = { rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가]], todo: [미등록 수량, 원가] }: that store's
@@ -1826,7 +1826,7 @@ function otherShifts_(month) {
   return onStores_().filter(function (st) { return st !== cur; }).map(function (st) {
     var list = [];
     try {
-      list = inStore_(st, readShifts_).filter(function (s) { return s.date.slice(0, 7) === month; })
+      list = inStore_(st, readShifts_).filter(monthWindow_(month))
         .map(function (s) { return [s.date, s.member, s.start, s.end]; });
     } catch (e) {}
     var eat = { rows: [], todo: [0, 0] };
@@ -1969,12 +1969,22 @@ function readShifts_() {
   }).filter(function (s) { return s.key && /^\d{4}-\d\d-\d\d$/.test(s.date) && /^\d\d:\d\d$/.test(s.start); });
 }
 
-/** Shifts that start in the month, plus the last day of the month before (overnight shifts). */
+/**
+ * Which shifts a month's answer carries: the month's own, the last day of the month before (a night shift running
+ * into the 1st) and the next month's 1st rows that start at 00:00 (the morning half of a night entered as two rows,
+ * 22:00 – 00:00 + 00:00 – 08:00). The page counts a shift's hours on the day the night started (owner, 2026-12-02).
+ */
+function monthWindow_(month) {
+  var y = +month.slice(0, 4), m = +month.slice(5, 7);
+  var prev = Utilities.formatDate(new Date(Date.UTC(y, m - 1, 1) - 12 * 3600 * 1000), 'UTC', 'yyyy-MM-dd');
+  var last = month + '-31', next = Utilities.formatDate(new Date(Date.UTC(y, m, 1)), 'UTC', 'yyyy-MM-dd');
+  return function (s) { return (s.date >= prev && s.date <= last) || (s.date === next && s.start === '00:00'); };
+}
+
+/** Shifts of a month's answer (monthWindow_). */
 function shiftsFor_(month, all) {
   if (!/^\d{4}-\d\d$/.test(month)) return [];
-  var prev = Utilities.formatDate(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1, 1) - 12 * 3600 * 1000), 'UTC', 'yyyy-MM-dd');
-  var last = month + '-31';
-  return (all || readShifts_()).filter(function (s) { return s.date >= prev && s.date <= last; })
+  return (all || readShifts_()).filter(monthWindow_(month))
     .map(function (s) { return [s.row, s.key, s.date, s.member, s.start, s.end, s.memo]; });
 }
 

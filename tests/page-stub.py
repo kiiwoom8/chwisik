@@ -6,7 +6,8 @@
 It puts a fake google.script.run (api(store, fn, args)) with two stores of made-up data in front of the page script.
 Address options: ?delay=ms (server answer time, to see the loading screen), ?fail=N (the first N getBoot calls fail),
 ?store=31949 (a link that names the store), ?gs=1 (adds a third store without 저회전 and without 전산),
-?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers), ?savefail=1 (saveShift / deleteShift refuse).
+?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
+?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse).
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
@@ -32,9 +33,14 @@ stub = r'''
     "25377": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false }, { full: "전병훈", short: "병훈", hasPw: false }, { full: "이국환", short: "국환", hasPw: true }],
       rows: [], shifts: [[2, "s1", d(1), "전병훈", "08:00", "13:00", ""], [3, "s2", d(1), "이국환", "13:00", "22:00", ""], [4, "s3", d(1), "김성휘", "22:00", "08:00", ""], [5, "s4", today, "전병훈", "08:00", "", ""]] },
     "31949": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false }, { full: "박두왕", short: "두왕", hasPw: false }],
-      rows: [], shifts: [[2, "t1", d(2), "김성휘", "09:00", "15:00", ""], [3, "t2", d(2), "박두왕", "15:00", "23:00", ""], [4, "t3", d(3), "박두왕", "15:00", "23:30", ""]] },
+      rows: [], shifts: [[2, "t1", d(2), "김성휘", "09:00", "15:00", ""], [3, "t2", d(2), "박두왕", "15:00", "23:00", ""], [4, "t3", d(3), "박두왕", "15:00", "23:30", ""], [5, "t4", d(5), "박두왕", "22:00", "00:00", ""], [6, "t5", d(4), "박두왕", "00:00", "08:00", ""]] },
     "gs-sinjeong": { ver: 1, members: [], rows: [], shifts: [] }
   };
+  if (Q.get("edge")) {   // ?edge=1: one night over last month's end entered as two rows (박두왕, 두왕점) and as one row (김성휘, 둘리점)
+    var lastDay = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7) - 1, 0)).toISOString().slice(0, 10);
+    DB["31949"].shifts.push([7, "e1", lastDay, "박두왕", "22:00", "00:00", ""], [8, "e2", mon + "-01", "박두왕", "00:00", "08:00", ""]);
+    DB["25377"].shifts.push([9, "e3", lastDay, "김성휘", "22:00", "08:00", ""]);
+  }
   var H = 3600000, T0 = Date.now();
   var AUTO = Q.get("auto") ? { u: T0 + 47 * H + 12 * 60000, h: 48 } : null;   // ?auto=1: 새 요청 자동 허용 is on
   var ACC = [
@@ -62,16 +68,20 @@ stub = r'''
     });
     return { rows: Object.keys(by).map(function (k) { return by[k]; }), todo: todo };
   }
+  function win(m) {   // 서버 monthWindow_ 와 같음: 전달 마지막 날 + 이 달 + 다음 달 1일 00:00 출근
+    var y = +m.slice(0, 4), mm = +m.slice(5, 7), prev = new Date(Date.UTC(y, mm - 1, 0)).toISOString().slice(0, 10), next = new Date(Date.UTC(y, mm, 1)).toISOString().slice(0, 10);
+    return function (s) { return (s[2] >= prev && s[2] <= m + "-31") || (s[2] === next && s[4] === "00:00"); };
+  }
   function month(st, m) {
     var o = DB[st];
     var others = STORES.filter(function (x) { return x.id !== st; }).map(function (x) {
-      return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(function (s) { return s[2].slice(0, 7) === m; }).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
+      return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000], ["전병훈", 1, 1200, 2, 2400]], todo: [4, 4800] } : null;
-    return { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(function (s) { return s[2].slice(0, 7) === m; }), usual: { "*": ["08:00", "13:00"] }, members: o.members, others: others };
+    return { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: { "*": ["08:00", "13:00"] }, members: o.members, others: others };
   }
   var F = {
-    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length } : undefined }, month: month(st, mon) }; },
+    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length } : undefined }, month: month(st, mon) }; },
     getAccounts: function () { if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요."); return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO }; },
     setAccess: function (st, e, s) {
       if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)");

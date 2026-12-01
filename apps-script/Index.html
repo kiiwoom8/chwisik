@@ -792,6 +792,18 @@ body.gated { overflow: hidden; }
     return b;
   }
   function addDays(d, n) { return new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10) + n)).toISOString().slice(0, 10); }
+  /** The day a shift's hours count on. One night entered as two rows (22:00 – 00:00, then 00:00 – 08:00 the next day,
+   *  same person) is one shift: the 00:00 row counts on the day before, also across a month end (owner, 2026-12-02:
+   *  "if it is same person, always combine them"). list: [[date, member, start, end], ...] of every store;
+   *  returns dayOf(date, member, start). */
+  function shiftDays(list) {
+    var eve = {};
+    list.forEach(function (x) { if (x[3] === "00:00" && x[2] !== "00:00") eve[x[1] + "|" + x[0]] = 1; });
+    return function (date, member, start) {
+      var p = addDays(date, -1);
+      return start === "00:00" && eve[member + "|" + p] ? p : date;
+    };
+  }
   function hm(min) { min = ((min % 1440) + 1440) % 1440; return ("0" + Math.floor(min / 60)).slice(-2) + ":" + ("0" + (min % 60)).slice(-2); }
 
   /* shift: [sheetRow, key, date, memberFull, start, end, memo] */
@@ -1184,6 +1196,13 @@ body.gated { overflow: hidden; }
       var nt = mk("div", "gapnote", "지난 " + gapDays + "일에 아무도 기록하지 않은 시간이 있어요. 그때 근무했으면 ‘내가 근무했어요’를 눌러 적어 주세요.");
       box.appendChild(nt);
     }
+    // 날마다 합계: 이어 적은 밤 근무(00:00 –)는 시작한 날 몫
+    var dayOfS = shiftDays(S.shifts.map(function (s) { return [s[2], s[3], s[4], s[5]]; })), dayTot = {};
+    S.shifts.forEach(function (s) {
+      if (who && s[3] !== who) return;
+      var sp = span(s, nowM), k = dayOfS(s[2], s[3], s[4]);
+      if (!sp.open) dayTot[k] = (dayTot[k] || 0) + sp.b - sp.a;
+    });
     var dateSet = {};
     [byDate, gapsBy, carry].forEach(function (o) { Object.keys(o).forEach(function (d) { dateSet[d] = 1; }); });
     var dates = Object.keys(dateSet).sort().reverse();
@@ -1192,8 +1211,8 @@ body.gated { overflow: hidden; }
       var sec = mk("section", "day");
       var head = mk("div", "day-head");
       var prevs = (carry[d] || []).sort(function (a, b) { return span(a, nowM).a - span(b, nowM).a; });
-      var total = 0, ppl = {};
-      list.forEach(function (s) { var sp = span(s, nowM); if (!sp.open) total += sp.b - sp.a; ppl[s[3]] = 1; });
+      var total = dayTot[d] || 0, ppl = {};
+      list.forEach(function (s) { ppl[s[3]] = 1; });
       prevs.forEach(function (s) { ppl[s[3]] = 1; });
       var np = Object.keys(ppl).length;
       head.appendChild(dayEl(d));
@@ -1449,21 +1468,21 @@ body.gated { overflow: hidden; }
         var o = hb[name] = hb[name] || { days: {}, m: 0, by: {} };
         o.days[date] = 1; o.m += mins; o.by[st] = (o.by[st] || 0) + mins; totM += mins;
       }
-      S.shifts.forEach(function (s) {
-        if (s[2].slice(0, 7) !== S.month || (who && s[3] !== who)) return;
-        var sp = span(s, nowM);
-        if (sp.open) { openN++; return; }
-        addHours(s[3], s[2], sp.b - sp.a, here);
-      });
+      // 근무는 시작한 날 몫 (달을 넘긴 밤 근무도), 같은 사람이 두 줄로 이어 적은 밤(22:00 – 00:00, 00:00 – 08:00)도 한 근무
+      var all = S.shifts.map(function (s) { return [s[2], s[3], s[4], s[5], here]; });   // [date, memberFull, start, end, store]
       (mine ? [] : S.others || []).forEach(function (o) {
         stOrder.push(o.short);
-        (o.shifts || []).forEach(function (x) {   // [date, memberFull, start, end]
-          if (who && x[1] !== who) return;
-          if (!x[3]) { openN++; return; }
-          var a = toMin(x[0], x[2]), b = toMin(x[0], x[3]);
-          if (b < a) b += 1440;
-          addHours(x[1], x[0], b - a, o.short); away = true;
-        });
+        (o.shifts || []).forEach(function (x) { all.push([x[0], x[1], x[2], x[3], o.short]); });
+      });
+      var dayOf = shiftDays(all);
+      all.forEach(function (x) {
+        var day = dayOf(x[0], x[1], x[2]);
+        if (day.slice(0, 7) !== S.month || (who && x[1] !== who)) return;
+        if (!x[3]) { openN++; return; }
+        var a = toMin(x[0], x[2]), b = toMin(x[0], x[3]);
+        if (b < a) b += 1440;
+        addHours(x[1], day, b - a, x[4]);
+        if (x[4] !== here) away = true;
       });
       var hn = Object.keys(hb).sort(function (a, b) { return hb[b].m - hb[a].m; });
       var allDays = {};
