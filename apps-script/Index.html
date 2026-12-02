@@ -597,6 +597,8 @@ body.gated { overflow: hidden; }
     return typeof oldTokens[name] === "string" ? oldTokens[name] : "";
   }
   function setTok(name, t) { sessionTokens[name] = t; lsSet(tokenKey(name), t); }
+  /** This phone must enter m's password first. Never on the owner's Google account (S.admin): the server skips staff passwords there. */
+  function needPw(m) { return !!(m && m.hasPw && !tok(m.full) && !S.admin); }
   function isAuthErr(e) { return String((e && e.message) || "").indexOf("[비밀번호]") >= 0; }
 
   /* App mode (app/ loader sets window.CHWISIK_API = the /exec URL): JSON over fetch, no Google page.
@@ -2193,7 +2195,7 @@ body.gated { overflow: hidden; }
     S.members.forEach(function (m) {
       var b = mk("button", m.full === S.me ? "cur" : "", m.full + (m.hasPw ? " 🔒" : "")); b.type = "button";
       b.addEventListener("click", function () {
-        if (m.hasPw && !tok(m.full)) { openPw("login", m.full); return; }
+        if (needPw(m)) { openPw("login", m.full); return; }
         choose(m.full);
       });
       box.appendChild(b);
@@ -2263,7 +2265,7 @@ body.gated { overflow: hidden; }
       btn.disabled = false; S.members = mem; $("newName").value = "";
       var clean = v.replace(/[=+\-@'"<>]/g, "").trim().slice(0, 10);
       var m = memberOf(clean);
-      if (m && m.hasPw && !tok(clean)) { openPw("login", clean); return; }
+      if (needPw(m)) { openPw("login", clean); return; }
       choose(clean);
     }, function (e) { btn.disabled = false; snack(errMsg(e, "추가하지 못했어요.")); });
   });
@@ -2527,7 +2529,7 @@ body.gated { overflow: hidden; }
     S.store = lsGet(K_STORE) || S.store;
     var carried = memberOf(carryMe); carryMe = "";
     if (!memberOf(S.me)) {
-      if (carried && carried.hasPw && (carried.full !== checkedName || !tok(carried.full))) openPw("login", carried.full);
+      if (carried && carried.hasPw && !S.admin && (carried.full !== checkedName || !tok(carried.full))) openPw("login", carried.full);
       else if (carried) { choose(carried.full); snack(carried.full + " 님으로 볼게요."); }
       else openPicker();
     }

@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-12-02 (등급: 관리자 / 매니저 / 직원; 직원 see only their own 취식)
+Last updated: 2026-12-02 (등급; the owner's Google account skips staff passwords)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -347,6 +347,7 @@ google account. one the account is allowed, always allow the account".
 - A worker can make, change or remove a password from **비밀번호**. It applies to that exact full name in every store whose roster includes it. Passwords are optional and use 4–30 characters. A name without a password can be used by any approved Google account.
 - Existing hashes keep working without a migration. If the same full name already has different hashes, the first active store with a saved hash in `STORES` supplies the password for every store. A password change or reset updates all matching rows under the script lock. Adding the same name to a new roster inherits the current password.
 - The server returns the same HMAC token for the name in every store. The device keeps it in localStorage under `chwisik.staffToken.<full name>`. On upgrade the page validates a token from the current store's old `chwisik.tok[.<id>]` map before saving it for all stores. A password change invalidates the previous token. The server checks the token and store membership for `setTag`, `saveShift`, `deleteShift`, and `setPassword`.
+- A phone signed in with the owner's Google account (`ownerCaller_`) skips every staff password: `authMember_` lets it act under any name, and the page asks for none (owner, 2026-12-02).
 - The five-attempt, ten-minute login limit is shared across stores per full name. The **개발자 비밀번호 설정** menu stores the developer bypass as `DEV_PW_HASH`. The **직원 비밀번호 지우기** menu clears the worker's password from every store by full name.
 
 ## 등급 (관리자 / 매니저 / 직원, since 2026-12-02)

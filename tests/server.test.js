@@ -559,6 +559,13 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('P a 직원\'s tag answer is filtered too', r.own === '이직원' && !r.rows.some(isEat), r.rows.map(x => [x[1], x[8], x[9]]));
   const adm2 = staffApi(A, 'setPassword', ['김성휘', adm, 'new-admin-pw']).token;
   ok('P a changed 관리자 password replaces 0000', !!adm2 && denied(() => staffApi(A, 'login', ['김성휘', '0000']), /맞지 않아요/) && staffApi(A, 'getInit', ['김성휘', adm2]).meOk);
+  // owner, 2026-12-02: "only for my google account, ignore other people's password"
+  const accOff = props.ACCESS_OFF; delete props.ACCESS_OFF;
+  out = post({ fn: 'getInit', args: ['김성휘', ''], store: A, dev: ownDev });
+  const ownSave = post({ fn: 'saveShift', args: ['', day(27), '김성휘', '09:00', '10:00', '', mon, ''], store: A, dev: ownDev });
+  const staffSave = post({ fn: 'saveShift', args: ['', day(27), '김성휘', '11:00', '12:00', '', mon, ''], store: A, dev: staffDev });
+  ok('P the owner Google account skips staff passwords; another account does not', out.ok && out.r.meOk === true && ownSave.ok && !staffSave.ok && /\[비밀번호\]/.test(staffSave.err), [out, ownSave.err, staffSave.err]);
+  if (accOff !== undefined) props.ACCESS_OFF = accOff;
   exec("GRADES = {}");
 }
 

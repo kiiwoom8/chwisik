@@ -1567,9 +1567,13 @@ function devHash_(pw) {
 function token_(full, hash) {
   return hash ? b64_(Utilities.computeHmacSha256Signature(full + '|' + hash, secret_('TOKEN_KEY'))).slice(0, 32) : '';
 }
-/** The acting worker. Throws AUTH_TAG error when their password is set and the token is missing or old. */
+/**
+ * The acting worker. Throws AUTH_TAG error when their password is set and the token is missing or old.
+ * A phone signed in with the owner's Google account skips every staff password (owner, 2026-12-02).
+ */
 function authMember_(full, token) {
   var m = memberRow_(full);
+  if (ownerCaller_()) return { full: m.full, short: m.short };
   var hash = memberPasswords_()[m.full];
   if (hash && String(token || '') !== token_(m.full, hash)) throw new Error(AUTH_TAG + ' ' + m.full + ' 님 비밀번호를 다시 입력해 주세요.');
   return { full: m.full, short: m.short };
