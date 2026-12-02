@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-12-02 (월별 합계 store filters default to the current store; 캡처방지)
+Last updated: 2026-12-02 (a late tag on a closed month moves its 월별 마감 numbers; November re-closed once)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -196,6 +196,7 @@ Made on first use (`closeSheet_`), one per store (`두왕점 월별 마감`, …
 
 - **When:** a month is closed once `CLOSE_AFTER_DAYS` (1) of the next month have passed, i.e. at the nightly run of the **2nd** at 00:01 (after it re-read the 1st and the last day), or the first 5-min tick after that. The one extra day lets a night worker tag the last day's lines the next morning, and lets an early cancel slip land. `closeDue_` closes every month up to `closeTarget_()` that has 폐기목록 lines and no rows here yet, then sets ● `CLOSED`.
 - **What it fixes:** from then on the page's 월별 합계 for that month shows these numbers (`getMonth` → `closed`), whatever happens later: a BGF cancel slip of the next month (it still hides the line in the lists, see *Canceled lines*), a late or cleared tag, a re-import, a hand edit of 폐기목록. Each line's 원가 itself was already fixed at import (BGF's slip amount, never looked up again). The line lists and the 금액합계 card still show the lines as they are now.
+- **Late tags follow:** a tag set, changed or cleared on a line of a closed month (`setTag`) moves that line's 수량 / 원가 (as the lists count it now, partly canceled lines scaled) between that month's rows here: out of the old 직원 (or `(미등록)` for an untagged non-저회전 line), into the new one (a new row if needed; a person row that reaches all zeros is removed). So the 취식 / 폐기 tabs' 금액합계 and 월별 합계 stay equal for that month. Cancel slips, re-imports and hand edits of 폐기목록 still don't move it. (Before 2026-12-02 they didn't: 이국환 tagged November lines at 12/02 07:12, after the 00:04 close, and his 취식 tab showed more than 월별 합계.)
 - **Redo / fix:** menu **월 마감 다시 하기** rewrites one month from 폐기목록 as it is now (only that month's rows). Or edit the numbers here by hand (moves the version, pages follow). Deleting a month's rows makes the page show the live totals again; it is not closed again by itself (`CLOSED` is past it), so use the menu item.
 - A past month whose lines arrive after `CLOSED` has passed it (e.g. an old range imported later) is not closed by itself either: use the menu item.
 - October 2026 (둘리점) is closed by the first tick after this went live (2026-11-18), from the numbers as they were then.
@@ -222,6 +223,7 @@ Keys marked ● are **per store**: the first store uses the key as written, any 
 | ● `SVER` | 출근일지, 폐기목록 and 월별 마감 writes (`bumpVersion_(true)`: shifts, tags, imports, closing a month), hand edits of those sheets (not 직원) | version of what other stores show; part of the **other** stores' version (근무 시간 and 직원별 취식 cross stores) |
 | ● `LIVE_AT` | live import | start of the last live attempt (throttle) |
 | ● `LIVE_OK_AT`, `LIVE_MS`, `LIVE_ERR` | live import | last success time, its duration, last error ('' = ok) |
+| ● `CLOSE_REDONE` | `closeRedo_` (5-min tick, nightly) | the `CLOSE_REDO` month (Code.gs constant, now `2026-11`) was rewritten once from 폐기목록 in this store. To redo another month everywhere: change `CLOSE_REDO` and push. |
 | ● `CLOSED` | `closeDue_` (nightly, 5-min tick) | newest month already closed into 월별 마감 (`yyyy-MM`); nothing to do while it equals `closeTarget_()` |
 | `LIVE_OFF` | menu 실시간 끄기 | `1` = live import off |
 | `LIVE_TRIGGER` | `installLiveTrigger_` | minutes of the live trigger that exists (`5`); any other value → `refreshNow` reinstalls it. (Was `1` for the old 10-min trigger.) |

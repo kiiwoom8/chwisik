@@ -169,6 +169,35 @@ out = exec("inStore_(STORES[0], function () { return closeMonth_('2020-01'); })"
 jm = exec("api('25377', 'getMonth', ['2020-01', '', true])");
 ok('J redo rewrites only that month', /2020-01 마감/.test(out) && !jm.closed.rows.some(c => c[0] === '김성휘') && jm.closed.rows.some(c => c[0] === '전병훈') && cl.data.filter(x => x[0] === '2020-01').length === 2, [out, cl.data]);
 ok('J other store has its own state', props.CLOSED_31949 === props.CLOSED && !doc.getSheetByName('두왕점 월별 마감'));
+// a late tag on a closed month moves the closed numbers too (취식 tab and 월별 합계 agree; owner, 2026-12-02: 이국환)
+const rowOf = k => items.data.findIndex(x => x[0] === k) + 1;
+const jc = () => exec("api('25377', 'getMonth', ['2020-01', '', true])").closed;
+const pp = (c, name) => (c.rows.find(x => x[0] === name) || null);
+r = exec(`api('25377', 'setTag', [${rowOf('OLD-3')}, 'OLD-3', '취식', '김성휘', '2020-01', '', '김성휘', ''])`);
+let jcc = jc();
+ok('J late 취식 tag: person row added, 미등록 down', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 1, 300]) && jcc.todo[0] === 0 && jcc.todo[1] === 0 && JSON.stringify(pp(jcc, '전병훈')) === JSON.stringify(['전병훈', 1, 700, 0, 0]) && r.closed && pp(r.closed, '김성휘'), jcc);
+exec(`api('25377', 'setTag', [${rowOf('OLD-4')}, 'OLD-4', '취식', '김성휘', '2020-01', '', '김성휘', ''])`);
+jcc = jc();
+ok('J late 저회전 tag: no 미등록 change', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 2, 500]) && jcc.todo[0] === 0, jcc);
+exec(`api('25377', 'setTag', [${rowOf('OLD-3')}, 'OLD-3', '', '', '2020-01', '', '김성휘', ''])`);
+exec(`api('25377', 'setTag', [${rowOf('OLD-4')}, 'OLD-4', '', '', '2020-01', '', '김성휘', ''])`);
+jcc = jc();
+ok('J clearing late tags: zero row removed, 미등록 back', !pp(jcc, '김성휘') && jcc.todo[0] === 1 && jcc.todo[1] === 300 && cl.data.filter(x => x[0] === '2020-01').length === 2, cl.data);
+exec(`api('25377', 'setTag', [${rowOf('OLD-2')}, 'OLD-2', '', '', '2020-01', '', '전병훈', ''])`);
+jcc = jc();
+ok('J own 폐기 cleared late: moves to 미등록', !pp(jcc, '전병훈') && jcc.todo[0] === 2 && jcc.todo[1] === 1000, jcc);
+exec(`api('25377', 'setTag', [${rowOf('OLD-2')}, 'OLD-2', '폐기', '전병훈', '2020-01', '', '전병훈', ''])`);
+ok('J open month tag leaves 월별 마감 alone', (() => { const before = JSON.stringify(cl.data); exec(`api('25377', 'setTag', [2, '900-1', '취식', '김성휘', '${mon}', '', '김성휘', ''])`); const same = JSON.stringify(cl.data) === before; exec(`api('25377', 'setTag', [2, '900-1', '', '', '${mon}', '', '김성휘', ''])`); return same; })());
+// one-time redo of CLOSE_REDO per store: rewrites that month once from the lines, then never again
+const redo = exec('CLOSE_REDO');
+cl.data.push([redo, '가짜', 9, 9, 9, 9, '2000-01-01 00:00']);
+delete props.CLOSE_REDONE;
+exec('closeAll_()');
+ok('J CLOSE_REDO rewritten once', props.CLOSE_REDONE === redo && !cl.data.some(x => x[1] === '가짜') && cl.data.some(x => x[0] === redo && x[1] === '(미등록)'), cl.data);
+cl.data.push([redo, '손으로', 1, 1, 1, 1, '2000-01-01 00:00']);
+exec('closeAll_()');
+ok('J CLOSE_REDO not redone on the next tick', cl.data.some(x => x[1] === '손으로'));
+cl.data = cl.data.filter(x => x[0] !== redo);
 
 // ----- I. each full name has one password across its store rosters -----
 const staffApi = (store, fn, args) => exec(`api(${JSON.stringify(store)}, ${JSON.stringify(fn)}, ${JSON.stringify(args)})`);

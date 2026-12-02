@@ -139,6 +139,7 @@ var OFFSHIFT_NOTE = '근무외';
 var CLOSE_HEADERS = ['월', '직원', '폐기 수량', '폐기 원가', '취식 수량', '취식 원가', '마감시각'];
 var CLOSE_TODO = '(미등록)';   // 직원 열: 그 달 미등록 폐기 (폐기 수량·원가 열에 적음)
 var CLOSE_AFTER_DAYS = 1;      // 달이 바뀌고 이만큼 지나서 마감 (마지막 날 밤 근무자가 아침까지 등록할 수 있게)
+var CLOSE_REDO = '2026-11';    // 점포마다 한 번만 이 달을 지금 줄로 다시 마감 (closeRedo_; ● CLOSE_REDONE). 다른 달을 다시 하려면 바꿔서 push
 
 // 가져오는 전표 종류. SRC 열: 폐기 = '' (비어 있음), 저회전상품철수 = '저회전'
 var PYEGI_DIV = '10';          // 통합전표 조회 전표구분 (공통코드 S312) 10 = 폐기
@@ -1736,7 +1737,13 @@ function closeTarget_() {
 
 /** Every store: close the months that are due. Cheap when nothing is due (one property read per store). */
 function closeAll_() {
-  onStores_().forEach(function (st) { try { inStore_(st, closeDue_); } catch (x) {} });
+  onStores_().forEach(function (st) { try { inStore_(st, function () { closeDue_(); closeRedo_(); }); } catch (x) {} });
+}
+/** Once per store: rewrite CLOSE_REDO from 폐기목록 as it is now, if that month was closed here. */
+function closeRedo_() {
+  if (pget_('CLOSE_REDONE') === CLOSE_REDO) return;
+  if (closeRows_().some(function (r) { return r.d[0] === CLOSE_REDO; })) logImport_('월별 마감 다시', '', '', closeMonth_(CLOSE_REDO));
+  pset_('CLOSE_REDONE', CLOSE_REDO);
 }
 /** This store: every month up to closeTarget_() that has lines and isn't in 월별 마감 yet. Returns how many were closed. */
 function closeDue_() {
@@ -1773,7 +1780,8 @@ function closeMonth_(month) {
     var old = closeRows_(), keep = old.filter(function (r) { return r.d[0] !== month; }).map(function (r) { return r.v; });
     var all = keep.concat(add).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top
     var sh = closeSheet_(), w = CLOSE_HEADERS.length;
-    if (old.length) sh.getRange(2, 1, old.length, w).clearContent();
+    var last = sh.getLastRow() - 1;   // every row, blank ones between included
+    if (last > 0) sh.getRange(2, 1, last, w).clearContent();
     sh.getRange(2, 1, all.length, w).setValues(all);
     bumpVersion_(true);
     return month + ' 마감 (' + at + '): ' + names.length + '명 · 취식 원가 ' + t.tot.ew.toLocaleString() + '원 · 폐기 원가 ' + t.tot.vw.toLocaleString() + '원 · 미등록 ' + t.todo.w.toLocaleString() + '원';
@@ -1811,6 +1819,44 @@ function readClose_(month) {
     else out.rows.push([d[1], num(d[2]), num(d[3]), num(d[4]), num(d[5])]);
   });
   return hit ? out : null;
+}
+
+/** Sheet row `row` of a closed month as the lists count it now: { q, w, jeo }, or null (canceled, or not closed here). */
+function closedLine_(month, row) {
+  if (!closeRows_().some(function (r) { return r.d[0] === month; })) return null;
+  var hit = null;
+  monthLines_(month).rows.some(function (r) { if (r[0] === row) { hit = { q: r[4], w: r[6], jeo: !!r[13] }; return true; } return false; });
+  return hit;
+}
+
+/**
+ * A line of a closed month changes its tag (oldType/oldMember → newType/newMember): move its 수량 / 원가 between
+ * rows of that month in 월별 마감, the way monthTotals_ counts them (미등록 = untagged non-저회전 폐기).
+ * Everything else in the closed month stays as it was. A person's row that drops to all zeros is removed.
+ */
+function closeShift_(month, line, oldType, oldMember, newType, newMember) {
+  var parts = [];
+  function part(type, member, sign) {
+    if (!type) { if (!line.jeo) parts.push([CLOSE_TODO, 2, sign]); return; }
+    parts.push([member || '(이름 없음)', type === '취식' ? 4 : 2, sign]);
+  }
+  part(oldType, oldMember, -1); part(newType, newMember, 1);
+  var sh = closeSheet_(), w = CLOSE_HEADERS.length, n = sh.getLastRow() - 1;
+  if (n <= 0) return;
+  var v = sh.getRange(2, 1, n, w).getValues(), d = sh.getRange(2, 1, n, w).getDisplayValues(), at = '', idx = {};
+  var num = function (x) { return Math.round(Number(String(x).replace(/[,\s원]/g, '')) || 0); };
+  d.forEach(function (r, i) { v[i][0] = r[0]; v[i][6] = r[6]; if (r[0] === month) { idx[r[1]] = i; at = at || r[6]; } });   // 월 / 마감시각 as text
+  parts.forEach(function (p) {
+    var i = idx[p[0]];
+    if (i === undefined) { v.push([month, p[0], 0, 0, 0, 0, at]); i = idx[p[0]] = v.length - 1; }
+    v[i][p[1]] = num(v[i][p[1]]) + p[2] * line.q;
+    v[i][p[1] + 1] = num(v[i][p[1] + 1]) + p[2] * line.w;
+  });
+  var all = v.filter(function (r) {
+    return !(r[0] === month && r[1] !== CLOSE_TODO && r[1] in idx && !num(r[2]) && !num(r[3]) && !num(r[4]) && !num(r[5]));
+  }).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top (stable)
+  if (all.length < v.length) sh.getRange(2 + all.length, 1, v.length - all.length, w).clearContent();
+  sh.getRange(2, 1, all.length, w).setValues(all);
 }
 
 /**
@@ -1911,6 +1957,10 @@ function setTag(rowHint, key, type, memberFull, month, note, me, token) {
     var curMember = sh.getRange(row, C.MEMBER).getDisplayValue();
     if (curMember && curMember !== actor.full) throw new Error(curMember + ' 님이 등록한 항목이라 바꿀 수 없어요.');
     var rng = sh.getRange(row, C.TYPE, 1, 4);
+    // 마감된 달의 줄이면 월별 마감 숫자도 같이 옮김 (늦게 한 등록·취소가 취식 탭과 월별 합계를 어긋나게 하지 않게)
+    var mo = sh.getRange(row, C.MONTH).getDisplayValue(), was = rng.getDisplayValues()[0];
+    var line = mo && mo <= pget_('CLOSED') ? closedLine_(mo, row) : null;
+    if (line) closeShift_(mo, line, was[0], was[2], type, type ? actor.full : '');
     if (type) {
       var who = type === '취식' ? actor.full : actor.short;
       rng.setValues([[type, who, actor.full, Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]]);
