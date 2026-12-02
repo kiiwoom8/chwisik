@@ -423,8 +423,8 @@ body.gated { overflow: hidden; }
   </div>
   <div class="me"><span>나:</span><b id="meName">–</b><button class="linkbtn" id="meChange" type="button">이름 바꾸기</button><button class="linkbtn" id="mePw" type="button" hidden>비밀번호</button><button type="button" class="sync" id="sync" title="눌러서 새로고침">불러오는 중<span class="ico">↻</span></button></div>
   <div class="mine">
-    <div class="eat">이번 달 취식<b class="num" id="myEat">–</b></div>
-    <div>이번 달 폐기<b class="num" id="myVoid">–</b></div>
+    <div class="eat"><span id="myEatL">이번 달 취식</span><b class="num" id="myEat">–</b></div>
+    <div><span id="myVoidL">이번 달 폐기</span><b class="num" id="myVoid">–</b></div>
   </div>
 </div></header>
 <div class="top"><div class="wrap">
@@ -958,6 +958,8 @@ body.gated { overflow: hidden; }
     $("c-shift").textContent = nWork ? nWork + "명" : "일지";
     $("myEat").textContent = fmt(myEat.n) + "개 · " + fmt(myEat.w) + "원";
     $("myVoid").textContent = fmt(myVoid.n) + "개 · " + fmt(myVoid.w) + "원";
+    var mWord = !S.month || S.month === curMonth() ? "이번 달" : +S.month.slice(5, 7) + "월";   // 지난 달을 보면 그 달 이름으로
+    $("myEatL").textContent = mWord + " 취식"; $("myVoidL").textContent = mWord + " 폐기";
     renderSync();
     // 미등록 / 취식: 이름 필터와 금액합계를 위쪽 고정 헤더 안에 둠 (스크롤해도 보이게)
     var pinned = S.view === "todo" || S.view === "eat", bar = $("whoBar");
@@ -1044,14 +1046,14 @@ body.gated { overflow: hidden; }
       g.rows.forEach(function (r) { rows.appendChild(rowEl(r)); });
       sec.appendChild(head); sec.appendChild(rows); list.appendChild(sec);
     });
-    var em = $("emptyMsg");
+    var em = $("emptyMsg"), past = S.month < curMonth();   // 지난 달엔 새로 들어올 게 없음
     if (!vis.length) {
       em.hidden = false;
       em.textContent = q ? "‘" + S.q.trim() + "’에 맞는 항목이 없어요."
         : who ? who + " 님 항목이 없어요."
-        : S.view === "jeo" ? (S.rows.some(function (r) { return r[13]; }) ? "남은 저회전 상품이 없어요. 등록한 건 취식 / 폐기 탭에 있어요." : "이 달의 저회전 상품이 아직 없어요. 새 전표는 몇 분 안에 자동으로 들어와요.")
-        : !S.rows.length ? (S.live && S.live.wait ? "이 점포는 아직 전산과 연결되지 않았어요. 연결되면 폐기 목록이 자동으로 들어와요." : "이 달의 폐기 목록이 아직 없어요. 오늘 폐기는 몇 분 안에 자동으로 들어와요.")
-        : S.view === "todo" ? "모두 등록했어요." : S.view === "all" ? "이 달의 폐기 목록이 아직 없어요." : "아직 등록된 항목이 없어요.";
+        : S.view === "jeo" ? (S.rows.some(function (r) { return r[13]; }) ? "남은 저회전 상품이 없어요. 등록한 건 취식 / 폐기 탭에 있어요." : past ? "이 달의 저회전 상품이 없어요." : "이 달의 저회전 상품이 아직 없어요. 새 전표는 몇 분 안에 자동으로 들어와요.")
+        : !S.rows.length ? (S.live && S.live.wait ? "이 점포는 아직 전산과 연결되지 않았어요. 연결되면 폐기 목록이 자동으로 들어와요." : past ? "이 달의 폐기 목록이 없어요." : "이 달의 폐기 목록이 아직 없어요. 오늘 폐기는 몇 분 안에 자동으로 들어와요.")
+        : S.view === "todo" ? "모두 등록했어요." : S.view === "all" ? "이 달의 폐기 목록이 아직 없어요." : past ? "등록된 항목이 없어요." : "아직 등록된 항목이 없어요.";
     } else em.hidden = true;
   }
 
@@ -1253,13 +1255,41 @@ body.gated { overflow: hidden; }
       var len = g[1] - g[0];
       line.appendChild(mk("span", "num", whole ? "하루 종일" : hm(g[0]) + " – " + (g[1] - toMin(d, "00:00") >= 1440 ? "24:00" : hm(g[1])) + " (" + dur(len) + ")"));
       var b = mk("button", "linkbtn", "내가 근무했어요"); b.type = "button";
-      b.addEventListener("click", function () {
-        openEditor(null, whole ? { date: d } : { date: d, start: hm(g[0]), end: hm(g[1]), memo: "빈 시간 채움" });
-      });
+      b.addEventListener("click", function () { openEditor(null, gapFill(d, g, whole)); });
       line.appendChild(b);
       box.appendChild(line);
     });
     return box;
+  }
+
+  /** What 내가 근무했어요 fills in for the empty stretch g = [from, to] of day d: the stretch shaped by this worker's
+   *  usual shift (`S.usual`; a night entered as two rows counts as one there). Owner, 2026-12-03: a night worker got
+   *  00:00 as 퇴근 on 5/1 and as 출근 on 5/2; use their pattern, and shifts don't overlap in practice.
+   *  The usual shift starting d − 1 or d (only d for a whole empty day) that covers the most of g, cut to the free time
+   *  around g (g joined across midnight with the next / previous day's empty stretch, so one entry fills both).
+   *  An end within an hour of the usual one goes to the free time's edge, i.e. the neighbour's 출근 / 퇴근 (퇴근 = 다음 근무자
+   *  출근). A 퇴근 still to come stays empty (근무 중). No usual shift, or none in g: the stretch as it is. */
+  var HANDOVER_MIN = 60;
+  function gapFill(d, g, whole) {
+    var plain = whole ? { date: d } : { date: d, start: hm(g[0]), end: hm(g[1]), memo: "빈 시간 채움" };
+    var u = S.usual[S.me];
+    if (!u || !/^\d\d:\d\d$/.test(u[0] || "") || !/^\d\d:\d\d$/.test(u[1] || "")) return plain;
+    var nowM = nowMin(), d0 = toMin(d, "00:00"), d1 = d0 + 1440;
+    var len = ((toMin(d, u[1]) - toMin(d, u[0])) % 1440 + 1440) % 1440;
+    if (!len) return plain;
+    var w = null, most = 0;
+    (whole ? [0] : [-1, 0]).forEach(function (k) {
+      var w0 = toMin(addDays(d, k), u[0]), w1 = w0 + len, cov = Math.min(w1, g[1]) - Math.max(w0, g[0]);
+      if (cov > most) { most = cov; w = [w0, w1]; }
+    });
+    if (!w) return plain;
+    var f0 = g[0], f1 = g[1];
+    if (f1 >= d1 && w[1] > d1) { var nx = gapsOf(addDays(d, 1), nowM)[0]; if (nx && nx[0] <= d1) f1 = nx[1]; }
+    if (f0 <= d0 && w[0] < d0) { var pv = gapsOf(addDays(d, -1), nowM).pop(); if (pv && pv[1] >= d0) f0 = pv[0]; }
+    var a = w[0] < f0 || w[0] - f0 <= HANDOVER_MIN ? f0 : w[0];
+    var b = w[1] > f1 || f1 - w[1] <= HANDOVER_MIN ? f1 : w[1];
+    if (b <= a) return plain;
+    return { date: addDays(d, Math.floor((a - d0) / 1440)), start: hm(a), end: b > nowM ? "" : hm(b), memo: "빈 시간 채움", usual: true };
   }
 
   /** One shift's row on day d. A shift that started the day before (cont) shows only its part on d, from 00:00;
@@ -1678,7 +1708,7 @@ body.gated { overflow: hidden; }
     var usual = S.usual[S.me] || S.usual["*"] || null;
     var useUsual = !s && !preset.start && usual;
     $("sfTitle").textContent = s ? "근무 기록 고치기" : "근무 직접 입력";
-    $("sfWho").textContent = m.full + " 님의 기록" + (useUsual ? " · 자주 하던 출근 시간으로 채웠어요" : "");
+    $("sfWho").textContent = m.full + " 님의 기록" + (useUsual ? " · 자주 하던 출근 시간으로 채웠어요" : !s && preset.usual ? " · 자주 하던 근무 시간에 맞췄어요" : "");
     $("sfDate").value = s ? s[2] : preset.date || (S.month && S.month < curMonth() ? S.month + "-01" : todayStr());
     $("sfDate").max = todayStr();
     $("sfStart").value = s ? s[4] : preset.start || (usual ? usual[0] : "");
@@ -2272,8 +2302,9 @@ body.gated { overflow: hidden; }
 
   /* ---------- misc controls ---------- */
   var snackTimer = null, snackUndoFn = null;
-  function snack(text, undo) {
-    $("snackText").textContent = text; snackUndoFn = undo || null;
+  /** undo = the button's action (label: 되돌리기 unless given) */
+  function snack(text, undo, label) {
+    $("snackText").textContent = text; snackUndoFn = undo || null; $("snackUndo").textContent = label || "되돌리기";
     $("snackUndo").hidden = !undo; $("snack").hidden = false;
     clearTimeout(snackTimer);
     snackTimer = setTimeout(function () { $("snack").hidden = true; snackUndoFn = null; }, 5000);
@@ -2297,18 +2328,38 @@ body.gated { overflow: hidden; }
     if (SF && Math.abs(window.scrollY - SF.y) > 12) closeSumMenu();
   }, { passive: true });
   $("q").addEventListener("input", function () { S.q = this.value; render(); });
+  /** Open month m. One already seen this session draws at once, then only asks whether it changed;
+   *  fresh = a refresh: always ask, past the server's kept answer. Returns the load's promise. */
+  function showMonth(m, fresh) {
+    S.month = m;
+    if (MONTHS[m]) { take(MONTHS[m], true); window.scrollTo(0, 0); return load(!!fresh, fresh); }
+    S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.version = ""; S.ready = false; render();
+    return load(true, fresh);
+  }
   function goMonth(delta) {
     // 달력 순서로 한 달씩 (기록 없는 달도 열어서 근무를 직접 적을 수 있게)
     var m = addMonths(S.month, -delta), mr = monthRange();
     if (m < mr[0] || m > mr[1]) return;
-    S.month = m;
-    // 이번에 이미 본 달은 바로 그리고, 그 사이 바뀐 게 있는지만 물어봄
-    if (MONTHS[m]) { take(MONTHS[m], true); window.scrollTo(0, 0); load(false); return; }
-    S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.version = ""; S.ready = false; render(); load(true);
+    showMonth(m);
+  }
+  /* New 폐기 and today's 근무 only ever land in this month. So a refresh on another month opens this month (same tab,
+     reloaded) instead of reloading the old one, and so does coming back after AWAY_MS away; the snack's button goes
+     back (owner, 2026-12-03: a refresh from the previous month updated that month, not the current lists). */
+  var AWAY_MS = 30 * 60000;
+  function toThisMonth(fresh) {
+    var cur = curMonth(), from = S.month, p = showMonth(cur, fresh);
+    snack("이번 달로 왔어요.", function () { if (S.month === cur) showMonth(from); }, +from.slice(5, 7) + "월 보기");
+    return p;
+  }
+  /** Sync label and pull to refresh: BGF check + this month reloaded past the server's kept answer + new page code. */
+  function refresh() {
+    refreshLive(); checkAppUpdate();
+    if (S.month && S.month !== curMonth()) return toThisMonth(true);
+    return load(true, true);
   }
   $("mPrev").addEventListener("click", function () { goMonth(1); });
   $("mNext").addEventListener("click", function () { goMonth(-1); });
-  $("sync").addEventListener("click", function () { refreshLive(); load(true, true); checkAppUpdate(); });
+  $("sync").addEventListener("click", refresh);
 
   /* ---------- pull to refresh ----------
      At the top of the page, drag down and let go: same as tapping the sync button (BGF check + reload).
@@ -2357,11 +2408,9 @@ body.gated { overflow: hidden; }
       ptr.classList.add("go");
       ptr.style.transition = "transform .2s"; ptr.style.transform = "translateY(" + (GO - 44) + "px)";
       var t0 = Date.now();
-      refreshLive();
-      checkAppUpdate();  // 새 화면 코드가 있으면 바로 다시 불러옴 (앱을 껐다 켤 필요 없음)
       var over = false;
       function done() { if (over) return; over = true; setTimeout(function () { busy = false; hide(); }, Math.max(0, 450 - (Date.now() - t0))); }
-      load(true, true).then(done, done);
+      refresh().then(done, done);   // 새 화면 코드가 있으면 바로 다시 불러옴 (앱을 껐다 켤 필요 없음)
       setTimeout(done, 12000);   // never leave the spinner up (an answer for a store we left never comes)
     }
     document.addEventListener("touchend", end);
@@ -2415,7 +2464,14 @@ body.gated { overflow: hidden; }
     else if (!$("shiftEd").hidden) closeEditor();
     else if (!$("picker").hidden && memberOf(S.me)) $("picker").hidden = true;
   });
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && S.month) { load(false); refreshLive(); } });
+  var hiddenAt = 0;
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!S.month) return;
+    if (S.month !== curMonth() && hiddenAt && Date.now() - hiddenAt >= AWAY_MS) toThisMonth(false);   // 오래 떠나 있었으면 이번 달로
+    else load(false);
+    refreshLive();
+  });
 
   /* ---------- 캡처방지 ---------- */
   // The Android app blocks screenshots and screen recording itself (FLAG_SECURE in MainActivity.java).

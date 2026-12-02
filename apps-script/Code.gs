@@ -2111,14 +2111,21 @@ function shiftsFor_(month, all) {
 /**
  * Most frequent (출근, 퇴근) pair per worker over the last 90 days, used as the default when
  * entering a shift by hand. '*' = everyone. Ties go to the most recent shift.
+ * One night entered as two rows (22:00 – 00:00, then the same person's 00:00 – 08:00 the next day) counts as one
+ * 22:00 – 08:00 shift, so a night worker's pattern is the whole night either way (the page fills 내가 근무했어요 with it).
  */
 function usualShifts_(all) {
   var since = Utilities.formatDate(new Date(Date.now() - 90 * 24 * 3600 * 1000), TZ, 'yyyy-MM-dd');
-  var cnt = {}, out = {};
+  var cnt = {}, out = {}, eve = {}, morning = {};
+  var next = function (d) { return Utilities.formatDate(new Date((toMin_(d, '00:00') + 1440) * 60000), 'UTC', 'yyyy-MM-dd'); };
+  all.forEach(function (s) { if (s.end === '00:00' && s.start !== '00:00') eve[s.member + '|' + next(s.date)] = 1; });
+  all.forEach(function (s) { if (s.start === '00:00' && s.end && s.end !== '00:00' && eve[s.member + '|' + s.date]) morning[s.member + '|' + s.date] = s.end; });
   all.forEach(function (s) {
     if (!s.end || s.date < since) return;
+    if (s.start === '00:00' && morning[s.member + '|' + s.date]) return;   // the second half of a night: counted with its first
+    var end = s.end === '00:00' && s.start !== '00:00' ? morning[s.member + '|' + next(s.date)] || s.end : s.end;
     [s.member, '*'].forEach(function (who) {
-      var k = s.start + '|' + s.end;
+      var k = s.start + '|' + end;
       var c = cnt[who] = cnt[who] || {};
       var o = c[k] = c[k] || { n: 0, last: '' };
       o.n++; if (s.date > o.last) o.last = s.date;

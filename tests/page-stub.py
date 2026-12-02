@@ -7,7 +7,8 @@ It puts a fake google.script.run (api(store, fn, args)) with two stores of made-
 Address options: ?delay=ms (server answer time, to see the loading screen), ?fail=N (the first N getBoot calls fail),
 ?store=31949 (a link that names the store), ?gs=1 (adds a third store without 저회전 and without 전산),
 ?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
-?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse).
+?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
+?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
@@ -42,6 +43,10 @@ stub = r'''
     DB["31949"].shifts.push([7, "e1", lastDay, "박두왕", "22:00", "00:00", ""], [8, "e2", mon + "-01", "박두왕", "00:00", "08:00", ""]);
     DB["25377"].shifts.push([9, "e3", lastDay, "김성휘", "22:00", "08:00", ""]);
   }
+  // ?night=1: the night between two days ago and yesterday is missing in 둘리점 (two days ago 22:00 – 24:00 and
+  // yesterday 00:00 – 08:00 empty), and 김성휘's usual shift is 22:00 – 08:00: 내가 근무했어요 on either fills that night
+  if (Q.get("night")) DB["25377"].shifts.push([10, "n1", d(2), "전병훈", "08:00", "13:00", ""], [11, "n2", d(2), "이국환", "13:00", "22:00", ""]);
+  var USUAL = Q.get("night") ? { "*": ["08:00", "13:00"], "김성휘": ["22:00", "08:00"] } : { "*": ["08:00", "13:00"] };
   var H = 3600000, T0 = Date.now();
   var AUTO = Q.get("auto") ? { u: T0 + 47 * H + 12 * 60000, h: 48 } : null;   // ?auto=1: 새 요청 자동 허용 is on
   var ACC = [
@@ -79,7 +84,7 @@ stub = r'''
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000], ["전병훈", 1, 1200, 2, 2400]], todo: [4, 4800] } : null;
-    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: { "*": ["08:00", "13:00"] }, members: o.members, others: others };
+    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: USUAL, members: o.members, others: others };
     return Q.get("own") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */

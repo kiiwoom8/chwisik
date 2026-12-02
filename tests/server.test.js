@@ -569,4 +569,15 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   exec("GRADES = {}");
 }
 
+// ----- Q. usual shift: a night entered as two rows counts as one 22:00 – 08:00 (owner, 2026-12-03) -----
+{
+  const q = (k, dt, m, a, b) => ({ key: k, date: dt, member: m, start: a, end: b });
+  const u = exec('usualShifts_(' + JSON.stringify([
+    q('q2', day(4), '이제일', '00:00', '08:00'), q('q1', day(5), '이제일', '22:00', '00:00'),   // morning half listed first
+    q('q3', day(4), '이제일', '22:00', '00:00'), q('q4', day(3), '이제일', '00:00', '08:00'),
+    q('q5', day(2), '이제일', '22:00', '00:00'),   // its morning half not entered
+    q('q6', day(3), '김성휘', '22:00', '08:00'), q('q7', day(3), '전병훈', '00:00', '08:00'), q('q8', day(2), '전병훈', '00:00', '08:00')]) + ')');
+  ok('Q two-row nights are one shift; a lone 00:00 row stays itself', u['이제일'].join('-') === '22:00-08:00' && u['김성휘'].join('-') === '22:00-08:00' && u['전병훈'].join('-') === '00:00-08:00' && u['*'].join('-') === '22:00-08:00', u);
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');
