@@ -550,8 +550,9 @@ body.gated { overflow: hidden; }
      "chwisik.me.<id>"; the first store (LEGACY_STORE) keeps the old keys without a store part ("chwisik.me"),
      so phones from before stores existed carry on as that store. "" = no store chosen on this phone yet. */
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
-  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], usual: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
+  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
+  function isLead(m) { return !!(m && (m.grade === "관리자" || m.grade === "매니저")); }   // 서버 GRADES
   var fmt = function (n) { return Math.round(Number(n || 0)).toLocaleString("ko-KR"); };  // whole numbers only (원가 has no decimals)
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
@@ -936,7 +937,7 @@ body.gated { overflow: hidden; }
     $("mPrev").disabled = !S.month || S.month <= mr[0];
     $("mNext").disabled = !S.month || S.month >= mr[1];
     var mm = memberOf(S.me);
-    $("meName").textContent = mm ? mm.full : "선택 안 됨";
+    $("meName").textContent = mm ? mm.full + (isLead(mm) ? " · " + mm.grade : "") : "선택 안 됨";
 
     var cTodo = 0, cEat = 0, cVoid = 0, cAll = 0, cJeo = 0, myEat = { n: 0, w: 0, m: 0 }, myVoid = { n: 0, w: 0 };
     S.rows.forEach(function (r) {
@@ -1393,18 +1394,22 @@ body.gated { overflow: hidden; }
         var x = by[a], y = by[b];
         return (all ? (y.ew + y.vw) - (x.ew + x.vw) || y.ew - x.ew : y.ew - x.ew || (y.ew + y.vw) - (x.ew + x.vw)) || a.localeCompare(b, "ko");
       });
+      // 직원 보기 (S.own !== null): 서버가 다른 사람의 취식을 빼고 보냄 → 다른 사람 취식 칸과 취식 합계는 '–', 취식 표는 합계 줄 없이 내 줄만
+      var own = S.own !== null, ownNote = own ? " · 취식은 내 것만 보여요" : "";
+      function ec(k, v) { return own && k !== S.own ? "–" : fmt(v); }
       var t = all
         ? table(title + "직원별 폐기 / 취식", ["직원", "폐기 수량", "폐기 원가", "취식 수량", "취식 원가"],
-            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), fmt(o.en), fmt(o.ew)], keys: [k, o.vn, o.vw, o.en, o.ew] }; }),
-            ["합계", fmt(tot.vn), fmt(tot.vw), fmt(tot.en), fmt(tot.ew)],
-            "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · 취식·폐기에는 저회전도 들어가요" + scope + closedNote,
+            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o.ew)], keys: [k, o.vn, o.vw, o.en, o.ew] }; }),
+            ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(tot.en), own ? "–" : fmt(tot.ew)],
+            "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · 취식·폐기에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: -1, dir: "desc" })   // 기본 = 폐기 + 취식 원가 순 (names 순서): 열이 따로 없어서 삼각형은 모두 옅게
-        : table(title + "직원별 취식", ["직원", "취식 수량", "취식 원가"],
+        : table(title + (own ? "내 취식" : "직원별 취식"), ["직원", "취식 수량", "취식 원가"],
             names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.en), fmt(o.ew)], keys: [k, o.en, o.ew] }; }),
-            ["합계", fmt(tot.en), fmt(tot.ew)],
-            "원가 기준 · 취식에는 저회전도 들어가요" + scope + closedNote,
+            own ? null : ["합계", fmt(tot.en), fmt(tot.ew)],
+            "원가 기준 · 취식에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: 2, dir: "desc" });
-      t.querySelector("tfoot td:last-child").classList.add("hot");  // 취식 원가 합계는 빨간색으로 강조
+      var hot = t.querySelector("tfoot td:last-child");
+      if (hot && !own) hot.classList.add("hot");  // 취식 원가 합계는 빨간색으로 강조
       return t;
     }
     // 제목 줄 오른쪽 끝의 작은 필터 버튼: 누르면 바로 아래에 메뉴 (직원별 표 = [취식] [폐기 + 취식], 근무 시간 = [모든 점포] [지금 점포])
@@ -1570,9 +1575,11 @@ body.gated { overflow: hidden; }
     if (sort) apply();
     if (!rows.length) { var tr0 = mk("tr"), td0 = mk("td", "", "아직 기록이 없어요."); td0.colSpan = heads.length; td0.style.textAlign = "center"; tr0.appendChild(td0); tb.appendChild(tr0); }
     t.appendChild(tb);
-    var tf = mk("tfoot"), trf = mk("tr");
-    foot.forEach(function (v, i) { trf.appendChild(mk("td", i ? "num" : "", v)); });
-    tf.appendChild(trf); t.appendChild(tf);
+    if (foot) {   // null = no 합계 줄 (직원 보기의 직원별 취식)
+      var tf = mk("tfoot"), trf = mk("tr");
+      foot.forEach(function (v, i) { trf.appendChild(mk("td", i ? "num" : "", v)); });
+      tf.appendChild(trf); t.appendChild(tf);
+    }
     tw.appendChild(t); wrap.appendChild(tw);
     var p = mk("p", "meta", note); p.style.color = "var(--muted)"; p.style.fontSize = "13px";
     wrap.appendChild(p);
@@ -2064,7 +2071,7 @@ body.gated { overflow: hidden; }
     if (!force && S.busy) return;
     var first = !S.ready;
     S.ready = true; S.failed = false;
-    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.others = res.others || []; S.closed = res.closed || null; S.usual = res.usual || {}; if (res.members) S.members = res.members;
+    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; if (res.members) S.members = res.members;
     MONTHS[res.month] = res;
     render();
     if (first) arrive();
@@ -2078,12 +2085,12 @@ body.gated { overflow: hidden; }
   /* Last data seen (per store), so the next start draws at once and fixes itself when the server answers. */
   function saveCache(res) {
     if (res.month !== S.months[0]) return;
-    lsSet(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res }));
+    lsSet(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res, me: S.me }));
   }
   function loadCache() {
     try {
       var c = JSON.parse(lsGet(K("cache")) || "null");
-      if (!c || !c.month || !c.months || c.months[0] !== c.month.month || c.month.month !== curMonth()) return false;
+      if (!c || !c.month || !c.months || c.months[0] !== c.month.month || c.month.month !== curMonth() || (c.me || "") !== S.me) return false;   // 다른 이름이 본 것은 안 씀 (직원은 자기 취식만)
       S.months = c.months; S.month = c.month.month; S.live = c.live; S.members = c.month.members || [];
       take(c.month, true);
       return true;
@@ -2094,7 +2101,7 @@ body.gated { overflow: hidden; }
     if (S.busy || !S.month) return Promise.resolve();
     var month = S.month, bar = force;
     if (bar) pend(1);
-    return run("getMonth", month, force ? "" : S.version, !!fresh).then(function (res) {
+    return run("getMonth", month, force ? "" : S.version, !!fresh, S.me, tok(S.me)).then(function (res) {
       if (bar) pend(-1);
       setOnline(true);
       if (res && S.busy === 0 && month === S.month) take(res);
@@ -2127,7 +2134,11 @@ body.gated { overflow: hidden; }
   }
 
   /* ---------- name picker ---------- */
-  function choose(full) { S.me = full; lsSet(K("me"), S.me); $("picker").hidden = true; S.who = ""; render(); installUrl(); }
+  function choose(full) {
+    var was = S.me;
+    S.me = full; lsSet(K("me"), S.me); $("picker").hidden = true; S.who = ""; render(); installUrl();
+    if (was !== full) { MONTHS = {}; load(true); }   // 등급에 따라 보이는 취식이 달라서 (직원 = 자기 취식만) 새로 받음
+  }
 
   /* ---------- 점포 고르기 ---------- */
   var carryMe = "";   // the name used in the store we came from: offered in the next store if it is on its list too
@@ -2203,7 +2214,7 @@ body.gated { overflow: hidden; }
       : "같은 이름으로 등록된 모든 점포에서 이 비밀번호를 써요. (4자 이상)";
     $("pwInput").value = ""; $("pwInput").autocomplete = login ? "current-password" : "new-password";
     $("pwInput").placeholder = login ? "비밀번호" : "새 비밀번호 (4자 이상)";
-    $("pwRemove").hidden = login || !m.hasPw;
+    $("pwRemove").hidden = login || !m.hasPw || isLead(m);   // 관리자·매니저는 비밀번호를 없앨 수 없음 (바꾸기만)
     $("pwOk").textContent = login ? "확인" : "저장";
     $("pwOk").disabled = false;
     $("pwSheet").hidden = false;

@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-12-02 (a late tag on a closed month moves its 월별 마감 numbers; November re-closed once)
+Last updated: 2026-12-02 (등급: 관리자 / 매니저 / 직원; 직원 see only their own 취식)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -349,6 +349,14 @@ google account. one the account is allowed, always allow the account".
 - The server returns the same HMAC token for the name in every store. The device keeps it in localStorage under `chwisik.staffToken.<full name>`. On upgrade the page validates a token from the current store's old `chwisik.tok[.<id>]` map before saving it for all stores. A password change invalidates the previous token. The server checks the token and store membership for `setTag`, `saveShift`, `deleteShift`, and `setPassword`.
 - The five-attempt, ten-minute login limit is shared across stores per full name. The **개발자 비밀번호 설정** menu stores the developer bypass as `DEV_PW_HASH`. The **직원 비밀번호 지우기** menu clears the worker's password from every store by full name.
 
+## 등급 (관리자 / 매니저 / 직원, since 2026-12-02)
+
+- `GRADES` in Code.gs: 관리자 김성휘, 전병훈, 주현정; 매니저 강해나, 전관호; every other name is 직원. By full name, in every store. Change it in code and push. An empty `GRADES` turns 등급 off (everyone sees everything; the older tests run that way).
+- 관리자 / 매니저 always have a password. One who never set one logs in with `GRADE_DEFAULT_PW` = `0000` (not written to the sheet; it is their effective hash until they change it in 비밀번호). They can change it, not remove it; 직원 비밀번호 지우기 on them brings 0000 back.
+- What a phone sees comes from the server (`getMonth` → `viewer_` / `viewFor_`): a 관리자 / 매니저 with a good token, or the owner's Google account, gets everything. Anyone else gets their own 취식 only: other people's 취식 lines are left out, their 취식 수량 / 원가 are 0 in `closed` and other stores' `eat`, and `own` = the viewer. A phone with no verified name (`own = ''`) gets no 취식 at all. 폐기, 미등록, 저회전, 출근일지 and 근무 시간 stay visible to everyone.
+- 관리자 and 매니저 see the same for now. 접근 계정 stays on the owner's Google account.
+- Limit: a 직원 without a password can pick another password-less 직원's name and see that person's 취식.
+
 ## Spreadsheet menu: 취식 관리
 
 - **BGF 점포시스템 비밀번호 입력 · <store>** (one item per store with an import adapter): stores that store's password and test-logs in; the alert shows the store name BGF answered. Handlers: `menuSetPassword`, `menuSetPassword2`, `menuSetPassword3` (by position in `STORES`).
@@ -426,8 +434,8 @@ The page calls the server with `run(fn, …args)`, always for its store. On the 
 | `getBoot(me, token)` | `{init: getInit(…), month: getMonth(newest month, '')}`: the page's first call (one round trip instead of two) |
 | `getPage(knownHash)` | `{hash, html}` of `Index.html`, or `null` if the app already has that hash (app self-update) |
 | `api(store, fn, args)` | the `/exec` page's entry: sets the store, runs one of the functions below |
-| `getInit(me, token)` | members (`{full, short, hasPw}`), months (items + shifts), data version, live-import info (`{label, off, error, added, wait}`; `wait` = `'pw'` no 전산 password yet, `'adapter'` no import for this chain, else `''`), `meOk` (false = this phone must enter the password again), `store` (id), `stores` (`[{id, name, short, chain, jeo}]`, the stores that are on), `admin` (`{wait}`, only when the caller's key is the owner's account) |
-| `getMonth(month, knownVersion, fresh)` | rows + cancels + shifts + `usual` + `others` + `closed` for `yyyy-MM`, with `store` and `version`; `null` if `knownVersion` is current (cheap polling). Kept in the cache per (store, month, version); `fresh = true` (pull to refresh, sync button) reads the sheets anyway. |
+| `getInit(me, token)` | members (`{full, short, hasPw, grade}`), months (items + shifts), data version, live-import info (`{label, off, error, added, wait}`; `wait` = `'pw'` no 전산 password yet, `'adapter'` no import for this chain, else `''`), `meOk` (false = this phone must enter the password again), `store` (id), `stores` (`[{id, name, short, chain, jeo}]`, the stores that are on), `admin` (`{wait}`, only when the caller's key is the owner's account) |
+| `getMonth(month, knownVersion, fresh, me, token)` | rows + cancels + shifts + `usual` + `others` + `closed` for `yyyy-MM`, with `store` and `version`; `null` if `knownVersion` is current (cheap polling). Kept in the cache per (store, month, version); `fresh = true` (pull to refresh, sync button) reads the sheets anyway. `me` / `token` = the phone's name: a 직원 gets the 직원 view (등급) with `own` set and `version` ending `|o:<name>`. |
 | `setTag(rowHint, key, type, memberFull, month, note, me, token)` | type `취식` / `폐기` / `''` (clear). `note='근무외'` kept only for 폐기. Refuses rows another worker tagged. Returns the fresh month. |
 | `addMember(full)` | adds to 직원 |
 | `saveShift(key, date, memberFull, start, end, memo, month, token)` | create (`key=''`) or edit own shift; checks format, overlap, future times; may trim another worker's 퇴근 (교대 겹침 정리), listed in `res.trimmed: [[member, end]]` |

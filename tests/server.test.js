@@ -19,6 +19,7 @@ const sh = doc.insertSheet('출근일지'); sh.data.push(S.SHIFT_HEADERS.slice()
 doc.insertSheet('월별 합계'); const lg = doc.insertSheet('가져오기 기록'); lg.data.push(['실행시각', '대상 기간', '전표 수', '새 품목', '결과']);
 Object.assign(props, { ACCESS_OFF: '1', BGF_PW: 'pw-a', VER: '100', LIVE_TRIGGER: '5', OCT_IMPORT: '1', OCT_APPLY: '1', OCT_APPLY2: '1', JEO_BACKFILL: '1', JEO_DIV: '31' });
 log.triggers.push('liveTick', 'nightly');
+exec('GRADES = {}');   // 등급 off for the older cases (their names have no password); section P turns it on
 
 // ----- A. a page from before stores existed calls the functions directly -----
 let boot = exec("getBoot('김성휘', '')");
@@ -524,6 +525,41 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('O November: last day of October, the month, and 12/01 00:00 only', JSON.stringify(got) === JSON.stringify(['2026-10-31 22:00', '2026-11-15 09:00', '2026-11-30 22:00', '2026-12-01 00:00']), got);
   got = sf('2026-12', rows);
   ok('O December reaches 2027-01-01 00:00 over the year end', JSON.stringify(got) === JSON.stringify(['2026-11-30 22:00', '2026-12-01 00:00', '2026-12-01 07:30', '2026-12-31 22:00', '2027-01-01 00:00']), got);
+}
+
+// ----- P. 등급 (owner, 2026-12-02): 관리자 / 매니저 always have a password (default 0000); 직원 see only their own 취식 -----
+{
+  exec("GRADES = { '김성휘': '관리자', '전병훈': '매니저' }");
+  Object.keys(cache).filter(k => k.startsWith('pwfail_')).forEach(k => delete cache[k]);   // section I locked 김성휘 for 10 min
+  const A = '25377';
+  exec("withLock_(function () { writeMemberPassword_('김성휘', ''); writeMemberPassword_('전병훈', ''); })");
+  staffApi(A, 'addMember', ['이직원']);
+  staffApi(A, 'addMember', ['박직원']);
+  const line = (k, nm, type, who, member) => ['p-' + k, day(1), day(1) + ' 12:0' + k + ':00', nm, 'p' + k, '간편식', 1, 500, 500, 900, 900, '90' + k, type, who, member, '', mon, '', ''];
+  items.data.push(line(1, '김밥P', '취식', '김성휘', '김성휘'), line(2, '우유P', '취식', '이직원', '이직원'), line(3, '빵P', '폐기', '성휘', '김성휘'), line(4, '콜라P', '취식', '박직원', '박직원'));
+  let init = staffApi(A, 'getInit', ['김성휘', '']);
+  const mOf = (ms, f) => ms.find(m => m.full === f);
+  ok('P 관리자 without a password gets the default one', !init.meOk && mOf(init.members, '김성휘').hasPw && mOf(init.members, '김성휘').grade === '관리자' && mOf(init.members, '이직원').grade === '직원' && !mOf(init.members, '이직원').hasPw, init.members);
+  ok('P no sheet write for the default password', mem.data[1][3] === '');
+  const adm = staffApi(A, 'login', ['김성휘', '0000']).token, mgr = staffApi(A, 'login', ['전병훈', '0000']).token;
+  ok('P 관리자 and 매니저 log in with 0000 (in every store of the name)', !!adm && !!mgr && staffApi(A, 'getInit', ['김성휘', adm]).meOk && staffApi(bStore, 'getInit', ['김성휘', adm]).meOk);
+  ok('P a 관리자 cannot remove the password', denied(() => staffApi(A, 'setPassword', ['김성휘', adm, '']), /없앨 수 없어요/));
+  const isEat = r => r[8] === '취식';
+  const wk = staffApi(A, 'getMonth', [mon, '', true, '이직원', '']);
+  ok('P 직원: own 취식 only, every 폐기 kept', wk.own === '이직원' && wk.rows.filter(isEat).every(r => r[9] === '이직원') && wk.rows.some(r => r[1] === 'p-2') && wk.rows.some(r => r[1] === 'p-3') && !wk.rows.some(r => r[1] === 'p-1' || r[1] === 'p-4'), wk.rows.map(r => [r[1], r[8], r[9]]));
+  ok('P 직원: other stores send no one else\'s 취식', wk.others.every(o => o.eat.rows.every(c => c[0] === '이직원' || (!c[3] && !c[4]))), wk.others.map(o => o.eat));
+  const ad = staffApi(A, 'getMonth', [mon, '', true, '김성휘', adm]), mg = staffApi(A, 'getMonth', [mon, '', true, '전병훈', mgr]);
+  ok('P 관리자 / 매니저 see everyone\'s 취식', [ad, mg].every(x => x.own === undefined && ['p-1', 'p-2', 'p-4'].every(k => x.rows.some(r => r[1] === k))) && ad.others.some(o => o.eat.rows.some(c => c[0] === '김성휘' && c[4] > 0)));
+  const bad = staffApi(A, 'getMonth', [mon, '', true, '김성휘', 'old-token']);
+  ok('P a 관리자 name without its password sees no 취식', bad.own === '' && !bad.rows.some(isEat), bad.rows.map(r => [r[1], r[8]]));
+  ok('P the version says who it is for', wk.version !== ad.version && staffApi(A, 'getMonth', [mon, wk.version, false, '이직원', '']) === null && staffApi(A, 'getMonth', [mon, wk.version, false, '김성휘', adm]) !== null && staffApi(A, 'getMonth', [mon, ad.version, false, '김성휘', adm]) === null);
+  const kept = staffApi(A, 'getMonth', [mon, '', false, '김성휘', adm]);
+  ok('P the kept answer stays whole after a 직원 call', ['p-1', 'p-4'].every(k => kept.rows.some(r => r[1] === k)));
+  r = staffApi(A, 'setTag', [0, 'p-2', '', '이직원', mon, '', '이직원', '']);
+  ok('P a 직원\'s tag answer is filtered too', r.own === '이직원' && !r.rows.some(isEat), r.rows.map(x => [x[1], x[8], x[9]]));
+  const adm2 = staffApi(A, 'setPassword', ['김성휘', adm, 'new-admin-pw']).token;
+  ok('P a changed 관리자 password replaces 0000', !!adm2 && denied(() => staffApi(A, 'login', ['김성휘', '0000']), /맞지 않아요/) && staffApi(A, 'getInit', ['김성휘', adm2]).meOk);
+  exec("GRADES = {}");
 }
 
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

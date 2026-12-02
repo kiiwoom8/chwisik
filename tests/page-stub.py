@@ -13,6 +13,7 @@ Google sign-in for the stub: after the gate's button, gPoll answers none, none, 
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
 ?auto=1: 새 요청 자동 허용 is on, 47 h left).
+?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 (월별 합계: others' 취식 '–', no 취식 합계).
 The page keeps its data in localStorage: run localStorage.clear() in the console to start as a new phone.
 """
 import io, sys, re
@@ -30,9 +31,9 @@ stub = r'''
   var prevMon = new Date(Date.UTC(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
   function d(n) { return new Date(Date.now() + 540 * 60000 - n * 86400000).toISOString().slice(0, 10); }
   var DB = {
-    "25377": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false }, { full: "전병훈", short: "병훈", hasPw: false }, { full: "이국환", short: "국환", hasPw: true }],
+    "25377": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false, grade: "관리자" }, { full: "전병훈", short: "병훈", hasPw: false }, { full: "이국환", short: "국환", hasPw: true }],
       rows: [], shifts: [[2, "s1", d(1), "전병훈", "08:00", "13:00", ""], [3, "s2", d(1), "이국환", "13:00", "22:00", ""], [4, "s3", d(1), "김성휘", "22:00", "08:00", ""], [5, "s4", today, "전병훈", "08:00", "", ""]] },
-    "31949": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false }, { full: "박두왕", short: "두왕", hasPw: false }],
+    "31949": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false, grade: "관리자" }, { full: "박두왕", short: "두왕", hasPw: false }],
       rows: [], shifts: [[2, "t1", d(2), "김성휘", "09:00", "15:00", ""], [3, "t2", d(2), "박두왕", "15:00", "23:00", ""], [4, "t3", d(3), "박두왕", "15:00", "23:30", ""], [5, "t4", d(5), "박두왕", "22:00", "00:00", ""], [6, "t5", d(4), "박두왕", "00:00", "08:00", ""]] },
     "gs-sinjeong": { ver: 1, members: [], rows: [], shifts: [] }
   };
@@ -72,16 +73,27 @@ stub = r'''
     var y = +m.slice(0, 4), mm = +m.slice(5, 7), prev = new Date(Date.UTC(y, mm - 1, 0)).toISOString().slice(0, 10), next = new Date(Date.UTC(y, mm, 1)).toISOString().slice(0, 10);
     return function (s) { return (s[2] >= prev && s[2] <= m + "-31") || (s[2] === next && s[4] === "00:00"); };
   }
-  function month(st, m) {
+  function month(st, m, me) {
     var o = DB[st];
     var others = STORES.filter(function (x) { return x.id !== st; }).map(function (x) {
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000], ["전병훈", 1, 1200, 2, 2400]], todo: [4, 4800] } : null;
-    return { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: { "*": ["08:00", "13:00"] }, members: o.members, others: others };
+    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: { "*": ["08:00", "13:00"] }, members: o.members, others: others };
+    return Q.get("own") ? ownView(out, me) : out;
+  }
+  /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */
+  function ownView(out, me) {
+    if (me === "김성휘") return out;
+    function eat(rows) { return rows.map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0]; }).filter(function (c) { return c[1] || c[2] || c[3] || c[4]; }); }
+    var o = Object.assign({}, out, { own: me || "", version: out.version + "|o:" + (me || "") });
+    o.rows = out.rows.filter(function (r) { return r[8] !== "취식" || r[9] === me; });
+    if (out.closed) o.closed = { at: out.closed.at, todo: out.closed.todo, rows: eat(out.closed.rows) };
+    o.others = out.others.map(function (x) { return Object.assign({}, x, { eat: { rows: eat(x.eat.rows), todo: x.eat.todo } }); });
+    return o;
   }
   var F = {
-    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length } : undefined }, month: month(st, mon) }; },
+    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length } : undefined }, month: month(st, mon, me) }; },
     getAccounts: function () { if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요."); return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO }; },
     setAccess: function (st, e, s) {
       if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)");
@@ -108,9 +120,9 @@ stub = r'''
       a.nm = nm;
       return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO };
     },
-    getMonth: function (st, m, known, fresh) { return known === String(DB[st].ver) ? null : month(st, m); },
+    getMonth: function (st, m, known, fresh, me) { var r = month(st, m, me); return known === r.version ? null : r; },
     refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : "pw" }; },
-    setTag: function (st, hint, key, type, member, m) { var o = DB[st]; o.rows.forEach(function (r) { if (r[1] === key) { r[8] = type; r[9] = type ? member : ""; r[10] = type ? member : ""; } }); o.ver++; return month(st, m); },
+    setTag: function (st, hint, key, type, member, m, note, me) { var o = DB[st]; o.rows.forEach(function (r) { if (r[1] === key) { r[8] = type; r[9] = type ? member : ""; r[10] = type ? member : ""; } }); o.ver++; return month(st, m, me || member); },
     addMember: function (st, full) { DB[st].members.push({ full: full, short: full.slice(1), hasPw: false }); return DB[st].members; },
     saveShift: function (st, key, date, member, a, b, memo, m) {
       if (Q.get("savefail")) throw new Error("다른 기록과 겹쳐요 (stub)");

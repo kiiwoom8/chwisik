@@ -1394,7 +1394,7 @@ function api(store, fn, args, dev) {
 function getBoot(me, token) {
   access_();
   var init = getInit(me, token);
-  return { init: init, month: getMonth(init.months[0], '') };
+  return { init: init, month: getMonth(init.months[0], '', false, me, token) };
 }
 
 /** The page source, for the app to update itself. null when the app already has this version (hash). */
@@ -1423,7 +1423,7 @@ function bumpVersion_(shared) {
 /** A version newer than the store's current one (the clock, or +1 when two changes fall in the same millisecond). */
 function nextVer_(st) { return String(Math.max(Date.now(), Number(pget_('VER', st) || 0) + 1)); }
 function version_() {
-  var cur = store_(), v = 'pw1.' + (pget_('VER') || '0');   // old cached months have per-store password flags
+  var cur = store_(), v = 'pw2.' + (pget_('VER') || '0');   // old cached months have per-store password flags / no 등급
   onStores_().forEach(function (st) { if (st !== cur) v += '.' + (pget_('SVER', st) || '0'); });
   return v;
 }
@@ -1469,6 +1469,17 @@ function memberRows_(st) {
     return { row: i + 2, full: full, short: String(r[1]).trim() || shortName_(full), pw: String(r[3]).trim() };
   }).filter(function (m) { return m.full; }));
 }
+/*
+ * 등급 (owner, 2026-12-02): 관리자 / 매니저 by full name, everyone else is 직원. 관리자 and 매니저 always have a
+ * password: one they never set is GRADE_DEFAULT_PW (no sheet write; it is their effective hash until they change it),
+ * and they can't remove it. 직원 see only their own 취식 lines and totals (viewFor_); 폐기 stays visible to all.
+ * To change a grade, edit GRADES and push.
+ */
+var GRADE_ADMIN = '관리자', GRADE_MANAGER = '매니저', GRADE_WORKER = '직원';
+var GRADES = { '김성휘': GRADE_ADMIN, '전병훈': GRADE_ADMIN, '주현정': GRADE_ADMIN, '강해나': GRADE_MANAGER, '전관호': GRADE_MANAGER };
+var GRADE_DEFAULT_PW = '0000';
+function gradeOf_(full) { return Object.prototype.hasOwnProperty.call(GRADES, full) ? GRADES[full] : GRADE_WORKER; }
+function seesAll_(grade) { return grade === GRADE_ADMIN || grade === GRADE_MANAGER; }
 /** First existing password in configured store order wins if the old per-store passwords differ. */
 function memberPasswords_() {
   var passwords = Object.create(null);
@@ -1477,11 +1488,55 @@ function memberPasswords_() {
       if (m.pw && !passwords[m.full]) passwords[m.full] = m.pw;
     });
   });
+  onStores_().forEach(function (st) {
+    memberRows_(st).forEach(function (m) {
+      if (!passwords[m.full] && seesAll_(gradeOf_(m.full))) passwords[m.full] = pwHash_(m.full, GRADE_DEFAULT_PW);
+    });
+  });
   return passwords;
 }
 function members_() {
   var rows = memberRows_(), passwords = memberPasswords_();
-  return rows.map(function (m) { return { full: m.full, short: m.short, hasPw: !!passwords[m.full] }; });
+  return rows.map(function (m) { return { full: m.full, short: m.short, hasPw: !!passwords[m.full], grade: gradeOf_(m.full) }; });
+}
+
+/**
+ * Who is looking (me/token of the phone): { full, all }. all = sees every 취식 line and total: a 관리자 / 매니저
+ * whose token is good, or the owner's Google account. Anyone else sees their own 취식 only; a name whose
+ * password this phone hasn't entered sees no 취식 at all.
+ */
+function viewer_(me, token) {
+  if (ownerCaller_() || !Object.keys(GRADES).length) return { full: '', all: true };   // GRADES empty = 등급 off
+  var full = '';
+  if (me) { try { full = authMember_(me, token).full; } catch (e) { full = ''; } }
+  return { full: full, all: !!full && seesAll_(gradeOf_(full)) };
+}
+function viewTag_(vw) { return vw.all ? '' : '|o:' + vw.full; }
+/** A month answer (getMonth shape) as this viewer may see it: other people's 취식 left out, 폐기 kept. */
+function viewFor_(out, vw) {
+  if (!out || vw.all) return out;
+  var me = vw.full;
+  function eatRows(rows) {   // [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가]
+    return (rows || []).map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0]; })
+      .filter(function (c) { return c[1] || c[2] || c[3] || c[4]; });
+  }
+  var o = {};
+  Object.keys(out).forEach(function (k) { o[k] = out[k]; });
+  o.rows = (out.rows || []).filter(function (r) { return r[8] !== '취식' || r[9] === me; });
+  o.cancels = (out.cancels || []).map(function (c) {
+    var c2 = c.slice();
+    c2[5] = (c[5] || []).map(function (x) { return x[2] === '취식' && x[3] !== me ? [x[0], x[1], '', ''] : x; });
+    return c2;
+  });
+  if (out.closed) o.closed = { at: out.closed.at, todo: out.closed.todo, rows: eatRows(out.closed.rows) };
+  o.others = (out.others || []).map(function (s) {
+    var s2 = {};
+    Object.keys(s).forEach(function (k) { s2[k] = s[k]; });
+    if (s.eat) s2.eat = { rows: eatRows(s.eat.rows), todo: s.eat.todo };
+    return s2;
+  });
+  o.own = me;   // the page: 직원 view (취식 of `own` only)
+  return o;
 }
 function memberRow_(full) {
   var m = null;
@@ -1585,6 +1640,7 @@ function setPassword(full, token, newPw) {
   if (newPw && (newPw.length < 4 || newPw.length > 30)) throw new Error('비밀번호는 4~30자로 해 주세요.');
   return withLock_(function () {
     var m = authMember_(full, token);
+    if (!newPw && seesAll_(gradeOf_(m.full))) throw new Error(gradeOf_(m.full) + '는 비밀번호를 없앨 수 없어요. 바꾸기만 할 수 있어요.');
     var hash = newPw ? pwHash_(m.full, newPw) : '';
     writeMemberPassword_(m.full, hash);
     return { token: token_(m.full, hash), members: members_() };
@@ -1606,7 +1662,7 @@ function menuClearMemberPw() {
   try {
     var name = r.getResponseText().trim();
     withLock_(function () { writeMemberPassword_(name, ''); });
-    ui.alert(name + ' 님 비밀번호를 모든 점포에서 지웠어요.');
+    ui.alert(name + ' 님 비밀번호를 모든 점포에서 지웠어요.' + (seesAll_(gradeOf_(name)) ? ' ' + gradeOf_(name) + '라서 이제 기본 비밀번호 ' + GRADE_DEFAULT_PW + '로 들어가요.' : ''));
   } catch (e) { ui.alert(e.message); }
 }
 function shortName_(full) {
@@ -1667,14 +1723,24 @@ var MONTH_CACHE_S = 3600;   // a month's answer stays in the cache this long (pe
  * The answer is kept in CacheService per (store, month, version), so only the first caller after a change
  * reads the sheets; the others (every open phone polls) get the kept answer. fresh = true (pull to refresh,
  * sync button) reads the sheets anyway: for hand changes that don't move the version (a deleted row).
+ * me/token: the phone's name; a 직원 gets the answer without other people's 취식 (viewFor_), and the version
+ * carries who it was made for, so a name change or a login brings a new answer.
  */
-function getMonth(month, knownVersion, fresh) {
+function getMonth(month, knownVersion, fresh, me, token) {
   access_();
-  var v = version_();
-  if (knownVersion && knownVersion === v) return null;
+  var vw = viewer_(me, token);
+  var v = version_(), vv = v + viewTag_(vw);
+  if (knownVersion && knownVersion === vv) return null;
   month = /^\d{4}-\d\d$/.test(String(month || '')) ? String(month) : '';
   var st = store_(), ckey = 'mo|' + st.id + '|' + month + '|' + v;
-  if (!fresh) { var hit = bigGet_(ckey); if (hit) return hit; }
+  var out = fresh ? null : bigGet_(ckey);
+  if (!out) out = monthData_(month, v, ckey);
+  out = viewFor_(out, vw);   // a copy for a 직원 (the kept answer stays whole)
+  if (!vw.all) out.version = vv;
+  return out;
+}
+function monthData_(month, v, ckey) {
+  var st = store_();
   var lines = monthLines_(month);
   var closed = month && month <= pget_('CLOSED') ? readClose_(month) : null;
   var all = readShifts_();
@@ -1974,7 +2040,7 @@ function setTag(rowHint, key, type, memberFull, month, note, me, token) {
     bumpVersion_(true);
   });
   noteActor_(actor.full);
-  return getMonth(month || '', '');
+  return getMonth(month || '', '', false, actor.full, token);
 }
 
 /* ======================= 출근일지 ======================= */
@@ -2300,7 +2366,7 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
     bumpVersion_(true);
   });
   noteActor_(memberFull);
-  var res = getMonth(month || '', '');
+  var res = getMonth(month || '', '', false, memberFull, token);
   if (res && trimmed.length) res.trimmed = trimmed.map(function (t) { return [t.member, t.end]; });
   if (res && closed.length) res.closed = closed.map(function (t) { return [t.member, t.end]; });
   return res;
@@ -2319,7 +2385,7 @@ function deleteShift(key, memberFull, month, token) {
     bumpVersion_(true);
   });
   noteActor_(memberFull);
-  return getMonth(month || '', '');
+  return getMonth(month || '', '', false, memberFull, token);
 }
 
 function addMember(full) {
