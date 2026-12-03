@@ -49,8 +49,8 @@ Start with `docs/DEVNOTES.md`, then `docs/CODEMAP.md` for the code you are about
 ## Conventions
 
 - UI text is Korean. Write it plainly, the way staff talk.
-- 취식 records the **full name** (김성휘). 폐기 records the **first name only** (성휘).
-- 저회전 lines (폐기목록 column S = `저회전`) can be 취식 or 폐기 (폐기 = who handled it), and don't count as 미등록.
+- 취식 and 원가 record the **full name** (김성휘). 폐기 records the **first name only** (성휘). 원가 (third tag) is only for 관리자 / 매니저 names and, like 취식, only its owner (and 관리자 / 매니저) see it.
+- 저회전 lines (폐기목록 column S = `저회전`) can be 취식, 원가 or 폐기 (폐기 = who handled it), and don't count as 미등록.
 - **Stores.** Server code uses `store_()` to select the store. Use `sheet_(SH_…)` for sheets, `pget_` / `pset_` for store properties, `gget_` / `gset_` for shared properties and `ck_()` for store cache keys. Page code keeps store-specific data under `K(name)`. The full name links staff passwords and the monthly 근무 시간 and 직원별 취식 / 폐기 totals across stores.
 - Code.gs functions without a trailing `_` are public (callable from the /exec link): check the caller in every new one, and list the ones the page uses in `apiFns_()`. Every public function that reads or writes data starts with `access_()` (Google account access; DEVNOTES → Access).
 - Never type the BGF password anywhere; BGF's static form scripts (`/websrc/deploy/GJ/*.xfdl.js`) can be read without logging in.

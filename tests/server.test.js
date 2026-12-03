@@ -72,7 +72,7 @@ ok('E 두왕 untagged line is 두왕 미등록 in 둘리 others', vE.others[0].e
 r = exec("api('31949', 'setTag', [2, '900-1', '취식', '김성휘', '" + mon + "', '', '김성휘', ''])");
 ok('E tag written in 두왕 only', r.rows[0][8] === '취식' && doc.getSheetByName('두왕점 폐기목록').data[1][12] === '취식' && items.data[1][12] === '', [r.rows[0], items.data[1]]);
 let rE = exec("api('25377', 'getMonth', ['" + mon + "', '" + vE.version + "'])");
-ok('E 둘리 version moved with the 두왕 tag; 두왕 취식 in others', rE && rE.others[0].eat.rows.length === 1 && JSON.stringify(rE.others[0].eat.rows[0]) === JSON.stringify(['김성휘', 0, 0, 1, 3000]) && rE.others[0].eat.todo[0] === 0, rE && rE.others[0].eat);
+ok('E 둘리 version moved with the 두왕 tag; 두왕 취식 in others', rE && rE.others[0].eat.rows.length === 1 && JSON.stringify(rE.others[0].eat.rows[0]) === JSON.stringify(['김성휘', 0, 0, 1, 3000, 0, 0]) && rE.others[0].eat.todo[0] === 0, rE && rE.others[0].eat);
 exec("api('31949', 'addMember', ['박두왕2'])");
 ok('E 두왕 member change still keeps 둘리 version', exec("api('25377', 'getMonth', ['" + mon + "', '" + rE.version + "'])") === null);
 
@@ -176,10 +176,10 @@ const jc = () => exec("api('25377', 'getMonth', ['2020-01', '', true])").closed;
 const pp = (c, name) => (c.rows.find(x => x[0] === name) || null);
 r = exec(`api('25377', 'setTag', [${rowOf('OLD-3')}, 'OLD-3', '취식', '김성휘', '2020-01', '', '김성휘', ''])`);
 let jcc = jc();
-ok('J late 취식 tag: person row added, 미등록 down', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 1, 300]) && jcc.todo[0] === 0 && jcc.todo[1] === 0 && JSON.stringify(pp(jcc, '전병훈')) === JSON.stringify(['전병훈', 1, 700, 0, 0]) && r.closed && pp(r.closed, '김성휘'), jcc);
+ok('J late 취식 tag: person row added, 미등록 down', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 1, 300, 0, 0]) && jcc.todo[0] === 0 && jcc.todo[1] === 0 && JSON.stringify(pp(jcc, '전병훈')) === JSON.stringify(['전병훈', 1, 700, 0, 0, 0, 0]) && r.closed && pp(r.closed, '김성휘'), jcc);
 exec(`api('25377', 'setTag', [${rowOf('OLD-4')}, 'OLD-4', '취식', '김성휘', '2020-01', '', '김성휘', ''])`);
 jcc = jc();
-ok('J late 저회전 tag: no 미등록 change', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 2, 500]) && jcc.todo[0] === 0, jcc);
+ok('J late 저회전 tag: no 미등록 change', JSON.stringify(pp(jcc, '김성휘')) === JSON.stringify(['김성휘', 0, 0, 2, 500, 0, 0]) && jcc.todo[0] === 0, jcc);
 exec(`api('25377', 'setTag', [${rowOf('OLD-3')}, 'OLD-3', '', '', '2020-01', '', '김성휘', ''])`);
 exec(`api('25377', 'setTag', [${rowOf('OLD-4')}, 'OLD-4', '', '', '2020-01', '', '김성휘', ''])`);
 jcc = jc();
@@ -578,6 +578,71 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
     q('q5', day(2), '이제일', '22:00', '00:00'),   // its morning half not entered
     q('q6', day(3), '김성휘', '22:00', '08:00'), q('q7', day(3), '전병훈', '00:00', '08:00'), q('q8', day(2), '전병훈', '00:00', '08:00')]) + ')');
   ok('Q two-row nights are one shift; a lone 00:00 row stays itself', u['이제일'].join('-') === '22:00-08:00' && u['김성휘'].join('-') === '22:00-08:00' && u['전병훈'].join('-') === '00:00-08:00' && u['*'].join('-') === '22:00-08:00', u);
+}
+
+// ----- R. 원가 (owner, 2026-12-03): a third tag only 관리자 / 매니저 give; private like 취식. 보기 기준 for the owner's account -----
+{
+  exec("GRADES = { '김성휘': '관리자', '전병훈': '매니저' }");
+  Object.keys(cache).filter(k => k.startsWith('pwfail_')).forEach(k => delete cache[k]);
+  const A = '25377';
+  const adm = staffApi(A, 'login', ['김성휘', 'new-admin-pw']).token, mgr = staffApi(A, 'login', ['전병훈', '0000']).token;
+  const ln = (k, nm) => ['r-' + k, day(1), day(1) + ' 13:0' + k + ':00', nm, 'r' + k, '간편식', 1, 400, 400, 800, 800, '80' + k, '', '', '', '', mon, '', k === 3 ? '저회전' : ''];
+  items.data.push(ln(1, '샌드위치R'), ln(2, '요구르트R'), ln(3, '저회전R'));
+  const rowR = k => items.data.findIndex(x => x[0] === 'r-' + k) + 1;
+  ok('R a 직원 cannot give 원가', denied(() => staffApi(A, 'setTag', [rowR(1), 'r-1', '원가', '이직원', mon, '', '이직원', '']), /관리자 · 매니저만/) && items.data[rowR(1) - 1][12] === '');
+  r = staffApi(A, 'setTag', [rowR(1), 'r-1', '원가', '김성휘', mon, '', '김성휘', adm]);
+  const r1 = items.data[rowR(1) - 1];
+  ok('R a 관리자 gives 원가: full name in 등록이름 and 직원', r1[12] === '원가' && r1[13] === '김성휘' && r1[14] === '김성휘' && r.rows.some(x => x[1] === 'r-1' && x[8] === '원가'), r1);
+  staffApi(A, 'setTag', [rowR(3), 'r-3', '원가', '전병훈', mon, '', '전병훈', mgr]);
+  ok('R a 매니저 gives 원가 on a 저회전 line', items.data[rowR(3) - 1][12] === '원가' && items.data[rowR(3) - 1][13] === '전병훈');
+  const wk = staffApi(A, 'getMonth', [mon, '', true, '이직원', '']);
+  ok('R 직원: other people\'s 원가 lines hidden, untagged kept', !wk.rows.some(x => x[1] === 'r-1' || x[1] === 'r-3') && wk.rows.some(x => x[1] === 'r-2'), wk.rows.map(x => [x[1], x[8]]));
+  const mg = staffApi(A, 'getMonth', [mon, '', true, '전병훈', mgr]);
+  ok('R 매니저 sees everyone\'s 원가', ['r-1', 'r-3'].every(k => mg.rows.some(x => x[1] === k && x[8] === '원가')));
+  const other = staffApi(bStore, 'getMonth', [mon, '', true, '김성휘', adm]).others.find(o => o.id === A);
+  const kr = other.eat.rows.find(c => c[0] === '김성휘'), jr = other.eat.rows.find(c => c[0] === '전병훈');
+  ok('R other store totals carry 원가 columns (not 취식, not 미등록)', kr && kr[5] === 1 && kr[6] === 400 && jr && jr[5] === 1 && jr[6] === 400, other.eat);
+  const wOther = staffApi(bStore, 'getMonth', [mon, '', true, '이직원', '']).others.find(o => o.id === A);
+  ok('R 직원 in the other store: no one else\'s 원가 numbers', wOther.eat.rows.every(c => c[0] === '이직원' || (!c[5] && !c[6])), wOther.eat.rows);
+  ok('R a 직원 cannot change a 관리자\'s 원가', denied(() => staffApi(A, 'setTag', [rowR(1), 'r-1', '', '이직원', mon, '', '이직원', '']), /등록한 항목/));
+  // a closed month: 원가 goes into 월별 마감 H / I and moves with a late tag
+  items.data.push(['OLDR-1', '2019-05-31', '2019-05-31 10:00:00', '도시락R', 'or1', '간편식', 1, 900, 900, 1500, 1500, 'OR1', '원가', '김성휘', '김성휘', '', '2019-05', '', ''],
+    ['OLDR-2', '2019-05-31', '2019-05-31 11:00:00', '라면R', 'or2', '간편식', 2, 300, 600, 500, 1000, 'OR2', '', '', '', '', '2019-05', '', '']);
+  out = exec("inStore_(STORES[0], function () { return closeMonth_('2019-05'); })");
+  const cl = doc.getSheetByName('월별 마감');
+  const crow = name => cl.data.find(x => x[0] === '2019-05' && x[1] === name);
+  ok('R 월별 마감 has the 원가 headers and numbers', cl.data[0][7] === '원가 수량' && cl.data[0][8] === '원가 금액' && crow('김성휘') && crow('김성휘')[7] === 1 && crow('김성휘')[8] === 900 && crow('김성휘')[5] === 0 && /원가 900원/.test(out), [cl.data[0], crow('김성휘'), out]);
+  let jc = staffApi(A, 'getMonth', ['2019-05', '', true, '김성휘', adm]).closed;
+  ok('R closed rows carry 원가 to the page', JSON.stringify(jc.rows.find(c => c[0] === '김성휘')) === JSON.stringify(['김성휘', 0, 0, 0, 0, 1, 900]) && jc.todo[1] === 600, jc);
+  staffApi(A, 'setTag', [items.data.findIndex(x => x[0] === 'OLDR-2') + 1, 'OLDR-2', '원가', '김성휘', '2019-05', '', '김성휘', adm]);
+  jc = staffApi(A, 'getMonth', ['2019-05', '', true, '김성휘', adm]).closed;
+  ok('R late 원가 tag on a closed month: 미등록 -> 원가', JSON.stringify(jc.rows.find(c => c[0] === '김성휘')) === JSON.stringify(['김성휘', 0, 0, 0, 0, 3, 1500]) && jc.todo[0] === 0, jc);
+  staffApi(A, 'setTag', [items.data.findIndex(x => x[0] === 'OLDR-1') + 1, 'OLDR-1', '취식', '김성휘', '2019-05', '', '김성휘', adm]);
+  staffApi(A, 'setTag', [items.data.findIndex(x => x[0] === 'OLDR-2') + 1, 'OLDR-2', '', '', '2019-05', '', '김성휘', adm]);
+  jc = staffApi(A, 'getMonth', ['2019-05', '', true, '김성휘', adm]).closed;
+  ok('R 원가 -> 취식 and 원가 cleared move the closed numbers back', JSON.stringify(jc.rows.find(c => c[0] === '김성휘')) === JSON.stringify(['김성휘', 0, 0, 1, 900, 0, 0]) && jc.todo[0] === 2 && jc.todo[1] === 600, jc);
+  // 보기 기준 (owner only): account = sees everything; name = the picked name decides
+  out = post({ fn: 'getInit', args: ['', ''], store: A, dev: ownDev });
+  ok('R owner getInit says the view (Google 계정 by default)', out.ok && out.r.admin.view === 'account', out.r && out.r.admin);
+  out = post({ fn: 'setOwnerView', args: ['name'], dev: staffDev });
+  ok('R staff: setOwnerView refused', out.ok === false && /^\[관리자\]/.test(out.err) && !props.OWNER_VIEW, out);
+  out = post({ fn: 'setOwnerView', args: ['boss'], dev: ownDev });
+  ok('R an unknown view is refused', out.ok === false && !props.OWNER_VIEW, out);
+  const asOwner = who => post({ fn: 'getMonth', args: [mon, '', true, who, ''], store: A, dev: ownDev }).r;
+  let o = asOwner('이직원');
+  ok('R account view: the owner sees everything whatever name is picked', o.own === undefined && ['r-1', 'r-3', 'p-1'].every(k => o.rows.some(x => x[1] === k)));
+  out = post({ fn: 'setOwnerView', args: ['name'], dev: ownDev });
+  ok('R owner turns on 이름 기준', out.ok && out.r.view === 'name' && props.OWNER_VIEW === 'name' && post({ fn: 'getInit', args: ['', ''], store: A, dev: ownDev }).r.admin.view === 'name', out);
+  o = asOwner('이직원');
+  ok('R name view + a 직원 name: only that person\'s 취식 / 원가, no password asked', o.own === '이직원' && !o.rows.some(x => (x[8] === '취식' || x[8] === '원가') && x[9] !== '이직원') && o.rows.some(x => x[8] === '폐기'), o.rows.map(x => [x[1], x[8], x[9]]));
+  o = asOwner('김성휘');
+  ok('R name view + a 관리자 name: everything', o.own === undefined && ['r-1', 'r-3', 'p-4'].every(k => o.rows.some(x => x[1] === k)));
+  o = asOwner('');
+  ok('R name view, no name picked: no 취식 / 원가 at all', o.own === '' && !o.rows.some(x => x[8] === '취식' || x[8] === '원가'));
+  ok('R name view does not reach other accounts or keyless calls', staffApi(A, 'getMonth', [mon, '', true, '김성휘', adm]).own === undefined && staffApi(A, 'getMonth', [mon, '', true, '김성휘', 'bad']).own === '');
+  out = post({ fn: 'setOwnerView', args: ['account'], dev: ownDev });
+  ok('R owner back to Google 계정', out.ok && out.r.view === 'account' && !('OWNER_VIEW' in props) && asOwner('이직원').own === undefined, out);
+  exec("GRADES = {}");
 }
 
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

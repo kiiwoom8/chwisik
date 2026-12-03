@@ -136,7 +136,8 @@ var HEADERS = ['키', '일자', '생성시각', '품명', '상품코드', '분�
 var OFFSHIFT_NOTE = '근무외';
 
 // 월별 마감: 지난 달 직원별 폐기 / 취식 수량·원가를 한 번 적어 두고, 그 뒤로는 그 숫자를 보여 줌 (나중에 바뀌지 않게)
-var CLOSE_HEADERS = ['월', '직원', '폐기 수량', '폐기 원가', '취식 수량', '취식 원가', '마감시각'];
+// 원가 수량 / 금액 (H, I) came later (2026-12-03): after 마감시각 so the older columns keep their place; empty = 0
+var CLOSE_HEADERS = ['월', '직원', '폐기 수량', '폐기 원가', '취식 수량', '취식 원가', '마감시각', '원가 수량', '원가 금액'];
 var CLOSE_TODO = '(미등록)';   // 직원 열: 그 달 미등록 폐기 (폐기 수량·원가 열에 적음)
 var CLOSE_AFTER_DAYS = 1;      // 달이 바뀌고 이만큼 지나서 마감 (마지막 날 밤 근무자가 아침까지 등록할 수 있게)
 var CLOSE_REDO = '2026-11';    // 점포마다 한 번만 이 달을 지금 줄로 다시 마감 (closeRedo_; ● CLOSE_REDONE). 다른 달을 다시 하려면 바꿔서 push
@@ -1359,7 +1360,8 @@ function apiFns_() {
     getBoot: getBoot, getInit: getInit, getMonth: getMonth, setTag: setTag, addMember: addMember,
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
-    getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow
+    getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
+    setOwnerView: setOwnerView
   };
 }
 function doPost(e) {
@@ -1423,7 +1425,7 @@ function bumpVersion_(shared) {
 /** A version newer than the store's current one (the clock, or +1 when two changes fall in the same millisecond). */
 function nextVer_(st) { return String(Math.max(Date.now(), Number(pget_('VER', st) || 0) + 1)); }
 function version_() {
-  var cur = store_(), v = 'pw2.' + (pget_('VER') || '0');   // old cached months have per-store password flags / no 등급
+  var cur = store_(), v = 'pw3.' + (pget_('VER') || '0');   // old cached months: per-store password flags / no 등급 (pw2: no 원가 columns)
   onStores_().forEach(function (st) { if (st !== cur) v += '.' + (pget_('SVER', st) || '0'); });
   return v;
 }
@@ -1480,6 +1482,25 @@ var GRADES = { '김성휘': GRADE_ADMIN, '전병훈': GRADE_ADMIN, '주현정': 
 var GRADE_DEFAULT_PW = '0000';
 function gradeOf_(full) { return Object.prototype.hasOwnProperty.call(GRADES, full) ? GRADES[full] : GRADE_WORKER; }
 function seesAll_(grade) { return grade === GRADE_ADMIN || grade === GRADE_MANAGER; }
+/*
+ * Tag kinds (구분 열). 원가 (owner, 2026-12-03): a third kind next to 취식 / 폐기, only 관리자 / 매니저 can give it
+ * (on 미등록 and 저회전 lines alike). Like 취식 it records the full name and is private: a 직원 sees only their own.
+ */
+var T_EAT = '취식', T_COST = '원가', T_VOID = '폐기';
+function privateType_(t) { return t === T_EAT || t === T_COST; }
+/*
+ * 보기 기준 (owner, 2026-12-03: "set options for selecting whether i can set display standard between google account and
+ * name. (only for me)"). Script Property OWNER_VIEW: '' = Google 계정 (the owner's account sees everything), 'name' = the
+ * name picked on the page decides, like anyone else's phone (a 직원 name: that person's 취식 / 원가 only). The owner's
+ * account still skips staff passwords either way.
+ */
+function ownerView_() { return gget_('OWNER_VIEW') === 'name' ? 'name' : 'account'; }
+function setOwnerView(mode) {
+  ownerOnly_();
+  if (mode !== 'name' && mode !== 'account') throw new Error('알 수 없는 보기 기준이에요.');
+  if (mode === 'name') gset_('OWNER_VIEW', 'name'); else gdel_('OWNER_VIEW');
+  return { view: ownerView_() };
+}
 /** First existing password in configured store order wins if the old per-store passwords differ. */
 function memberPasswords_() {
   var passwords = Object.create(null);
@@ -1501,31 +1522,32 @@ function members_() {
 }
 
 /**
- * Who is looking (me/token of the phone): { full, all }. all = sees every 취식 line and total: a 관리자 / 매니저
- * whose token is good, or the owner's Google account. Anyone else sees their own 취식 only; a name whose
- * password this phone hasn't entered sees no 취식 at all.
+ * Who is looking (me/token of the phone): { full, all }. all = sees every 취식 / 원가 line and total: a 관리자 / 매니저
+ * whose token is good, or the owner's Google account (보기 기준 Google 계정). Anyone else sees their own 취식 / 원가
+ * only; a name whose password this phone hasn't entered sees none at all. The owner on 보기 기준 이름 is seen as the
+ * picked name (no password needed: authMember_ skips it for the owner).
  */
 function viewer_(me, token) {
-  if (ownerCaller_() || !Object.keys(GRADES).length) return { full: '', all: true };   // GRADES empty = 등급 off
+  if (!Object.keys(GRADES).length || (ownerCaller_() && ownerView_() !== 'name')) return { full: '', all: true };   // GRADES empty = 등급 off
   var full = '';
   if (me) { try { full = authMember_(me, token).full; } catch (e) { full = ''; } }
   return { full: full, all: !!full && seesAll_(gradeOf_(full)) };
 }
 function viewTag_(vw) { return vw.all ? '' : '|o:' + vw.full; }
-/** A month answer (getMonth shape) as this viewer may see it: other people's 취식 left out, 폐기 kept. */
+/** A month answer (getMonth shape) as this viewer may see it: other people's 취식 / 원가 left out, 폐기 kept. */
 function viewFor_(out, vw) {
   if (!out || vw.all) return out;
   var me = vw.full;
-  function eatRows(rows) {   // [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가]
-    return (rows || []).map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0]; })
-      .filter(function (c) { return c[1] || c[2] || c[3] || c[4]; });
+  function eatRows(rows) {   // [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]
+    return (rows || []).map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0, 0, 0]; })
+      .filter(function (c) { return c[1] || c[2] || c[3] || c[4] || c[5] || c[6]; });
   }
   var o = {};
   Object.keys(out).forEach(function (k) { o[k] = out[k]; });
-  o.rows = (out.rows || []).filter(function (r) { return r[8] !== '취식' || r[9] === me; });
+  o.rows = (out.rows || []).filter(function (r) { return !privateType_(r[8]) || r[9] === me; });
   o.cancels = (out.cancels || []).map(function (c) {
     var c2 = c.slice();
-    c2[5] = (c[5] || []).map(function (x) { return x[2] === '취식' && x[3] !== me ? [x[0], x[1], '', ''] : x; });
+    c2[5] = (c[5] || []).map(function (x) { return privateType_(x[2]) && x[3] !== me ? [x[0], x[1], '', ''] : x; });
     return c2;
   });
   if (out.closed) o.closed = { at: out.closed.at, todo: out.closed.todo, rows: eatRows(out.closed.rows) };
@@ -1691,7 +1713,7 @@ function getInit(me, token) {
   if (me) { try { authMember_(me, token); } catch (e) { meOk = String(e.message).indexOf(AUTH_TAG) < 0; } }
   var out = getInitData_();
   out.meOk = meOk;
-  if (ownerCaller_()) out.admin = { wait: waitCount_() };   // only the owner's phone hears of the 접근 계정 screen
+  if (ownerCaller_()) out.admin = { wait: waitCount_(), view: ownerView_() };   // only the owner's phone hears of 접근 계정 / 보기 기준
   return out;
 }
 function getInitData_() {
@@ -1830,12 +1852,12 @@ function closeDue_() {
 
 /** Totals of a month's rows (getMonth row shape), the same way the page's 월별 합계 adds them. */
 function monthTotals_(rows) {
-  var by = {}, todo = { n: 0, w: 0 }, tot = { vn: 0, vw: 0, en: 0, ew: 0 };
+  var by = {}, todo = { n: 0, w: 0 }, tot = { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0 };
   rows.forEach(function (r) {
     if (!r[8]) { if (!r[13]) { todo.n += r[4]; todo.w += r[6]; } return; }   // 미등록 = untagged 폐기 (저회전 never counts)
-    var k = r[9] || '(이름 없음)', o = by[k] = by[k] || { vn: 0, vw: 0, en: 0, ew: 0 };
-    if (r[8] === '취식') { o.en += r[4]; o.ew += r[6]; tot.en += r[4]; tot.ew += r[6]; }
-    else { o.vn += r[4]; o.vw += r[6]; tot.vn += r[4]; tot.vw += r[6]; }
+    var k = r[9] || '(이름 없음)', o = by[k] = by[k] || { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0 };
+    var p = r[8] === T_EAT ? 'e' : r[8] === T_COST ? 'c' : 'v';
+    o[p + 'n'] += r[4]; o[p + 'w'] += r[6]; tot[p + 'n'] += r[4]; tot[p + 'w'] += r[6];
   });
   return { by: by, todo: todo, tot: tot };
 }
@@ -1845,8 +1867,8 @@ function closeMonth_(month) {
   return withLock_(function () {
     var t = monthTotals_(monthLines_(month).rows), at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
     var names = Object.keys(t.by).sort(function (a, b) { var x = t.by[a], y = t.by[b]; return y.ew - x.ew || (y.ew + y.vw) - (x.ew + x.vw) || (a < b ? -1 : 1); });   // 취식 원가 first, like the page
-    var add = names.map(function (k) { var o = t.by[k]; return [month, k, o.vn, o.vw, o.en, o.ew, at]; });
-    add.push([month, CLOSE_TODO, t.todo.n, t.todo.w, '', '', at]);   // always there, so every closed month has a row
+    var add = names.map(function (k) { var o = t.by[k]; return [month, k, o.vn, o.vw, o.en, o.ew, at, o.cn, o.cw]; });
+    add.push([month, CLOSE_TODO, t.todo.n, t.todo.w, '', '', at, '', '']);   // always there, so every closed month has a row
     var old = closeRows_(), keep = old.filter(function (r) { return r.d[0] !== month; }).map(function (r) { return r.v; });
     var all = keep.concat(add).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top
     var sh = closeSheet_(), w = CLOSE_HEADERS.length;
@@ -1854,20 +1876,29 @@ function closeMonth_(month) {
     if (last > 0) sh.getRange(2, 1, last, w).clearContent();
     sh.getRange(2, 1, all.length, w).setValues(all);
     bumpVersion_(true);
-    return month + ' 마감 (' + at + '): ' + names.length + '명 · 취식 원가 ' + t.tot.ew.toLocaleString() + '원 · 폐기 원가 ' + t.tot.vw.toLocaleString() + '원 · 미등록 ' + t.todo.w.toLocaleString() + '원';
+    return month + ' 마감 (' + at + '): ' + names.length + '명 · 취식 원가 ' + t.tot.ew.toLocaleString() + '원 · 폐기 원가 ' + t.tot.vw.toLocaleString() + '원' +
+      (t.tot.cw ? ' · 원가 ' + t.tot.cw.toLocaleString() + '원' : '') + ' · 미등록 ' + t.todo.w.toLocaleString() + '원';
   });
 }
 
 /** 월별 마감 sheet of this store, made on first use. */
 function closeSheet_() {
   var name = sheetName_(SH_CLOSE), sh = doc_().getSheetByName(name);
-  if (sh) return sh;
+  if (sh) {
+    // a sheet from before 원가: add its two headers once
+    if (sh.getRange(1, 8).getDisplayValue() !== CLOSE_HEADERS[7]) {
+      sh.getRange(1, 8, 1, 2).setValues([CLOSE_HEADERS.slice(7, 9)]).setFontWeight('bold');
+      sh.getRange('H:I').setNumberFormat('#,##0');
+    }
+    return sh;
+  }
   sh = doc_().insertSheet(name, doc_().getNumSheets());
   sh.getRange(1, 1, 1, CLOSE_HEADERS.length).setValues([CLOSE_HEADERS]).setFontWeight('bold');
   sh.setFrozenRows(1);
   sh.getRange('A:B').setNumberFormat('@');
   sh.getRange('G:G').setNumberFormat('@');
   sh.getRange('C:F').setNumberFormat('#,##0');
+  sh.getRange('H:I').setNumberFormat('#,##0');
   return sh;
 }
 /** The sheet's rows: [{ d: display values, v: values }] (empty rows left out). */
@@ -1877,7 +1908,7 @@ function closeRows_() {
   var w = CLOSE_HEADERS.length, d = sh.getRange(2, 1, n, w).getDisplayValues(), v = sh.getRange(2, 1, n, w).getValues();
   return d.map(function (r, i) { return { d: r, v: v[i] }; }).filter(function (r) { return r.d.join('') !== ''; });
 }
-/** One closed month for the page: { at, rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가]], todo: [수량, 원가] }, or null. */
+/** One closed month for the page: { at, rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]], todo: [수량, 원가] }, or null. */
 function readClose_(month) {
   var num = function (x) { return Math.round(Number(String(x).replace(/[,\s원]/g, '')) || 0); };
   var out = { at: '', rows: [], todo: [0, 0] }, hit = false;
@@ -1886,7 +1917,7 @@ function readClose_(month) {
     if (d[0] !== month) return;
     hit = true; out.at = out.at || d[6];
     if (d[1] === CLOSE_TODO) out.todo = [num(d[2]), num(d[3])];
-    else out.rows.push([d[1], num(d[2]), num(d[3]), num(d[4]), num(d[5])]);
+    else out.rows.push([d[1], num(d[2]), num(d[3]), num(d[4]), num(d[5]), num(d[7]), num(d[8])]);
   });
   return hit ? out : null;
 }
@@ -1908,7 +1939,7 @@ function closeShift_(month, line, oldType, oldMember, newType, newMember) {
   var parts = [];
   function part(type, member, sign) {
     if (!type) { if (!line.jeo) parts.push([CLOSE_TODO, 2, sign]); return; }
-    parts.push([member || '(이름 없음)', type === '취식' ? 4 : 2, sign]);
+    parts.push([member || '(이름 없음)', type === T_EAT ? 4 : type === T_COST ? 7 : 2, sign]);   // 수량 column (0-based); 원가 is H/I
   }
   part(oldType, oldMember, -1); part(newType, newMember, 1);
   var sh = closeSheet_(), w = CLOSE_HEADERS.length, n = sh.getLastRow() - 1;
@@ -1918,12 +1949,12 @@ function closeShift_(month, line, oldType, oldMember, newType, newMember) {
   d.forEach(function (r, i) { v[i][0] = r[0]; v[i][6] = r[6]; if (r[0] === month) { idx[r[1]] = i; at = at || r[6]; } });   // 월 / 마감시각 as text
   parts.forEach(function (p) {
     var i = idx[p[0]];
-    if (i === undefined) { v.push([month, p[0], 0, 0, 0, 0, at]); i = idx[p[0]] = v.length - 1; }
+    if (i === undefined) { v.push([month, p[0], 0, 0, 0, 0, at, 0, 0]); i = idx[p[0]] = v.length - 1; }
     v[i][p[1]] = num(v[i][p[1]]) + p[2] * line.q;
     v[i][p[1] + 1] = num(v[i][p[1] + 1]) + p[2] * line.w;
   });
   var all = v.filter(function (r) {
-    return !(r[0] === month && r[1] !== CLOSE_TODO && r[1] in idx && !num(r[2]) && !num(r[3]) && !num(r[4]) && !num(r[5]));
+    return !(r[0] === month && r[1] !== CLOSE_TODO && r[1] in idx && !num(r[2]) && !num(r[3]) && !num(r[4]) && !num(r[5]) && !num(r[7]) && !num(r[8]));
   }).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top (stable)
   if (all.length < v.length) sh.getRange(2 + all.length, 1, v.length - all.length, w).clearContent();
   sh.getRange(2, 1, all.length, w).setValues(all);
@@ -1933,7 +1964,7 @@ function closeShift_(month, line, oldType, oldMember, newType, newMember) {
  * The month of every OTHER store: [{ id, short, shifts: [[date, memberFull, start, end], …], eat }] (shifts: monthWindow_).
  * The page adds them to 근무 시간 and 직원별 취식 (월별 합계): the same person (same full name) can work in
  * 2 or 3 stores, and the monthly hours and 취식 are one total per person.
- * eat = { rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가]], todo: [미등록 수량, 원가] }: that store's
+ * eat = { rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]], todo: [미등록 수량, 원가] }: that store's
  * 월별 마감 numbers once the month is closed there, else its lines added up now (monthTotals_).
  */
 function otherShifts_(month) {
@@ -1952,13 +1983,13 @@ function otherShifts_(month) {
 }
 /** This store's 직원별 폐기 / 취식 of a month (otherShifts_ eat shape), kept in the cache per SVER. */
 function storeEat_(month) {
-  var ck = 'eat|' + store_().id + '|' + month + '|' + (pget_('SVER') || '0'), c = CacheService.getScriptCache();
+  var ck = 'eat2|' + store_().id + '|' + month + '|' + (pget_('SVER') || '0'), c = CacheService.getScriptCache();   // eat2: rows carry 원가
   try { var hit = JSON.parse(c.get(ck) || 'null'); if (hit) return hit; } catch (e) {}
   var out = month <= pget_('CLOSED') ? readClose_(month) : null;
   if (out) out = { rows: out.rows, todo: out.todo };
   else {
     var t = monthTotals_(monthLines_(month).rows);
-    out = { rows: Object.keys(t.by).map(function (k) { var o = t.by[k]; return [k, o.vn, o.vw, o.en, o.ew]; }), todo: [t.todo.n, t.todo.w] };
+    out = { rows: Object.keys(t.by).map(function (k) { var o = t.by[k]; return [k, o.vn, o.vw, o.en, o.ew, o.cn, o.cw]; }), todo: [t.todo.n, t.todo.w] };
   }
   try { c.put(ck, JSON.stringify(out), MONTH_CACHE_S); } catch (e) {}
   return out;
@@ -2003,20 +2034,22 @@ function cancelMatch_(vals, nums) {
 }
 
 /**
- * type: '취식' | '폐기' | '' (clear). memberFull: whose tag to write (전체 이름).
- * A 저회전 row (전표 열 = '저회전') takes 취식 or 폐기 like any row (so it shows who handled it).
+ * type: '취식' | '원가' | '폐기' | '' (clear). memberFull: whose tag to write (전체 이름).
+ * 원가 only for a 관리자 / 매니저 name (owner, 2026-12-03); clearing or changing an old 원가 tag is open to its owner.
+ * A 저회전 row (전표 열 = '저회전') takes any of them like any row (so it shows who handled it).
  * note: '근무외' when the worker confirmed a 폐기 outside their recorded shift (kept only for 폐기).
  * me/token: who is acting. Only your own name is written, and a row someone else tagged can't be
  * changed or cleared from the page (the owner can still fix it in the sheet).
  */
 function setTag(rowHint, key, type, memberFull, month, note, me, token) {
   access_();
-  if (['취식', '폐기', ''].indexOf(type) < 0) throw new Error('bad type');
+  if ([T_EAT, T_COST, T_VOID, ''].indexOf(type) < 0) throw new Error('bad type');
   var actor;
-  note = type === '폐기' && note === OFFSHIFT_NOTE ? OFFSHIFT_NOTE : '';
+  note = type === T_VOID && note === OFFSHIFT_NOTE ? OFFSHIFT_NOTE : '';
   withLock_(function () {
     actor = authMember_(me || memberFull, token);
     if (type && memberFull && memberFull !== actor.full) throw new Error('다른 직원 이름으로는 등록할 수 없어요.');
+    if (type === T_COST && !seesAll_(gradeOf_(actor.full))) throw new Error('원가는 관리자 · 매니저만 등록할 수 있어요.');
     var sh = sheet_(SH_ITEMS);
     var row = Number(rowHint);
     if (!(row >= 2 && row <= sh.getLastRow() && sh.getRange(row, C.KEY).getDisplayValue() === key)) {
@@ -2032,7 +2065,7 @@ function setTag(rowHint, key, type, memberFull, month, note, me, token) {
     var line = mo && mo <= pget_('CLOSED') ? closedLine_(mo, row) : null;
     if (line) closeShift_(mo, line, was[0], was[2], type, type ? actor.full : '');
     if (type) {
-      var who = type === '취식' ? actor.full : actor.short;
+      var who = type === T_VOID ? actor.short : actor.full;   // 취식 / 원가: 전체 이름, 폐기: 이름만
       rng.setValues([[type, who, actor.full, Utilities.formatDate(new Date(), TZ, 'MM/dd HH:mm')]]);
     } else {
       rng.clearContent();
