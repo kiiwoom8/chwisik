@@ -462,6 +462,9 @@ body.gated { overflow: hidden; }
   <div class="moremenu" id="moreMenu" role="menu" aria-label="더보기" hidden>
     <button type="button" class="mi" role="menuitemradio" aria-checked="false" data-view="all"><span><b>전체</b><small>이 달 폐기 목록 전부</small></span><span class="num" id="c-all"></span></button>
     <button type="button" class="mi" role="menuitemradio" aria-checked="false" data-view="cancel"><span><b>취소</b><small>BGF에서 취소된 폐기</small></span><span class="num" id="c-cancel"></span></button>
+    <!-- 취식 매가로 보기: 고른 이름마다 따로 저장 (서버). 이름을 골랐을 때만 -->
+    <div class="msep" id="priceSep" role="separator" hidden></div>
+    <button type="button" class="mi vmi" role="menuitemcheckbox" aria-checked="false" id="priceItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8.5 8.5-9 9z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg><span><b>취식 매가로 보기</b><small id="priceSub">월별 합계 취식을 원가로 보여요</small></span></span><span class="sw" aria-hidden="true"><i></i></span></button>
     <!-- 사장님 Google 계정으로 들어온 폰에만 보임 (서버가 init.admin을 그 폰에만 보냄) -->
     <div class="msep" id="accSep" role="separator" hidden></div>
     <button type="button" class="mi vmi" role="menuitemcheckbox" aria-checked="false" id="viewItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg><span><b>이름 기준으로 보기</b><small id="viewSub">끄면 Google 계정 기준 · 모두 보여요</small></span></span><span class="sw" aria-hidden="true"><i></i></span></button>
@@ -581,6 +584,9 @@ body.gated { overflow: hidden; }
   /* 원가 tab and 월별 합계's 원가 / 취식 + 원가 views (owner, 2026-12-03: "only for above managers"): a 관리자 / 매니저 name,
      or the owner's Google account while it sees everything (이름 기준으로 보기 off). A 직원 never sees them, even if 원가 lines show. */
   function seeCost() { return canCost() || !!(S.admin && S.admin.view !== "name"); }
+  /* 취식 매가로 보기 (owner, 2026-12-03: "in 월별합계, based on the switch setting, display 취식 원가 or 취식 매가. each switch
+     setting is saved to each 직원명"): the picked name's own choice, kept on the server per full name (members[].mp). */
+  function eatM() { var m = memberOf(S.me); return !!(m && m.mp); }
   function kinds() { return canCost() ? [T_EAT, T_COST, T_VOID] : [T_EAT, T_VOID]; }
   var fmt = function (n) { return Math.round(Number(n || 0)).toLocaleString("ko-KR"); };  // whole numbers only (원가 has no decimals)
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -959,6 +965,10 @@ body.gated { overflow: hidden; }
     // 원가 tab: only for a 관리자 / 매니저 name or the owner's account (seeCost)
     var nCost = S.rows.filter(function (r) { return r[8] === T_COST; }).length, costOn = seeCost();
     $("costTab").hidden = !costOn;
+    var priceOn = !!memberOf(S.me), mp = eatM();
+    $("priceItem").hidden = $("priceSep").hidden = !priceOn;
+    $("priceItem").setAttribute("aria-checked", mp ? "true" : "false");
+    $("priceSub").textContent = "월별 합계 취식을 " + (mp ? "매가" : "원가") + "로 보여요";
     if (!costOn && S.view === "cost" && S.ready) S.view = "todo";
     document.querySelector('.tab[data-view="jeo"]').hidden = !hasJeo;
     $("storeName").textContent = cs ? cs.name : "직원 취식 목록";
@@ -1418,12 +1428,12 @@ body.gated { overflow: hidden; }
     var by, tot, todo, stOrder, away;
     function sumPeople() {
       var mine = multi && S.eatStore === "here";
-      by = {}; tot = { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0 }; todo = { n: 0, w: 0 }; stOrder = [here]; away = false;
-      // c = [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액] (원가 칸이 없는 옛 숫자는 0)
+      by = {}; tot = { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0 }; todo = { n: 0, w: 0 }; stOrder = [here]; away = false;
+      // c = [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가] (없는 칸의 옛 숫자는 0)
       function add(c, st) {
-        var k = c[0], o = by[k] = by[k] || { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, st: {} }, p = o.st[st] = o.st[st] || { e: 0, c: 0 };
-        ["vn", "vw", "en", "ew", "cn", "cw"].forEach(function (f, i) { var x = Number(c[i + 1]) || 0; o[f] += x; tot[f] += x; });
-        p.e += Number(c[4]) || 0; p.c += Number(c[6]) || 0;
+        var k = c[0], o = by[k] = by[k] || { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0, st: {} }, p = o.st[st] = o.st[st] || { e: 0, c: 0, m: 0 };
+        ["vn", "vw", "en", "ew", "cn", "cw", "em"].forEach(function (f, i) { var x = Number(c[i + 1]) || 0; o[f] += x; tot[f] += x; });
+        p.e += Number(c[4]) || 0; p.c += Number(c[6]) || 0; p.m += Number(c[7]) || 0;
       }
       if (cl) {
         // 마감된 달: 달이 끝날 때 적어 둔 숫자 (그 뒤 취소·등록이 바뀌어도 그대로)
@@ -1433,7 +1443,7 @@ body.gated { overflow: hidden; }
         if (!r[8]) { if (!r[13]) { todo.n += r[4]; todo.w += r[6]; } return; }
         if (who && r[9] !== who) return;
         var k = r[9] || "(이름 없음)";
-        add(r[8] === T_EAT ? [k, 0, 0, r[4], r[6]] : r[8] === T_COST ? [k, 0, 0, 0, 0, r[4], r[6]] : [k, r[4], r[6]], here);
+        add(r[8] === T_EAT ? [k, 0, 0, r[4], r[6], 0, 0, r[7]] : r[8] === T_COST ? [k, 0, 0, 0, 0, r[4], r[6]] : [k, r[4], r[6]], here);
       });
       (mine ? [] : S.others || []).forEach(function (o) {
         var e = o.eat; if (!e) return;
@@ -1454,7 +1464,9 @@ body.gated { overflow: hidden; }
     function eatTable() {
       var mine = sumPeople(), hasCost = seeCost();
       sumOpts = hasCost ? SUM_OPTS_COST : SUM_OPTS; sumCur = sumOpts[S.sumView] ? S.sumView : "eat";
-      var all = sumCur === "all", cost = sumCur === "cost", both = sumCur === "ec", f1 = cost ? "c" : "e";
+      var all = sumCur === "all", cost = sumCur === "cost", both = sumCur === "ec";
+      // 취식 매가로 보기 (eatM): every 취식 금액 below is 매가 (EW = "em"), headers say 취식 매가. 폐기 and 원가 stay 원가
+      var mp = eatM(), EW = mp ? "em" : "ew", EL = mp ? "취식 매가" : "취식 원가", f1 = cost ? "c" : mp ? "m" : "e";
       // 다른 점포 숫자가 있는 사람은 이름 아래에 점포별 취식 (원가 보기는 원가) 금액. 3열 표에서만: 5열 표는 이름 칸이 좁아 360 px를 넘음
       function nameCell(k) {
         if (all || both) return k;
@@ -1470,18 +1482,18 @@ body.gated { overflow: hidden; }
       var scope = mine ? " · " + STORE_OPTS.here + " 숫자만" : away ? " · 여러 점포 숫자를 사람별로 합쳤어요" : "";
       var names = Object.keys(by).filter(function (k) { var o = by[k]; return all ? o.vn || o.vw || o.en || o.ew : cost ? o.cn || o.cw : both ? o.en || o.ew || o.cn || o.cw : o.en || o.ew; }).sort(function (a, b) {
         var x = by[a], y = by[b];
-        return (all ? (y.ew + y.vw) - (x.ew + x.vw) || y.ew - x.ew : cost ? y.cw - x.cw || y.cn - x.cn : both ? (y.ew + y.cw) - (x.ew + x.cw) || y.ew - x.ew
-          : y.ew - x.ew || (y.ew + y.vw) - (x.ew + x.vw)) || a.localeCompare(b, "ko");
+        return (all ? (y[EW] + y.vw) - (x[EW] + x.vw) || y[EW] - x[EW] : cost ? y.cw - x.cw || y.cn - x.cn : both ? (y[EW] + y.cw) - (x[EW] + x.cw) || y[EW] - x[EW]
+          : y[EW] - x[EW] || (y[EW] + y.vw) - (x[EW] + x.vw)) || a.localeCompare(b, "ko");
       });
       // 직원 보기 (S.own !== null): 서버가 다른 사람의 취식 / 원가를 빼고 보냄 → 다른 사람 취식 칸과 취식 합계는 '–', 취식 표는 합계 줄 없이 내 줄만
       var own = S.own !== null, ownNote = own ? (cost ? " · 원가는 내 것만 보여요" : both ? " · 취식 · 원가는 내 것만 보여요" : " · 취식은 내 것만 보여요") : "";
       function ec(k, v) { return own && k !== S.own ? "–" : fmt(v); }
       // 취식 + 원가: 한 표에 둘 다 (5열, 폐기 + 취식 표처럼 합계 줄의 취식 원가를 강조). 기본 = 둘을 더한 금액이 많은 사람부터
       if (both) {
-        var tb = table(title + (own ? "내 취식 · 원가" : "직원별 취식 · 원가"), ["직원", "취식 수량", "취식 원가", "원가 수량", "원가 금액"],
-          names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), ec(k, o.en), ec(k, o.ew), ec(k, o.cn), ec(k, o.cw)], keys: [k, o.en, o.ew, o.cn, o.cw] }; }),
-          own ? null : ["합계", fmt(tot.en), fmt(tot.ew), fmt(tot.cn), fmt(tot.cw)],
-          "원가 기준 · 원가는 관리자 · 매니저가 등록한 것 · 둘 다 저회전도 들어가요" + scope + closedNote + ownNote,
+        var tb = table(title + (own ? "내 취식 · 원가" : "직원별 취식 · 원가"), ["직원", "취식 수량", EL, "원가 수량", "원가 금액"],
+          names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), ec(k, o.en), ec(k, o[EW]), ec(k, o.cn), ec(k, o.cw)], keys: [k, o.en, o[EW], o.cn, o.cw] }; }),
+          own ? null : ["합계", fmt(tot.en), fmt(tot[EW]), fmt(tot.cn), fmt(tot.cw)],
+          (mp ? "취식은 매가, 원가는 원가 기준" : "원가 기준") + " · 원가는 관리자 · 매니저가 등록한 것 · 둘 다 저회전도 들어가요" + scope + closedNote + ownNote,
           { id: "people", col: -1, dir: "desc" });
         var hb = tb.querySelector("tfoot td:nth-child(3)");
         if (hb) hb.classList.add("hot");
@@ -1493,15 +1505,15 @@ body.gated { overflow: hidden; }
         "관리자 · 매니저가 원가로 등록한 것 (원가 기준, 저회전 포함)" + scope + closedNote + ownNote,
         { id: "costp", col: 2, dir: "desc" });
       var t = all
-        ? table(title + "직원별 폐기 / 취식", ["직원", "폐기 수량", "폐기 원가", "취식 수량", "취식 원가"],
-            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o.ew)], keys: [k, o.vn, o.vw, o.en, o.ew] }; }),
-            ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(tot.en), own ? "–" : fmt(tot.ew)],
-            "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · 취식·폐기에는 저회전도 들어가요" + scope + closedNote + ownNote,
+        ? table(title + "직원별 폐기 / 취식", ["직원", "폐기 수량", "폐기 원가", "취식 수량", EL],
+            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o[EW])], keys: [k, o.vn, o.vw, o.en, o[EW]] }; }),
+            ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(tot.en), own ? "–" : fmt(tot[EW])],
+            "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · " + (mp ? "취식은 매가 기준 · " : "") + "취식·폐기에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: -1, dir: "desc" })   // 기본 = 폐기 + 취식 원가 순 (names 순서): 열이 따로 없어서 삼각형은 모두 옅게
-        : table(title + (own ? "내 취식" : "직원별 취식"), ["직원", "취식 수량", "취식 원가"],
-            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.en), fmt(o.ew)], keys: [k, o.en, o.ew] }; }),
-            own ? null : ["합계", fmt(tot.en), fmt(tot.ew)],
-            "원가 기준 · 취식에는 저회전도 들어가요" + scope + closedNote + ownNote,
+        : table(title + (own ? "내 취식" : "직원별 취식"), ["직원", "취식 수량", EL],
+            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.en), fmt(o[EW])], keys: [k, o.en, o[EW]] }; }),
+            own ? null : ["합계", fmt(tot.en), fmt(tot[EW])],
+            (mp ? "매가 (판매가) 기준" : "원가 기준") + " · 취식에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: 2, dir: "desc" });
       var hot = t.querySelector("tfoot td:last-child");
       if (hot && !own) hot.classList.add("hot");  // 취식 원가 합계는 빨간색으로 강조
@@ -1910,6 +1922,30 @@ body.gated { overflow: hidden; }
      phone (a 직원: their own 취식 / 원가 and 월별 합계 only); off = the Google account, which sees everything. Kept on the
      server (Script Property OWNER_VIEW) so it holds on every phone of the owner. Lazy: the switch flips at once, the month
      reloads once the server has it; a refusal flips it back. The menu stays open so the switch can be seen moving. */
+  /* 취식 매가로 보기: lazy like every save (flips at once, faded while the call runs; a refusal flips it back).
+     A name with a password this phone hasn't entered asks for it first. The menu stays open to show the switch move. */
+  var priceSeq = 0;
+  $("priceItem").addEventListener("click", function () {
+    var m = memberOf(S.me);
+    if (!m) return;
+    if (needPw(m)) { closeMore(); openPw("login", S.me); return; }
+    var me = S.me, was = !!m.mp, next = !was, seq = ++priceSeq, item = this;
+    function put(v) { var x = memberOf(me); if (x) { if (v) x.mp = true; else delete x.mp; } }
+    put(next); item.classList.add("pending"); render();
+    snack("월별 합계 취식을 " + (next ? "매가" : "원가") + "로 봐요 (" + me + " 님)");
+    run("setEatPrice", me, tok(me), next ? "m" : "w").then(function (res) {
+      if (seq !== priceSeq) return;
+      item.classList.remove("pending");
+      if (res && res.members && S.me === me) S.members = res.members;
+      render();
+    }, function (e) {
+      if (seq !== priceSeq) return;
+      item.classList.remove("pending");
+      put(was); render();
+      if (isAuthErr(e)) { closeMore(); openPw("login", me); }
+      snack(errMsg(e, "보기를 바꾸지 못했어요."));
+    });
+  });
   var viewSeq = 0;
   $("viewItem").addEventListener("click", function () {
     if (!S.admin) return;

@@ -137,7 +137,7 @@ var OFFSHIFT_NOTE = '근무외';
 
 // 월별 마감: 지난 달 직원별 폐기 / 취식 수량·원가를 한 번 적어 두고, 그 뒤로는 그 숫자를 보여 줌 (나중에 바뀌지 않게)
 // 원가 수량 / 금액 (H, I) came later (2026-12-03): after 마감시각 so the older columns keep their place; empty = 0
-var CLOSE_HEADERS = ['월', '직원', '폐기 수량', '폐기 원가', '취식 수량', '취식 원가', '마감시각', '원가 수량', '원가 금액'];
+var CLOSE_HEADERS = ['월', '직원', '폐기 수량', '폐기 원가', '취식 수량', '취식 원가', '마감시각', '원가 수량', '원가 금액', '취식 매가'];
 var CLOSE_TODO = '(미등록)';   // 직원 열: 그 달 미등록 폐기 (폐기 수량·원가 열에 적음)
 var CLOSE_AFTER_DAYS = 1;      // 달이 바뀌고 이만큼 지나서 마감 (마지막 날 밤 근무자가 아침까지 등록할 수 있게)
 var CLOSE_REDO = '2026-11';    // 점포마다 한 번만 이 달을 지금 줄로 다시 마감 (closeRedo_; ● CLOSE_REDONE). 다른 달을 다시 하려면 바꿔서 push
@@ -1361,7 +1361,7 @@ function apiFns_() {
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
-    setOwnerView: setOwnerView
+    setOwnerView: setOwnerView, setEatPrice: setEatPrice
   };
 }
 function doPost(e) {
@@ -1425,7 +1425,7 @@ function bumpVersion_(shared) {
 /** A version newer than the store's current one (the clock, or +1 when two changes fall in the same millisecond). */
 function nextVer_(st) { return String(Math.max(Date.now(), Number(pget_('VER', st) || 0) + 1)); }
 function version_() {
-  var cur = store_(), v = 'pw3.' + (pget_('VER') || '0');   // old cached months: per-store password flags / no 등급 (pw2: no 원가 columns)
+  var cur = store_(), v = 'pw4.' + (pget_('VER') || '0');   // old cached months: per-store password flags / no 등급 (pw2: no 원가 columns, pw3: no 취식 매가)
   onStores_().forEach(function (st) { if (st !== cur) v += '.' + (pget_('SVER', st) || '0'); });
   return v;
 }
@@ -1518,7 +1518,27 @@ function memberPasswords_() {
 }
 function members_() {
   var rows = memberRows_(), passwords = memberPasswords_();
-  return rows.map(function (m) { return { full: m.full, short: m.short, hasPw: !!passwords[m.full], grade: gradeOf_(m.full) }; });
+  return rows.map(function (m) {
+    var o = { full: m.full, short: m.short, hasPw: !!passwords[m.full], grade: gradeOf_(m.full) };
+    if (gget_(EAT_MAGA_ + m.full)) o.mp = true;   // 취식 매가로 보기
+    return o;
+  });
+}
+/*
+ * 취식 원가로 보기 / 취식 매가로 보기 (owner, 2026-12-03: "in 월별합계, based on the switch setting, display 취식 원가 or
+ * 취식 매가. each switch setting is saved to each 직원명"): one choice per full name, so it follows the name to every
+ * store and phone. Shared Script Property EAT_MAGA|<full> = '1' for 매가; none = 원가 (default). The page reads members[].mp.
+ */
+var EAT_MAGA_ = 'EAT_MAGA|';
+function setEatPrice(me, token, mode) {
+  access_();
+  if (mode !== 'm' && mode !== 'w') throw new Error('알 수 없는 보기예요.');
+  return withLock_(function () {
+    var m = authMember_(me, token);   // a name with a password needs its token (the owner's account skips it)
+    if (mode === 'm') gset_(EAT_MAGA_ + m.full, '1'); else gdel_(EAT_MAGA_ + m.full);
+    bumpVersion_(true);   // members ride in every store's month answer
+    return { members: members_(), mp: mode === 'm' };
+  });
 }
 
 /**
@@ -1538,9 +1558,9 @@ function viewTag_(vw) { return vw.all ? '' : '|o:' + vw.full; }
 function viewFor_(out, vw) {
   if (!out || vw.all) return out;
   var me = vw.full;
-  function eatRows(rows) {   // [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]
-    return (rows || []).map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0, 0, 0]; })
-      .filter(function (c) { return c[1] || c[2] || c[3] || c[4] || c[5] || c[6]; });
+  function eatRows(rows) {   // [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가]
+    return (rows || []).map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0, 0, 0, 0]; })
+      .filter(function (c) { return c[1] || c[2] || c[3] || c[4] || c[5] || c[6] || c[7]; });
   }
   var o = {};
   Object.keys(out).forEach(function (k) { o[k] = out[k]; });
@@ -1829,13 +1849,35 @@ function closeTarget_() {
 
 /** Every store: close the months that are due. Cheap when nothing is due (one property read per store). */
 function closeAll_() {
-  onStores_().forEach(function (st) { try { inStore_(st, function () { closeDue_(); closeRedo_(); }); } catch (x) {} });
+  onStores_().forEach(function (st) { try { inStore_(st, function () { closeFillMaga_(); closeDue_(); closeRedo_(); }); } catch (x) {} });
 }
 /** Once per store: rewrite CLOSE_REDO from 폐기목록 as it is now, if that month was closed here. */
 function closeRedo_() {
   if (pget_('CLOSE_REDONE') === CLOSE_REDO) return;
   if (closeRows_().some(function (r) { return r.d[0] === CLOSE_REDO; })) logImport_('월별 마감 다시', '', '', closeMonth_(CLOSE_REDO));
   pset_('CLOSE_REDONE', CLOSE_REDO);
+}
+/**
+ * Once per store (CLOSE_MAGA): months closed before 취식 매가 existed (column J empty) get it from 폐기목록 as the lists
+ * count it now. Only J is written; the other closed numbers stay as they were.
+ */
+function closeFillMaga_() {
+  if (pget_('CLOSE_MAGA')) return;
+  withLock_(function () {
+    if (!doc_().getSheetByName(sheetName_(SH_CLOSE))) return;
+    var sh = closeSheet_(), w = CLOSE_HEADERS.length, n = sh.getLastRow() - 1;
+    if (n <= 0) return;
+    var d = sh.getRange(2, 1, n, w).getDisplayValues(), j = sh.getRange(2, 10, n, 1).getValues(), tots = {}, hit = false;
+    d.forEach(function (r, i) {
+      if (!r[0] || r[1] === CLOSE_TODO || r[9] !== '') return;
+      var t = tots[r[0]] = tots[r[0]] || monthTotals_(monthLines_(r[0]).rows);
+      j[i][0] = t.by[r[1]] ? t.by[r[1]].em : 0; hit = true;
+    });
+    if (!hit) return;
+    sh.getRange(2, 10, n, 1).setValues(j);
+    bumpVersion_(true);
+  });
+  pset_('CLOSE_MAGA', '1');
 }
 /** This store: every month up to closeTarget_() that has lines and isn't in 월별 마감 yet. Returns how many were closed. */
 function closeDue_() {
@@ -1852,12 +1894,13 @@ function closeDue_() {
 
 /** Totals of a month's rows (getMonth row shape), the same way the page's 월별 합계 adds them. */
 function monthTotals_(rows) {
-  var by = {}, todo = { n: 0, w: 0 }, tot = { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0 };
+  var by = {}, todo = { n: 0, w: 0 }, tot = { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0, em: 0 };
   rows.forEach(function (r) {
     if (!r[8]) { if (!r[13]) { todo.n += r[4]; todo.w += r[6]; } return; }   // 미등록 = untagged 폐기 (저회전 never counts)
-    var k = r[9] || '(이름 없음)', o = by[k] = by[k] || { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0 };
+    var k = r[9] || '(이름 없음)', o = by[k] = by[k] || { vn: 0, vw: 0, en: 0, ew: 0, cn: 0, cw: 0, em: 0 };
     var p = r[8] === T_EAT ? 'e' : r[8] === T_COST ? 'c' : 'v';
     o[p + 'n'] += r[4]; o[p + 'w'] += r[6]; tot[p + 'n'] += r[4]; tot[p + 'w'] += r[6];
+    if (p === 'e') { var m = Math.round(Number(r[7]) || 0); o.em += m; tot.em += m; }   // 취식 매가 (취식 매가로 보기)
   });
   return { by: by, todo: todo, tot: tot };
 }
@@ -1867,8 +1910,8 @@ function closeMonth_(month) {
   return withLock_(function () {
     var t = monthTotals_(monthLines_(month).rows), at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
     var names = Object.keys(t.by).sort(function (a, b) { var x = t.by[a], y = t.by[b]; return y.ew - x.ew || (y.ew + y.vw) - (x.ew + x.vw) || (a < b ? -1 : 1); });   // 취식 원가 first, like the page
-    var add = names.map(function (k) { var o = t.by[k]; return [month, k, o.vn, o.vw, o.en, o.ew, at, o.cn, o.cw]; });
-    add.push([month, CLOSE_TODO, t.todo.n, t.todo.w, '', '', at, '', '']);   // always there, so every closed month has a row
+    var add = names.map(function (k) { var o = t.by[k]; return [month, k, o.vn, o.vw, o.en, o.ew, at, o.cn, o.cw, o.em]; });
+    add.push([month, CLOSE_TODO, t.todo.n, t.todo.w, '', '', at, '', '', '']);   // always there, so every closed month has a row
     var old = closeRows_(), keep = old.filter(function (r) { return r.d[0] !== month; }).map(function (r) { return r.v; });
     var all = keep.concat(add).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top
     var sh = closeSheet_(), w = CLOSE_HEADERS.length;
@@ -1885,10 +1928,14 @@ function closeMonth_(month) {
 function closeSheet_() {
   var name = sheetName_(SH_CLOSE), sh = doc_().getSheetByName(name);
   if (sh) {
-    // a sheet from before 원가: add its two headers once
+    // a sheet from before 원가 / 취식 매가: add the missing headers once (closeFillMaga_ fills J of the months already there)
     if (sh.getRange(1, 8).getDisplayValue() !== CLOSE_HEADERS[7]) {
       sh.getRange(1, 8, 1, 2).setValues([CLOSE_HEADERS.slice(7, 9)]).setFontWeight('bold');
       sh.getRange('H:I').setNumberFormat('#,##0');
+    }
+    if (sh.getRange(1, 10).getDisplayValue() !== CLOSE_HEADERS[9]) {
+      sh.getRange(1, 10).setValue(CLOSE_HEADERS[9]).setFontWeight('bold');
+      sh.getRange('J:J').setNumberFormat('#,##0');
     }
     return sh;
   }
@@ -1898,7 +1945,7 @@ function closeSheet_() {
   sh.getRange('A:B').setNumberFormat('@');
   sh.getRange('G:G').setNumberFormat('@');
   sh.getRange('C:F').setNumberFormat('#,##0');
-  sh.getRange('H:I').setNumberFormat('#,##0');
+  sh.getRange('H:J').setNumberFormat('#,##0');
   return sh;
 }
 /** The sheet's rows: [{ d: display values, v: values }] (empty rows left out). */
@@ -1908,7 +1955,7 @@ function closeRows_() {
   var w = CLOSE_HEADERS.length, d = sh.getRange(2, 1, n, w).getDisplayValues(), v = sh.getRange(2, 1, n, w).getValues();
   return d.map(function (r, i) { return { d: r, v: v[i] }; }).filter(function (r) { return r.d.join('') !== ''; });
 }
-/** One closed month for the page: { at, rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]], todo: [수량, 원가] }, or null. */
+/** One closed month for the page: { at, rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가]], todo: [수량, 원가] }, or null. */
 function readClose_(month) {
   var num = function (x) { return Math.round(Number(String(x).replace(/[,\s원]/g, '')) || 0); };
   var out = { at: '', rows: [], todo: [0, 0] }, hit = false;
@@ -1917,16 +1964,16 @@ function readClose_(month) {
     if (d[0] !== month) return;
     hit = true; out.at = out.at || d[6];
     if (d[1] === CLOSE_TODO) out.todo = [num(d[2]), num(d[3])];
-    else out.rows.push([d[1], num(d[2]), num(d[3]), num(d[4]), num(d[5]), num(d[7]), num(d[8])]);
+    else out.rows.push([d[1], num(d[2]), num(d[3]), num(d[4]), num(d[5]), num(d[7]), num(d[8]), num(d[9])]);
   });
   return hit ? out : null;
 }
 
-/** Sheet row `row` of a closed month as the lists count it now: { q, w, jeo }, or null (canceled, or not closed here). */
+/** Sheet row `row` of a closed month as the lists count it now: { q, w, m (매가), jeo }, or null (canceled, or not closed here). */
 function closedLine_(month, row) {
   if (!closeRows_().some(function (r) { return r.d[0] === month; })) return null;
   var hit = null;
-  monthLines_(month).rows.some(function (r) { if (r[0] === row) { hit = { q: r[4], w: r[6], jeo: !!r[13] }; return true; } return false; });
+  monthLines_(month).rows.some(function (r) { if (r[0] === row) { hit = { q: r[4], w: r[6], m: Math.round(Number(r[7]) || 0), jeo: !!r[13] }; return true; } return false; });
   return hit;
 }
 
@@ -1949,12 +1996,14 @@ function closeShift_(month, line, oldType, oldMember, newType, newMember) {
   d.forEach(function (r, i) { v[i][0] = r[0]; v[i][6] = r[6]; if (r[0] === month) { idx[r[1]] = i; at = at || r[6]; } });   // 월 / 마감시각 as text
   parts.forEach(function (p) {
     var i = idx[p[0]];
-    if (i === undefined) { v.push([month, p[0], 0, 0, 0, 0, at, 0, 0]); i = idx[p[0]] = v.length - 1; }
+    if (i === undefined) { v.push([month, p[0], 0, 0, 0, 0, at, 0, 0, 0]); i = idx[p[0]] = v.length - 1; }
     v[i][p[1]] = num(v[i][p[1]]) + p[2] * line.q;
     v[i][p[1] + 1] = num(v[i][p[1] + 1]) + p[2] * line.w;
+    // 취식 also moves its 매가 (J). A J still empty from before 취식 매가 waits for closeFillMaga_ (it counts this tag then)
+    if (p[1] === 4 && (pget_('CLOSE_MAGA') || v[i][9] !== '')) v[i][9] = num(v[i][9]) + p[2] * (line.m || 0);
   });
   var all = v.filter(function (r) {
-    return !(r[0] === month && r[1] !== CLOSE_TODO && r[1] in idx && !num(r[2]) && !num(r[3]) && !num(r[4]) && !num(r[5]) && !num(r[7]) && !num(r[8]));
+    return !(r[0] === month && r[1] !== CLOSE_TODO && r[1] in idx && !num(r[2]) && !num(r[3]) && !num(r[4]) && !num(r[5]) && !num(r[7]) && !num(r[8]) && !num(r[9]));
   }).sort(function (a, b) { var x = String(a[0]), y = String(b[0]); return x < y ? 1 : x > y ? -1 : 0; });   // newest month on top (stable)
   if (all.length < v.length) sh.getRange(2 + all.length, 1, v.length - all.length, w).clearContent();
   sh.getRange(2, 1, all.length, w).setValues(all);
@@ -1964,7 +2013,7 @@ function closeShift_(month, line, oldType, oldMember, newType, newMember) {
  * The month of every OTHER store: [{ id, short, shifts: [[date, memberFull, start, end], …], eat }] (shifts: monthWindow_).
  * The page adds them to 근무 시간 and 직원별 취식 (월별 합계): the same person (same full name) can work in
  * 2 or 3 stores, and the monthly hours and 취식 are one total per person.
- * eat = { rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]], todo: [미등록 수량, 원가] }: that store's
+ * eat = { rows: [[memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가]], todo: [미등록 수량, 원가] }: that store's
  * 월별 마감 numbers once the month is closed there, else its lines added up now (monthTotals_).
  */
 function otherShifts_(month) {
@@ -1983,13 +2032,13 @@ function otherShifts_(month) {
 }
 /** This store's 직원별 폐기 / 취식 of a month (otherShifts_ eat shape), kept in the cache per SVER. */
 function storeEat_(month) {
-  var ck = 'eat2|' + store_().id + '|' + month + '|' + (pget_('SVER') || '0'), c = CacheService.getScriptCache();   // eat2: rows carry 원가
+  var ck = 'eat3|' + store_().id + '|' + month + '|' + (pget_('SVER') || '0'), c = CacheService.getScriptCache();   // eat3: rows carry 원가 and 취식 매가
   try { var hit = JSON.parse(c.get(ck) || 'null'); if (hit) return hit; } catch (e) {}
   var out = month <= pget_('CLOSED') ? readClose_(month) : null;
   if (out) out = { rows: out.rows, todo: out.todo };
   else {
     var t = monthTotals_(monthLines_(month).rows);
-    out = { rows: Object.keys(t.by).map(function (k) { var o = t.by[k]; return [k, o.vn, o.vw, o.en, o.ew, o.cn, o.cw]; }), todo: [t.todo.n, t.todo.w] };
+    out = { rows: Object.keys(t.by).map(function (k) { var o = t.by[k]; return [k, o.vn, o.vw, o.en, o.ew, o.cn, o.cw, o.em]; }), todo: [t.todo.n, t.todo.w] };
   }
   try { c.put(ck, JSON.stringify(out), MONTH_CACHE_S); } catch (e) {}
   return out;

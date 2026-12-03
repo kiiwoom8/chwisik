@@ -17,6 +17,7 @@ Google sign-in for the stub: after the gate's button, gPoll answers none, none, 
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
 Some lines are 원가 (김성휘); [원가] shows for 김성휘 (관리자). With ?admin=1 the owner's 더보기 has 이름 기준으로 보기:
 off = the account sees everything even with ?own=1, on = ?own=1 applies to the picked name (?view=name starts on).
+더보기 > 취식 매가로 보기 (any picked name): setEatPrice keeps it on that name in both stores (members[].mp); ?pricefail=1 refuses it.
 The page keeps its data in localStorage: run localStorage.clear() in the console to start as a new phone.
 """
 import io, sys, re
@@ -68,12 +69,12 @@ stub = r'''
     DB["25377"].rows.push([i + 2, "k" + i, t, names[i % 8], 1 + i % 2, 1200, 1200 * (1 + i % 2), 2000, who ? (i % 13 === 5 ? "원가" : i % 2 ? "취식" : "폐기") : "", who, who, dd, "", i % 11 === 0 ? "저회전" : ""]);
   }
   for (var j = 0; j < 9; j++) { var wj = j < 4 ? "김성휘" : j < 6 ? "박두왕" : ""; DB["31949"].rows.push([j + 2, "w" + j, d(j % 3) + " 10:0" + j + ":00", names[j % 8], 1, 900, 900, 1500, wj ? (j % 3 ? "취식" : "폐기") : "", wj, wj, d(j % 3), "", ""]); }
-  function eatOf(rows) {   // 서버 monthTotals_ 와 같은 방식: [[이름, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액]], todo
+  function eatOf(rows) {   // 서버 monthTotals_ 와 같은 방식: [[이름, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가]], todo
     var by = {}, todo = [0, 0];
     rows.forEach(function (r) {
       if (!r[8]) { if (!r[13]) { todo[0] += r[4]; todo[1] += r[6]; } return; }
-      var o = by[r[9]] = by[r[9]] || [r[9], 0, 0, 0, 0, 0, 0], c = r[8] === "취식" ? 3 : r[8] === "원가" ? 5 : 1;
-      o[c] += r[4]; o[c + 1] += r[6];
+      var o = by[r[9]] = by[r[9]] || [r[9], 0, 0, 0, 0, 0, 0, 0], c = r[8] === "취식" ? 3 : r[8] === "원가" ? 5 : 1;
+      o[c] += r[4]; o[c + 1] += r[6]; if (c === 3) o[7] += r[7];
     });
     return { rows: Object.keys(by).map(function (k) { return by[k]; }), todo: todo };
   }
@@ -86,14 +87,14 @@ stub = r'''
     var others = STORES.filter(function (x) { return x.id !== st; }).map(function (x) {
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
-    var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100], ["전병훈", 1, 1200, 2, 2400]], todo: [4, 4800] } : null;
+    var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100, 10000], ["전병훈", 1, 1200, 2, 2400, 0, 0, 4000]], todo: [4, 4800] } : null;
     var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: USUAL, members: o.members, others: others };
     return Q.get("own") && (!Q.get("admin") || VIEW === "name") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */
   function ownView(out, me) {
     if (me === "김성휘") return out;
-    function eat(rows) { return rows.map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0, 0, 0]; }).filter(function (c) { return c[1] || c[2] || c[3] || c[4] || c[5] || c[6]; }); }
+    function eat(rows) { return rows.map(function (c) { return c[0] === me ? c : [c[0], c[1], c[2], 0, 0, 0, 0, 0]; }).filter(function (c) { return c[1] || c[2] || c[3] || c[4] || c[5] || c[6] || c[7]; }); }
     var o = Object.assign({}, out, { own: me || "", version: out.version + "|o:" + (me || "") });
     o.rows = out.rows.filter(function (r) { return (r[8] !== "취식" && r[8] !== "원가") || r[9] === me; });
     if (out.closed) o.closed = { at: out.closed.at, todo: out.closed.todo, rows: eat(out.closed.rows) };
@@ -129,6 +130,12 @@ stub = r'''
       return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO };
     },
     setOwnerView: function (st, v) { if (!Q.get("admin")) throw new Error("[관리자] (stub)"); if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)"); VIEW = v; return { view: v }; },
+    // 취식 원가 / 매가로 보기: one choice per full name, in every store's roster (?pricefail=1: refused)
+    setEatPrice: function (st, me, tok, mode) {
+      if (Q.get("pricefail")) throw new Error("저장하지 못했어요 (stub)");
+      Object.keys(DB).forEach(function (id) { DB[id].members.forEach(function (m) { if (m.full === me) { if (mode === "m") m.mp = true; else delete m.mp; } }); DB[id].ver++; });
+      return { members: DB[st].members, mp: mode === "m" };
+    },
     getMonth: function (st, m, known, fresh, me) { var r = month(st, m, me); return known === r.version ? null : r; },
     refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : "pw" }; },
     setTag: function (st, hint, key, type, member, m, note, me) { var o = DB[st]; if (type === "원가" && member !== "김성휘") throw new Error("원가는 관리자 · 매니저만 등록할 수 있어요."); o.rows.forEach(function (r) { if (r[1] === key) { r[8] = type; r[9] = type ? member : ""; r[10] = type ? member : ""; } }); o.ver++; return month(st, m, me || member); },
