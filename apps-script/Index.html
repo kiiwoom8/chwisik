@@ -308,14 +308,16 @@ tr.meRow td:first-child { color: var(--accent); font-weight: 700; }
 .fchip:active, .fchip[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .fchip[aria-expanded="true"] .fchev { transform: rotate(180deg); }
 .fchip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* 취식 금액 기준 [원가 | 매가]: 직원별 표 제목 바로 아래 한 줄. 오른쪽 끝이라 이 스위치가 바꾸는 열(취식 원가 / 취식 매가) 바로 위.
-   이름 칩과 같은 모양 (테두리 있는 알약, 고른 쪽은 초록). 고른 쪽 배경은 한 장이 미끄러져 옮겨 감 (.seg.m = 매가) */
-.pricebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
-.pricebar .pl { min-width: 0; color: var(--muted); font-size: 13px; }
-.seg { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; flex: none; padding: 2px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sheet); transition: opacity .15s; }
-.seg::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 999px; background: var(--accent); transition: transform .2s ease; }
+/* 취식 금액 기준 [원가 | 매가] (#priceRow): 머리글 '나:' 줄의 둘째 줄 왼쪽 (오른쪽 끝은 업데이트), 모든 탭 맨 위. 바로 아래 '이번 달 취식'
+   숫자가 함께 바뀜. 이름 칩과 같은 모양 (테두리 있는 알약, 고른 쪽은 초록). 고른 쪽 배경은 한 장이 미끄러져 옮겨 감 (.seg.m = 매가).
+   손가락 자리는 위아래로 넓힘 (::after) */
+.prow[hidden] { display: none; }
+.prow { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
+.seg { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; flex: none; padding: 1px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sheet); transition: opacity .15s; }
+.seg::before { content: ""; position: absolute; top: 1px; bottom: 1px; left: 1px; width: calc(50% - 1px); border-radius: 999px; background: var(--accent); transition: transform .2s ease; }
 .seg.m::before { transform: translateX(100%); }
-.seg button { position: relative; min-width: 58px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 500; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color .2s; }
+.seg button { position: relative; min-width: 0; height: 22px; padding: 0 8px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: color .2s; }
+.seg button::after { content: ""; position: absolute; inset: -9px 0; }
 .seg button[aria-checked="true"] { color: var(--accent-ink); font-weight: 700; cursor: default; }
 @media (hover: hover) { .seg button[aria-checked="false"]:hover { color: var(--ink); } }
 .seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -452,7 +454,7 @@ body.gated { overflow: hidden; }
     <h1><button type="button" class="storebtn" id="storeBtn" disabled aria-haspopup="dialog"><span id="storeName">직원 취식 목록</span><i class="chev" aria-hidden="true"></i></button></h1>
     <div class="month"><button type="button" id="mPrev" aria-label="이전 달">‹</button><span class="num" id="mLabel">–</span><button type="button" id="mNext" aria-label="다음 달">›</button></div>
   </div>
-  <div class="me"><span>나:</span><b id="meName">–</b><button class="linkbtn" id="meChange" type="button">이름 바꾸기</button><button class="linkbtn" id="mePw" type="button" hidden>비밀번호</button><button type="button" class="sync" id="sync" title="눌러서 새로고침">불러오는 중<span class="ico">↻</span></button></div>
+  <div class="me"><span>나:</span><b id="meName">–</b><button class="linkbtn" id="meChange" type="button">이름 바꾸기</button><button class="linkbtn" id="mePw" type="button" hidden>비밀번호</button><!-- 취식 금액 기준: 고른 이름마다 따로 저장 (서버). 이름을 골랐을 때만. 폰에서는 줄이 넘쳐 둘째 줄 왼쪽에 옴 (오른쪽은 업데이트) --><div class="prow" id="priceRow" hidden><span id="priceL">취식 금액</span><div class="seg" id="priceSeg" role="radiogroup" aria-labelledby="priceL"><button type="button" role="radio" data-v="w" aria-checked="true">원가</button><button type="button" role="radio" data-v="m" aria-checked="false" tabindex="-1">매가</button></div></div><button type="button" class="sync" id="sync" title="눌러서 새로고침">불러오는 중<span class="ico">↻</span></button></div>
   <div class="mine">
     <div class="eat"><span id="myEatL">이번 달 취식</span><b class="num" id="myEat">–</b></div>
     <div><span id="myVoidL">이번 달 폐기</span><b class="num" id="myVoid">–</b></div>
@@ -1006,7 +1008,10 @@ body.gated { overflow: hidden; }
     $("c-cancel").textContent = fmt(S.cancels.length); $("c-cost").textContent = fmt(nCost);
     $("c-more").textContent = inMore ? $("c-" + S.view).textContent : "";
     $("c-shift").textContent = nWork ? nWork + "명" : "일지";
-    $("myEat").textContent = fmt(myEat.n) + "개 · " + fmt(myEat.w) + "원";
+    var mp = eatM();   // 취식 금액 기준: 매가면 취식 금액은 모두 매가 (머리글, 취식 탭, 월별 합계). 폐기 · 원가는 그대로 원가
+    $("myEat").textContent = fmt(myEat.n) + "개 · " + fmt(mp ? myEat.m : myEat.w) + "원";
+    var seg = $("priceSeg");
+    $("priceRow").hidden = !mm; paintSeg(seg, mp); seg.classList.toggle("pending", !!pricePend);
     $("myVoid").textContent = fmt(myVoid.n) + "개 · " + fmt(myVoid.w) + "원";
     var mWord = !S.month || S.month === curMonth() ? "이번 달" : +S.month.slice(5, 7) + "월";   // 지난 달을 보면 그 달 이름으로
     $("myEatL").textContent = mWord + " 취식"; $("myVoidL").textContent = mWord + " 폐기";
@@ -1112,16 +1117,16 @@ body.gated { overflow: hidden; }
     } else em.hidden = true;
   }
 
-  /** 금액합계 card (미등록 / 취식 / 원가 tabs only): total of the lines shown (원가, same as each line),
+  /** 금액합계 card (미등록 / 취식 / 원가 tabs only): total of the lines shown (원가, same as each line; 매가 on 취식 when eatM()),
    *  and on 취식 / 원가 each person's total when more than one person is shown. */
   function totalEl(vis) {
-    var perPerson = S.view === "eat" || S.view === "cost";
+    var perPerson = S.view === "eat" || S.view === "cost", mp = S.view === "eat" && eatM(), A = mp ? 7 : 6;   // 취식 탭 + 매가 기준 = 매가 (r[7])
     var box = mk("div", "tot" + (perPerson ? " " + S.view : "")), tot = { n: 0, w: 0 }, by = {};
     vis.forEach(function (r) {
-      tot.n += r[4]; tot.w += r[6];
+      tot.n += r[4]; tot.w += r[A];
       if (!perPerson) return;
       var o = by[r[9]] = by[r[9]] || { n: 0, w: 0 };
-      o.n += r[4]; o.w += r[6];
+      o.n += r[4]; o.w += r[A];
     });
     function line(cls, label, o) {
       var l = mk("div", "tl " + cls);
@@ -1129,7 +1134,7 @@ body.gated { overflow: hidden; }
       l.appendChild(mk("b", "num", fmt(o.n) + "개 · " + fmt(o.w) + "원"));
       return l;
     }
-    box.appendChild(line("tot-sum", "금액합계", tot));
+    box.appendChild(line("tot-sum", mp ? "금액합계 (매가)" : "금액합계", tot));
     var names = Object.keys(by).sort(function (a, b) { return by[b].w - by[a].w || a.localeCompare(b, "ko"); });
     if (names.length > 1) {
       var ppl = mk("div", "ppl");
@@ -1146,7 +1151,8 @@ body.gated { overflow: hidden; }
     var who = workersAt(r[2]);
     var meta = mk("div", "meta num");
     if (r[13] && S.view !== "jeo") { meta.appendChild(mk("span", "jeotag", JEO)); meta.appendChild(document.createTextNode(" · ")); }
-    meta.appendChild(document.createTextNode(String(r[2]).slice(11, 16) + " · " + r[4] + "개 · " + fmt(r[6]) + "원" + (who.length ? " · 근무 " + who.join(", ") : "")));
+    var amt = S.view === "eat" && eatM() ? r[7] : r[6];   // 취식 탭은 취식 금액 기준을 따름 (매가 = r[7]), 다른 탭은 원가
+    meta.appendChild(document.createTextNode(String(r[2]).slice(11, 16) + " · " + r[4] + "개 · " + fmt(amt) + "원" + (who.length ? " · 근무 " + who.join(", ") : "")));
     info.appendChild(meta);
     if (r[8]) {
       var t = mk("div", "tagline", r[8] + " · " + (r[10] || r[9]));
@@ -1573,8 +1579,6 @@ body.gated { overflow: hidden; }
     function eatFiltered() {
       function redo() { var nt = eatFiltered(); eat.replaceWith(nt); eat = nt; nt.querySelector(".fchip").focus({ preventScroll: true }); }
       var t = eatTable();   // sets sumOpts / sumCur (원가 보기가 있는지)
-      // 취식 금액 기준 [원가 | 매가]: 이름을 골랐고 표에 취식 금액이 있을 때 (원가 보기에는 취식 열이 없음)
-      if (sumCur !== "cost" && memberOf(S.me)) t.querySelector(".sumhead").insertAdjacentElement("afterend", priceBar());
       var view = { name: "보기", opts: sumOpts, cur: sumCur, pick: function (v) { S.sumView = v; lsSet(K_SUMVIEW, v); redo(); } };
       if (!multi) return withFilter(t, { opts: view.opts, cur: view.cur, label: "직원별 표 보기", pick: view.pick });
       return withFilter(t, { label: "직원별 표 보기", groups: [view,
@@ -1930,12 +1934,14 @@ body.gated { overflow: hidden; }
      phone (a 직원: their own 취식 / 원가 and 월별 합계 only); off = the Google account, which sees everything. Kept on the
      server (Script Property OWNER_VIEW) so it holds on every phone of the owner. Lazy: the switch flips at once, the month
      reloads once the server has it; a refusal flips it back. The menu stays open so the switch can be seen moving. */
-  /* 취식 금액 기준 [원가 | 매가] (owner, 2026-12-03: "separate 취식 매가로 보기 switch into more visible spot, instead of in
-     line menu"): a segmented control on 월별 합계's 직원별 표, under its title, right above the 취식 금액 column it changes
-     (was a switch row in 더보기). priceBar() builds it on every renderSum (eatFiltered), so its state lives in eatM() and
-     pricePend. Lazy like every save: the green thumb slides at once, the table follows when the slide ends, faded while the
-     call runs; a refusal puts it back. A name with a password this phone hasn't entered asks for it first. */
-  var priceSeq = 0, pricePend = false, priceSlide = 0;
+  /* 취식 금액 기준 [원가 | 매가] (#priceSeg, owner 2026-12-03: "separate 취식 매가로 보기 switch into more visible spot, instead
+     of in line menu", then "not only within 월별합계, want this switch visible globally"): one segmented control in the header,
+     second line of the 나: row (`취식 금액 [원가 | 매가]` left, 업데이트 right), right above 이번 달 취식, so it is at the top of every tab, and it sets every 취식 금액 on the page: that card, the 취식 tab's lines
+     and 금액합계, and 월별 합계 (폐기 and 원가 stay 원가). It is the picked name's own choice, kept on the server (members[].mp).
+     render() paints it (paintSeg) and hides it (#priceRow) until a name is picked. Lazy like every save: the green thumb slides at once
+     and the amounts follow, faded while the call runs; a refusal puts it back. A name with a password this phone hasn't
+     entered asks for it first. */
+  var priceSeq = 0, pricePend = false;
   function paintSeg(seg, mp) {
     seg.classList.toggle("m", mp);
     [].forEach.call(seg.children, function (b) {
@@ -1943,58 +1949,34 @@ body.gated { overflow: hidden; }
       b.setAttribute("aria-checked", on ? "true" : "false"); b.tabIndex = on ? 0 : -1;
     });
   }
-  function priceBar() {
-    var bar = mk("div", "pricebar"), seg = mk("div", "seg" + (pricePend ? " pending" : ""));
-    bar.appendChild(mk("span", "pl", "취식 금액 기준"));
-    seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "취식 금액 기준 (" + S.me + " 님)");
-    [["w", "원가"], ["m", "매가"]].forEach(function (o) {
-      var b = mk("button", "", o[1]); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("data-v", o[0]);
-      b.onclick = function () { setEatM(o[0] === "m", seg); };
-      seg.appendChild(b);
-    });
-    seg.onkeydown = function (e) {   // 라디오 묶음: ← ↑ = 원가, → ↓ = 매가
-      var k = { ArrowLeft: false, ArrowUp: false, ArrowRight: true, ArrowDown: true }[e.key];
-      if (k === undefined) return;
-      e.preventDefault(); setEatM(k, seg);
-    };
-    paintSeg(seg, eatM());
-    bar.appendChild(seg);
-    return bar;
-  }
-  function setEatM(next, seg) {
+  [].forEach.call($("priceSeg").children, function (b) { b.addEventListener("click", function () { setEatM(b.getAttribute("data-v") === "m"); }); });
+  $("priceSeg").addEventListener("keydown", function (e) {   // 라디오 묶음: ← ↑ = 원가, → ↓ = 매가 (초점은 고른 쪽으로)
+    var k = { ArrowLeft: false, ArrowUp: false, ArrowRight: true, ArrowDown: true }[e.key];
+    if (k === undefined) return;
+    e.preventDefault(); setEatM(k);
+    var b = this.querySelector('[aria-checked="true"]'); if (b) b.focus();
+  });
+  function setEatM(next) {
     var m = memberOf(S.me);
     if (!m || !!m.mp === next) return;
     if (needPw(m)) { openPw("login", S.me); return; }
     var me = S.me, was = !!m.mp, seq = ++priceSeq;
     function put(v) { var x = memberOf(me); if (x) { if (v) x.mp = true; else delete x.mp; } }
-    // 표를 다시 그려도 키보드 초점은 스위치에 (고른 쪽)
-    function redraw() {
-      var a = document.activeElement, f = a && a.closest && a.closest(".seg");
-      render();
-      var b = f && document.querySelector('#sum .seg [aria-checked="true"]');
-      if (b) b.focus({ preventScroll: true });
-    }
-    // 손잡이가 다 미끄러진 뒤 (0.2초) 표를 바꿈: 다시 그리면 새 스위치라 움직임이 끊김
-    function later(fn) { setTimeout(fn, Math.max(0, priceSlide - Date.now())); }
-    put(next); pricePend = true;
-    if (seg) { paintSeg(seg, next); seg.classList.add("pending"); priceSlide = Date.now() + 200; }
-    later(function () { if (seq === priceSeq) redraw(); });
-    snack("월별 합계 취식을 " + (next ? "매가" : "원가") + "로 봐요 (" + me + " 님)");
+    put(next); pricePend = true; render();
+    snack("취식 금액을 " + (next ? "매가" : "원가") + "로 봐요 (" + me + " 님)");
     run("setEatPrice", me, tok(me), next ? "m" : "w").then(function (res) {
-      later(function () {
-        if (seq !== priceSeq) return;
-        pricePend = false;
-        if (res && res.members && S.me === me) S.members = res.members;
-        redraw();
-      });
+      if (seq !== priceSeq) return;
+      pricePend = false;
+      if (res && res.members && S.me === me) S.members = res.members;
+      render();
     }, function (e) {
-      later(function () {
-        if (seq !== priceSeq) return;
-        pricePend = false;
-        put(was); redraw();
-        if (isAuthErr(e)) openPw("login", me);
-        snack(errMsg(e, "보기를 바꾸지 못했어요."));
-      });
+      if (seq !== priceSeq) return;
+      pricePend = false;
+      put(was); render();
+      var sg = $("priceSeg"), f = sg.contains(document.activeElement);
+      if (f) sg.querySelector('[aria-checked="true"]').focus();   // 되돌아간 쪽으로 키보드 초점도
+      if (isAuthErr(e)) openPw("login", me);
+      snack(errMsg(e, "보기를 바꾸지 못했어요."));
     });
   }
   var viewSeq = 0;

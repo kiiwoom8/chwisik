@@ -17,7 +17,7 @@ Google sign-in for the stub: after the gate's button, gPoll answers none, none, 
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
 Some lines are 원가 (김성휘); [원가] shows for 김성휘 (관리자). With ?admin=1 the owner's 더보기 has 이름 기준으로 보기:
 off = the account sees everything even with ?own=1, on = ?own=1 applies to the picked name (?view=name starts on).
-월별 합계 > 취식 금액 기준 [원가 | 매가] (any picked name): setEatPrice keeps it on that name in both stores (members[].mp); ?pricefail=1 refuses it.
+header > 취식 금액 [원가 | 매가] (any picked name): setEatPrice keeps it on that name in both stores (members[].mp); ?pricefail=1 refuses it.
 The page keeps its data in localStorage: run localStorage.clear() in the console to start as a new phone.
 """
 import io, sys, re
