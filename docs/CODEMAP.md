@@ -100,7 +100,7 @@ liveTick(e) ── one store ──┘                                          
 - `apps-script/Move.html` — that 주소 이동 page: reads `chwisik.store` / `chwisik.me[.<id>]` from localStorage, builds `WEB_APP_URL?store=…#move=…`, tries `window.top.location.replace`, else the [새 주소로 열기] button.
 - `doPost(e)` — JSON API for the app: body `{fn, args, store}`, `useStore_(store)`, runs only names in `apiFns_()`, answers `{ok, r}` / `{ok:false, err}`.
 - `api(store, fn, args)` (public) — the same for the `/exec` page (`google.script.run.api`). **A new public function the page should use must be added to `apiFns_()`** (both entries read it).
-- VM 이사 (after `api`): `VM_FNS_` = `vmState` / `vmFreeze` / `vmDump` / `vmMove` / `vmLoad` (doPost only, move key `vmKey_` against `VM_KEY_HASH`); `frozen_()` (`FROZEN`), `frozenCheck_(fn)` (writes refused, `VM_READ_FNS_` answered), `movedTo_()` (`MOVED_TO`, never on the VM), `vmForward_(to, raw)`, `onVm_()` (`CHWISIK_VM` set by the VM host). `doPost` / `api` forward when moved; `nightly` / `liveTick` / `onEdit` / `onOpen` check them. DEVNOTES → The VM.
+- VM 이사 (after `api`): `VM_FNS_` = `vmState` / `vmFreeze` / `vmMailKey` / `vmMail` / `vmDump` / `vmMove` / `vmLoad` (doPost only, move key `vmKey_` against `VM_KEY_HASH`; `vmMail` = the VM's mail relay, signed with `MAIL_KEY` instead); `frozen_()` (`FROZEN`), `frozenCheck_(fn)` (writes refused, `VM_READ_FNS_` answered), `movedTo_()` (`MOVED_TO`, never on the VM), `vmForward_(to, raw)`, `onVm_()` (`CHWISIK_VM` set by the VM host). `doPost` / `api` forward when moved; `nightly` / `liveTick` / `onEdit` / `onOpen` check them. DEVNOTES → The VM.
 - `getBoot(me, token)` (public) — `getInit` + `getMonth(newest, '', false, me, token)` in one call; the page's first call.
 - `getPage(knownHash)` (public) — `Index.html` source + MD5 hash for the app's self-update; `null` when unchanged.
 - `bumpVersion_(shared)` flushes sheet writes, then updates `VER` and, for cross-store changes, `SVER`. Shared changes include 출근일지, 폐기목록, 월별 마감 and staff passwords. `version_()` combines the cache format prefix, `VER` and the other stores' `SVER`. `nextVer_(st)` returns a newer version.
@@ -195,12 +195,12 @@ Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mam
 
 ## vm/ (the server on the Oracle VM) and tools/
 
-- `vm/chwisik-api.mjs`: the HTTP host (routes, proxy / local mode, `Script` = the worker and its queue + the fetch bridge, `Scheduler` = the triggers, `Mailer`, `run '<expr>'` on the command line).
-- `vm/script-worker.mjs`: the worker thread: one call at a time (`post`, `get`, `gsr`, `trigger`, `admin`), synchronous `UrlFetchApp` (`Atomics.wait`).
-- `vm/gas-env.mjs`: the Apps Script stand-ins (`createGasEnv`, `Sheet`, `Doc`, `formatDate`, `formatCell`, `TtlCache`). `vm/store.mjs`: the durable store (from kiiwoom8/z). `vm/smtp.mjs`: Gmail mail.
+- `vm/chwisik-api.mjs`: the HTTP host (routes, proxy / local mode, `Script` = the worker and its queue + the fetch bridge, `Scheduler` = the triggers, `Mailer` (SMTP or the Apps Script relay: `relayMail`, `relaySig`), `run '<expr>'` on the command line).
+- `vm/script-worker.mjs`: the worker thread: one call at a time (`post`, `get`, `gsr`, `trigger`, `admin`, `backup`), synchronous `UrlFetchApp` (`Atomics.wait`).
+- `vm/gas-env.mjs`: the Apps Script stand-ins (`createGasEnv`, `Sheet`, `Doc`, `formatDate`, `formatCell`, `TtlCache`); spreadsheets other than the main one are parsed on first open (`docById` → `loadDoc`) and dropped after each call (`unload`). `vm/store.mjs`: the durable store (from kiiwoom8/z). `vm/smtp.mjs`: Gmail mail.
 - `vm/load.mjs`: a dump into the stores (`load`, `check`, `columnFormats`, `toStored`). `vm/test.mjs`: the offline tests.
 - `vm/backup.mjs`: the nightly off-site copy (`GET /api/backup` → `dump.json` → kiiwoom8/chwisik-backup); `vm/chwisik-backup.{service,timer}`, `vm/github_known_hosts`.
-- `vm/setup.sh`, `vm/ci-install`, `vm/chwisik-api.service`, `vm/Caddyfile.chwisik`: the install. `tools/deploy_vm.sh`: deploy. `tools/vm_move.py`: move / rollback / rehearse / time.
+- `vm/setup.sh`, `vm/ci-install`, `vm/chwisik-api.service`, `vm/Caddyfile.chwisik`: the install. `tools/deploy_vm.sh`: deploy. `tools/vm_move.py`: move / rollback / rehearse / time / mailkey / mailtest.
 
 ## tests/
 

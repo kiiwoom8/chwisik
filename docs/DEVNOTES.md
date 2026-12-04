@@ -232,6 +232,7 @@ Keys marked ● are **per store**: the first store uses the key as written, any 
 | ● `CLOSED` | `closeDue_` (nightly, 5-min tick) | newest month already closed into 월별 마감 (`yyyy-MM`); nothing to do while it equals `closeTarget_()` |
 | `LIVE_OFF` | menu 실시간 끄기 | `1` = live import off |
 | `LIVE_TRIGGER` | `installLiveTrigger_` | minutes of the live trigger that exists (`5`); any other value → `refreshNow` reinstalls it. (Was `1` for the old 10-min trigger.) |
+| `MAIL_KEY` (Apps Script only) | `vmMailKey` (`tools/vm_move.py mailkey`) | HMAC key of the VM's mail relay (`vmMail`, see *The VM → Mail*); the same key is `mailRelay` in the VM's config. Deleting it stops the VM's mail. |
 | `JEO_DIV` | `jeoDiv_` | cached 전표구분 search code for 저회전상품철수 (from common code S312). Delete it to look it up again. |
 | ● `JEO_ERR` | live import | last 저회전 error ('' = ok); only the first failure of a streak is logged |
 | `JEO_BACKFILL` (first store only) | `jeoBackfill_` | `1` = 저회전 for all past dates in the sheet was imported once. Delete it (or use the menu item) to run it again. |
@@ -633,7 +634,7 @@ owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. P
   `vmFreeze` (`FROZEN`: writes answer `잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.`, reads answer, no imports or triggers),
   `vmDump` (every Script Property + every sheet: values, display values, number formats, formulas), `vmMove(url)`
   (`MOVED_TO`: Apps Script forwards every call, triggers deleted, spreadsheet renamed as the archive; `''` = back),
-  `vmLoad` (rollback: the VM's data written back), `vmState`.
+  `vmLoad` (rollback: the VM's data written back), `vmState`, `vmMailKey` / `vmMail` (the mail relay, see **Mail**).
   `vmState` also gives the owner's account (`ownerEmail_()`), which the VM's config needs.
 - **The VM server** (`vm/`, Node 18 standard library only): `chwisik-api.mjs` listens on 127.0.0.1:8793; Caddy
   (`vm/Caddyfile.chwisik` → `/etc/caddy/sites/chwisik.caddy`) gives it `https://chwisik-132-145-120-208.sslip.io`.
@@ -651,21 +652,23 @@ owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. P
     per cell (`x`) where it differs from what the VM renders, so `getDisplayValues` answers what Google answered.
     Strings written by the code stay strings (Google would parse `2026-12-04` into a date in an automatic column); the
     code reads display values, so the app sees the same text. `월별 합계` sheets keep only their title and formula
-    (Google computed the QUERY; nothing reads it).
+    (Google computed the QUERY; nothing reads it). The backup spreadsheets (`BAK_*`, 21 slots) live in the same docs
+    store but are parsed only when a call opens one, and dropped again after every call (`env.unload()`): with every
+    slot full the worker holds 9 MB of sheets instead of 43 MB (measured on the real data, 2026-12-05).
   - `UrlFetchApp` is synchronous as `Code.gs` expects: the worker hands the request to the main thread and waits
     (`Atomics.wait`); only `store.bgfretail.com` and `oauth2.googleapis.com` (sign-in) are allowed.
   - Triggers the code makes (`ScriptApp`) are kept in the docs store and run by the host: `nightly` 00:01 KST,
     `liveTick` every 5 min, through the same queue. A failed run mails the owner.
-  - `MailApp` → `smtp.mjs` (Gmail, smtp.gmail.com:465, an app password in the config); without one the mail is logged
-    as not sent (the 허용 links can still be opened from 접근 계정).
+  - `MailApp` → the host's `Mailer`: through Apps Script's `vmMail` (`mailRelay` in the config) or Gmail SMTP
+    (`smtp.mjs`, smtp.gmail.com:465, an app password in the config); see **Mail**.
   - Files on the VM: `/opt/chwisik-api` (program, `server/*.gs`, `app/*.html`), `/etc/chwisik-api/config.json`
-    (`ownerEmail`, `apiUrl`, `execUrl`, `upstream`, `smtp`; root:chwisik-api 640), data in `/var/lib/chwisik-api`
+    (`ownerEmail`, `apiUrl`, `execUrl`, `upstream`, `smtp`, `mailRelay`; root:chwisik-api 640), data in `/var/lib/chwisik-api`
     (`props/`, `docs/`, `mode`, `sched.json`; 700). Service `chwisik-api` (`vm/chwisik-api.service`, user chwisik-api,
     TZ Asia/Seoul, 320 MB at most). `vm/setup.sh` makes the user and folders.
   - One execution by hand (service stopped): `sudo -u chwisik-api node /opt/chwisik-api/chwisik-api.mjs run '<expr>'`.
 - **Tools**: `tools/deploy_vm.sh` installs from the committed files (`--ci`: the program files only, through the CI's
   deploy key, whose forced command is `vm/ci-install`); `tools/vm_move.py` `status` / `rehearse` (a copy loaded on the
-  PC and compared, changes nothing) / `move` / `rollback` / `time`. The move compares, as the owner, `getInit` and
+  PC and compared, changes nothing) / `move` / `rollback` / `time` / `mailkey` / `mailtest`. The move compares, as the owner, `getInit` and
   `getMonth` of every month for every store on both servers before Apps Script starts forwarding. Copies (with the
   전산 passwords) stay in `~/.config/chwisik/move-*` on the PC, never in git.
 - Tests: `node vm/test.mjs` (formats, a dump loaded and checked cell by cell, the server as a child process with a fake
@@ -676,9 +679,18 @@ owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. P
   do not reach the app; the owner's spreadsheet menu is replaced by 더보기 → 관리 in the app. The VM's `nightly` and
   `liveTick` run on the VM. Calls from the PC: `getInit` 0.18 s (Apps Script 2.4-2.6 s), `getMonth` 0.16-0.27 s
   (Apps Script 1.9-5.6 s).
-- **Mail**: the VM sends mail only with `smtp` in its config (a Gmail app password of the owner's account in
-  `~/.config/chwisik/smtp.json` on the PC, then `tools/deploy_vm.sh`). Without it the access-request mails and a failed
-  nightly are only logged (`journalctl -u chwisik-api`); the owner allows accounts in 접근 계정.
+- **Mail** (access requests, 자동 허용, a failed nightly; every mail goes to the owner): the VM has no Gmail of its own,
+  so it hands each mail to Apps Script, which still runs as the owner's account and sends it (`MailApp`). The VM POSTs
+  `{fn: 'vmMail', args: [at, sig, subject, body]}` to the old `/exec` (`upstream`); `sig` = HMAC-SHA256(`MAIL_KEY`,
+  `at|subject|body`), UTF-8, base64url without `=`. Apps Script refuses a wrong signature, a time more than 10 minutes
+  off and a signature it has seen (cache, 20 min), and sends only to `ownerEmail_()`, so the key can't mail anyone else.
+  The key: `python -X utf8 tools/vm_move.py mailkey` makes one, stores it in Apps Script (`vmMailKey`, Script Property
+  `MAIL_KEY`) and in `~/.config/chwisik/mail-relay-key` on the PC; `bash tools/deploy_vm.sh` puts it in the VM's config
+  (`mailRelay`); `vm_move.py mailtest` sends a signed dry request (checked, nothing sent) and shows the VM's mail state
+  (`/api/stats` → `mails.way` = `relay`). A failed send is tried 3 times in all (again after 1 and 2 min), each time newly signed, then logged
+  (`journalctl -u chwisik-api`). Gmail SMTP instead (`smtp` in the config: an app password in
+  `~/.config/chwisik/smtp.json`, then `deploy_vm.sh`) wins over the relay when both are set. Apps Script must stay
+  deployed for this (it also forwards old clients).
 - **Backups**: `chwisik-backup.timer` runs `vm/backup.mjs` at 03:30 KST: `GET /api/backup` (answered to the VM itself
   only) gives every sheet as `vmDump` does, with the Script Properties minus keys, salts, codes and the 전산 passwords;
   it is committed as `dump.json` (one row a line) to the private repo **kiiwoom8/chwisik-backup** with a deploy key

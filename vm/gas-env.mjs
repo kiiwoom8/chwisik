@@ -367,24 +367,29 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
   const docs = new Store(dataDir ? path.join(dataDir, 'docs') : null, { valueMax: Infinity, compactBytes: cfg.docsCompactBytes ?? 32 * 1024 * 1024 });
   const cache = new TtlCache();
   const env = { cfg, docs, props, cache, docMap: new Map(), active: { email: '' } };
-  // the files, from the docs store
-  const rowsOf = new Map();
-  for (const [k, v] of docs.map) {
-    if (k.startsWith('d|')) env.docMap.set(k.slice(2), null);
-    else if (k.startsWith('c|')) {
-      const [, doc, sid, r] = k.split('|');
-      const key = doc + '|' + sid;
-      if (!rowsOf.has(key)) rowsOf.set(key, []);
-      rowsOf.get(key).push([Number(r), v]);
-    }
-  }
-  for (const id of [...env.docMap.keys()]) {
+  // the files, from the docs store. A file's rows are parsed when an execution first opens it (docById); after every
+  // execution all files but the main one are dropped again (unload), so the backup files (Code.gs backupTo_: up to 21
+  // copies of the data) cost only their stored text, not parsed rows. Writes are in the store at once, so dropping is safe.
+  for (const k of docs.map.keys()) if (k.startsWith('d|')) env.docMap.set(k.slice(2), null);
+  const loadDoc = (id) => {
     const d = new Doc(env, id, JSON.parse(docs.get('d|' + id)));
-    for (const s of d.sheets) for (const [r, v] of rowsOf.get(id + '|' + s.meta.sid) || []) s.load(r, JSON.parse(v));
+    const bySid = new Map(d.sheets.map(sh => [String(sh.meta.sid), sh]));
+    const prefix = 'c|' + id + '|';
+    for (const [k, v] of docs.map) {
+      if (!k.startsWith(prefix)) continue;
+      const parts = k.split('|'), sh = bySid.get(parts[2]);
+      if (sh) sh.load(Number(parts[3]), JSON.parse(v));
+    }
     env.docMap.set(id, d);
-  }
-  env.docById = (id) => { const d = env.docMap.get(String(id)); if (!d) throw new Error('Exception: Unexpected error while getting the method or property openById on object SpreadsheetApp.'); return d; };
-  env.sheetOf = (api) => { for (const d of env.docMap.values()) for (const s of d.sheets) if (s.api === api) return s; throw new Error('internal: unknown sheet'); };
+    return d;
+  };
+  env.docById = (id) => {
+    id = String(id);
+    if (!env.docMap.has(id)) throw new Error('Exception: Unexpected error while getting the method or property openById on object SpreadsheetApp.');
+    return env.docMap.get(id) || loadDoc(id);
+  };
+  env.unload = () => { const main = env.mainId(); for (const id of env.docMap.keys()) if (id !== main) env.docMap.set(id, null); };
+  env.sheetOf = (api) => { for (const d of env.docMap.values()) if (d) for (const sh of d.sheets) if (sh.api === api) return sh; throw new Error('internal: unknown sheet'); };
   env.mainId = () => docs.get('meta|main') || '';
   env.createDoc = (title, id) => {
     id = id || randomBytes(18).toString('base64url');
@@ -557,7 +562,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
       loadCode();
       env.active.email = admin ? String(cfg.ownerEmail || '') : '';
       try { return typeof fn === 'function' ? fn(ctx) : vm.runInContext(String(fn), ctx); }
-      finally { env.active.email = ''; props.sync(); docs.sync(); }
+      finally { env.active.email = ''; env.unload(); props.sync(); docs.sync(); }
     },
     sync() { props.sync(); docs.sync(); },
     close() { props.close(); docs.close(); }

@@ -16,6 +16,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker, MessageChannel } from 'node:worker_threads';
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { sendMail } from './smtp.mjs';
 import { formatDate } from './gas-env.mjs';
@@ -183,12 +184,26 @@ class Scheduler {
   }
 }
 
-// ---- mail
+// ---- mail: Gmail SMTP when the config has smtp {user, pass}; else the relay: the old Apps Script web app (config
+// upstream) sends it as the owner, to the owner (Code.gs VM_FNS_.vmMail; every mail Code.gs sends goes to the owner),
+// signed with config mailRelay (= MAIL_KEY there, tools/vm_move.py mailkey).
+export function relaySig(key, at, subject, body) { return createHmac('sha256', key).update(at + '|' + subject + '|' + body, 'utf8').digest('base64url'); }
+function relayMail(cfg, m) {
+  const at = Date.now(), subject = String(m.subject || '').slice(0, 250), body = String(m.body || '').slice(0, 20000);
+  const payload = JSON.stringify({ fn: 'vmMail', args: [at, relaySig(cfg.mailRelay, at, subject, body), subject, body] });
+  return request(cfg.upstream, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: Buffer.from(payload, 'utf8'), timeoutMs: 60000 })
+    .then((r) => {
+      if (r.error || r.code !== 200) throw new Error('relay: ' + (r.error || 'HTTP ' + r.code));
+      let j = null;
+      try { j = JSON.parse(r.body.toString('utf8')); } catch (e) { throw new Error('relay: not JSON'); }
+      if (!j.ok) throw new Error('relay: ' + j.err);
+    });
+}
 class Mailer {
   constructor(cfg) { this.cfg = cfg; this.q = []; this.busy = false; this.sent = 0; this.failed = 0; }
+  get way() { const s = this.cfg.smtp; return s && s.user && s.pass ? 'smtp' : this.cfg.mailRelay && this.cfg.upstream ? 'relay' : ''; }
   send(m) {
-    const s = this.cfg.smtp;
-    if (!s || !s.user || !s.pass) { log('mail not sent (no smtp in the config):', m.subject.slice(0, 80)); return; }
+    if (!this.way) { log('mail not sent (no smtp or mailRelay in the config):', m.subject.slice(0, 80)); return; }
     this.q.push(Object.assign({ tries: 0 }, m));
     this.pump();
   }
@@ -196,7 +211,7 @@ class Mailer {
     if (this.busy || !this.q.length) return;
     this.busy = true;
     const m = this.q.shift(), s = this.cfg.smtp;
-    sendMail({ user: s.user, pass: s.pass, from: s.user, to: m.to || this.cfg.ownerEmail, subject: m.subject, text: m.body })
+    (this.way === 'smtp' ? sendMail({ user: s.user, pass: s.pass, from: s.user, to: m.to || this.cfg.ownerEmail, subject: m.subject, text: m.body }) : relayMail(this.cfg, m))
       .then(() => { this.sent++; log('mail sent:', m.subject.slice(0, 80)); })
       .catch((e) => {
         this.failed++;
@@ -288,7 +303,7 @@ export async function main() {
         return;
       }
       if (p === '/api/stats' && req.method === 'GET') {
-        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { sent: mailer.sent, failed: mailer.failed } }));
+        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed } }));
         return;
       }
       if ((p === '/api' || p === '/exec') && req.method === 'POST') {

@@ -1624,6 +1624,35 @@ var VM_FNS_ = {
     if (on) gset_('FROZEN', '1'); else gdel_('FROZEN');
     return { frozen: frozen_() };
   },
+  /** The VM's mail relay key (tools/vm_move.py mailkey): MAIL_KEY here, the same in the VM's config (mailRelay). '' = off. */
+  vmMailKey: function (key, mailKey) {
+    vmKey_(key);
+    if (onVm_()) throw new Error('VM 에서는 쓰지 않아요.');
+    mailKey = String(mailKey || '');
+    if (mailKey && !/^[0-9a-f]{64}$/.test(mailKey)) throw new Error('열쇠가 이상해요.');
+    if (mailKey) gset_('MAIL_KEY', mailKey); else gdel_('MAIL_KEY');
+    return { mail: !!mailKey };
+  },
+  /**
+   * The VM has no Gmail: it hands its mails here and this script sends them as the owner, to the owner only (every mail
+   * Code.gs sends goes to the owner). sig = HMAC-SHA256(MAIL_KEY, at + '|' + subject + '|' + body), UTF-8, b64_; at
+   * (ms) within 10 minutes and each signature once. dry = check only, send nothing (vm_move.py mailtest).
+   */
+  vmMail: function (at, sig, subject, body, dry) {
+    if (onVm_()) throw new Error('VM 에서는 쓰지 않아요.');
+    var k = gget_('MAIL_KEY');
+    if (!k) throw new Error('메일 중계가 꺼져 있어요.');
+    at = Number(at); subject = String(subject || '').slice(0, 250); body = String(body || '').slice(0, 20000);
+    if (!(Math.abs(Date.now() - at) < 10 * 60 * 1000)) throw new Error('시간이 맞지 않아요.');
+    var want = b64_(Utilities.computeHmacSha256Signature(at + '|' + subject + '|' + body, k, Utilities.Charset.UTF_8));
+    if (String(sig || '') !== want) throw new Error('서명이 맞지 않아요.');
+    var c = CacheService.getScriptCache(), seen = 'vmmail|' + want.slice(0, 40);
+    if (c.get(seen)) throw new Error('이미 보낸 메일이에요.');
+    c.put(seen, '1', 1200);
+    if (dry) return { ok: true, dry: true };
+    MailApp.sendEmail(ownerEmail_(), subject, body);
+    return { ok: true };
+  },
   /**
    * Everything that is data: every Script Property (FROZEN / MOVED_TO left out) and every sheet of the spreadsheet as
    * values (a Date as {$d: ms}), display values, number formats and formulas. Frozen first (rehearse = true: a copy

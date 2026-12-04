@@ -8,9 +8,11 @@
 # ~/.config/chwisik/ci_deploy.pub exists), installs vm/chwisik-api.service, vm/Caddyfile.chwisik as
 # /etc/caddy/sites/chwisik.caddy, the backup timer (vm/chwisik-backup.{service,timer}, GitHub's host key
 # vm/github_known_hosts; the deploy key /etc/chwisik-api/backup_key is made on the VM once and its public half printed:
-# add it to kiiwoom8/chwisik-backup with write access) and /etc/chwisik-api/config.json {ownerEmail, apiUrl, execUrl, upstream, smtp?}
-# (ownerEmail from ~/.config/chwisik/owner-email, which tools/vm_move.py status writes; smtp from
-# ~/.config/chwisik/smtp.json {"user", "pass"} when it exists: a Gmail app password, never in git). The service restarts
+# add it to kiiwoom8/chwisik-backup with write access) and /etc/chwisik-api/config.json {ownerEmail, apiUrl, execUrl, upstream,
+# smtp?, mailRelay?} (ownerEmail from ~/.config/chwisik/owner-email, which tools/vm_move.py status writes; mailRelay from
+# ~/.config/chwisik/mail-relay-key, which tools/vm_move.py mailkey writes: the VM's mail goes out through Apps Script's
+# vmMail; smtp from ~/.config/chwisik/smtp.json {"user", "pass"} when it exists: a Gmail app password, used instead of the
+# relay; neither ever in git). The service restarts
 # only when something changed, Caddy reloads only when its file changed, then /api/ping must answer on the VM and
 # through the public address.
 #   --ci   CI (.github/workflows/deploy.yml): only the program files, as a tar to the deploy key's forced command
@@ -52,9 +54,10 @@ else
   EMAIL=${CHWISIK_OWNER_EMAIL:-}
   [ -z "$EMAIL" ] && [ -f "$CONF/owner-email" ] && EMAIL=$(tr -d ' \r\n' < "$CONF/owner-email")
   if [ -n "$EMAIL" ]; then
-    SMTP=null
+    SMTP=null; RELAY=null
     [ -f "$CONF/smtp.json" ] && SMTP=$(tr -d '\r\n' < "$CONF/smtp.json")
-    printf '{"ownerEmail":"%s","apiUrl":"%s/api","execUrl":"%s/exec","upstream":"%s","smtp":%s}\n' "$EMAIL" "$SITE" "$SITE" "$UPSTREAM" "$SMTP" > "$ST/config.json"
+    [ -f "$CONF/mail-relay-key" ] && RELAY="\"$(tr -cd '0-9a-f' < "$CONF/mail-relay-key")\""
+    printf '{"ownerEmail":"%s","apiUrl":"%s/api","execUrl":"%s/exec","upstream":"%s","smtp":%s,"mailRelay":%s}\n' "$EMAIL" "$SITE" "$SITE" "$UPSTREAM" "$SMTP" "$RELAY" > "$ST/config.json"
     chmod 600 "$ST/config.json"
   fi
   SSH=(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15)

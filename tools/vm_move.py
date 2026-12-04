@@ -6,6 +6,9 @@
     python -X utf8 tools/vm_move.py move [--yes]
     python -X utf8 tools/vm_move.py rollback [--yes]
     python -X utf8 tools/vm_move.py time                how long the app's calls take on Apps Script and on the VM
+    python -X utf8 tools/vm_move.py mailkey             a new mail relay key: Apps Script (MAIL_KEY) + ~/.config/chwisik/
+                                                        mail-relay-key (tools/deploy_vm.sh puts it in the VM's config)
+    python -X utf8 tools/vm_move.py mailtest            a signed relay request, dry (checked by Apps Script, nothing sent)
 
 Needs: the move key (~/.config/chwisik/move-key; its sha-256 is VM_KEY_HASH in Code.gs), the VM service installed
 (tools/deploy_vm.sh) and an ssh key for the VM (CHWISIK_VM_KEY, else ~/.ssh/me_usage_oci, ~/.ssh/me_usage_oci_book).
@@ -380,9 +383,28 @@ def timing():
                   + ("" if r.get("ok") else "  (" + str(r.get("err"))[:80] + ")"))
 
 
+def mailkey():
+    k = os.urandom(32).hex()
+    print("Apps Script:", vm_fn(APPS_SCRIPT, "vmMailKey", k))
+    p = CONF / "mail-relay-key"
+    p.write_text(k + "\n", encoding="utf-8")
+    print("saved", p, "- now run: bash tools/deploy_vm.sh")
+
+
+def mailtest():
+    k = (CONF / "mail-relay-key").read_text(encoding="utf-8").strip()
+    at = int(time.time() * 1000)
+    subject, body = "[직원 취식 목록] 메일 중계 확인", "dry run from tools/vm_move.py"
+    sig = base64.urlsafe_b64encode(hmac.new(k.encode(), f"{at}|{subject}|{body}".encode("utf-8"), hashlib.sha256).digest()).decode().rstrip("=")
+    out = post(APPS_SCRIPT, {"fn": "vmMail", "args": [at, sig, subject, body, True]}, tries=1)
+    print("Apps Script:", json.dumps(out, ensure_ascii=False))
+    with urllib.request.urlopen(VM_API + "/stats", timeout=20) as r:
+        print("VM mail:", json.loads(r.read().decode("utf-8")).get("mails"))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["status", "rehearse", "move", "rollback", "time"])
+    ap.add_argument("cmd", choices=["status", "rehearse", "move", "rollback", "time", "mailkey", "mailtest"])
     ap.add_argument("--yes", action="store_true")
     o = ap.parse_args()
     if o.cmd == "status":
@@ -393,6 +415,10 @@ def main():
         move(o.yes)
     elif o.cmd == "rollback":
         rollback(o.yes)
+    elif o.cmd == "mailkey":
+        mailkey()
+    elif o.cmd == "mailtest":
+        mailtest()
     else:
         timing()
 

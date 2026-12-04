@@ -750,6 +750,38 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   delete props.NEW_ON_VM; delete S.__vmAnswer;
 }
 
+// ----- V2. the VM's mail relay (vmMailKey / vmMail): Apps Script mails the owner for the VM, signed with MAIL_KEY -----
+{
+  const crypto = require('crypto');
+  const MK = 'ab'.repeat(32);
+  const sign = (at, subj, body, key) => crypto.createHmac('sha256', key || MK).update(at + '|' + subj + '|' + body, 'utf8').digest('base64url');
+  const relay = (args) => post({ fn: 'vmMail', args });
+  let at = Date.now(), r = relay([at, sign(at, 'a', 'b'), 'a', 'b']);
+  ok('V2 relay off without MAIL_KEY', !r.ok && /꺼져/.test(r.err), r);
+  r = post({ fn: 'vmMailKey', args: ['wrong', MK] });
+  ok('V2 mail key needs the move key', !r.ok && /이사 열쇠/.test(r.err), r);
+  r = post({ fn: 'vmMailKey', args: ['test-key', 'short'] });
+  ok('V2 a malformed mail key is refused', !r.ok && !props.MAIL_KEY, r);
+  r = post({ fn: 'vmMailKey', args: ['test-key', MK] });
+  ok('V2 mail key set', r.ok && props.MAIL_KEY === MK, r);
+  const n0 = log.mail.length, subj = '[직원 취식 목록] 접근 요청: x@y', body = '허용: https://vm/exec?allow=1\n끝';
+  at = Date.now();
+  r = relay([at, sign(at, subj, body, 'cd'.repeat(32)), subj, body]);
+  ok('V2 a wrong signature is refused, nothing sent', !r.ok && /서명/.test(r.err) && log.mail.length === n0, r);
+  const old = Date.now() - 11 * 60 * 1000;
+  r = relay([old, sign(old, subj, body), subj, body]);
+  ok('V2 an old request is refused', !r.ok && /시간/.test(r.err), r);
+  r = relay([at, sign(at, subj, body), subj, body, true]);
+  ok('V2 dry run: checked, nothing sent', r.ok && r.r.dry === true && log.mail.length === n0, r);
+  at += 1;
+  r = relay([at, sign(at, subj, body), subj, body]);
+  ok('V2 a signed mail goes out (to the owner)', r.ok && log.mail.length === n0 + 1 && log.mail[n0] === subj, [r, log.mail.slice(n0)]);
+  r = relay([at, sign(at, subj, body), subj, body]);
+  ok('V2 the same signature only once', !r.ok && /이미/.test(r.err) && log.mail.length === n0 + 1, r);
+  r = post({ fn: 'vmMailKey', args: ['test-key', ''] });
+  ok('V2 relay off again', r.ok && !('MAIL_KEY' in props), r);
+}
+
 // ----- W. 사장님 관리 (2026-12-04): the spreadsheet menu and the owner's hand edits, in the app (owner's key only) -----
 {
   const A = '25377', B = '31949';

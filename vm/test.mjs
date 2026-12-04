@@ -11,7 +11,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatDate, formatCell, createGasEnv } from './gas-env.mjs';
 import { load, check, columnFormats, toStored } from './load.mjs';
-import { Scheduler } from './chwisik-api.mjs';
+import { Scheduler, Mailer } from './chwisik-api.mjs';
+import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -270,6 +271,37 @@ if (bad) console.log(srv.log().slice(-3000));
     const r2 = await post(ps.base, { fn: 'getInit', args: [] });
     ok('F Apps Script down: a clear answer', r2.ok === false && /닿지 못했어요/.test(r2.err), r2);
   } finally { await ps.stop(); }
+}
+
+// ---------------- G. mail through the Apps Script relay: the VM's signature checked by Code.gs itself (tests/mock.js) ----------------
+{
+  const M = createRequire(import.meta.url)('../tests/mock.js');
+  const MK = 'ef'.repeat(32);
+  M.props.MAIL_KEY = MK;
+  const up = http.createServer((req, res) => {
+    const c = [];
+    req.on('data', d => c.push(d));
+    req.on('end', () => {
+      M.sandbox.__body = Buffer.concat(c).toString('utf8');
+      const out = M.exec('doPost({ postData: { contents: __body } })').text;
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(out);
+    });
+  });
+  await new Promise(r => up.listen(0, '127.0.0.1', r));
+  const upstream = 'http://127.0.0.1:' + up.address().port + '/exec';
+  const n0 = M.log.mail.length;
+  const ml = new Mailer({ mailRelay: MK, upstream, ownerEmail: 'o@x' });
+  ok('G the mailer picks the relay without smtp', ml.way === 'relay');
+  ml.send({ to: 'o@x', subject: '[직원 취식 목록] 접근 요청: 새 직원', body: '허용하려면 누르세요:\nhttps://vm/exec?allow=1' });
+  for (let i = 0; i < 50 && ml.sent + ml.failed === 0; i++) await sleep(50);
+  ok('G a VM mail goes out through Code.gs vmMail', ml.sent === 1 && M.log.mail.length === n0 + 1 && /새 직원/.test(M.log.mail[n0]), [ml.sent, ml.failed, M.log.mail.slice(n0)]);
+  const bad = new Mailer({ mailRelay: 'aa'.repeat(32), upstream });
+  bad.send({ subject: 'x', body: 'y' });
+  for (let i = 0; i < 50 && bad.sent + bad.failed === 0; i++) await sleep(50);
+  ok('G a wrong relay key: refused, nothing sent', bad.failed === 1 && M.log.mail.length === n0 + 1, [bad.sent, bad.failed]);
+  bad.q.length = 0;
+  ok('G no smtp and no relay: no way to mail', new Mailer({}).way === '');
+  up.close();
 }
 
 bgf.close();
