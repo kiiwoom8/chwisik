@@ -924,9 +924,10 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
     '상품권삼만원                     0', '기        타                     0', '----------------------------------', '    문화상품권      결제      회입',
     '       5,000원         0         0', '      10,000원         1         0', '  쇼핑30,000원         0         0', '----------------------------------',
     '인계자 서명', '', '', '객층:00 담당:' + who + '   NO:' + no + ' ' + hm, '']);
-  const blank = head.concat(['POS 인수인계', '객층:00 담당:박*원   NO:0965 11:46', '']);
-  const rows = [];
-  [full('이*원', '8426', '07:06', '01', '138,700', '138,650', '50'), blank, full('박*원', '8833', '21:46', '02', '127,900', '131,900', '-4,000')]
+  const blank = head.concat(['POS 인수인계', '객층:00 담당:박*원   NO:0965 07:30', '']);
+  const rows = [];   // 06:40 counted again at 07:06 (same 신규 근무자, 26 min): only 07:06; a blank one at 07:30 doesn't hide 07:06; 07:50 is another 신규 근무자
+  [full('이*원', '8401', '06:40', '01', '98,700', '138,650', '-39,950'), full('이*원', '8426', '07:06', '01', '138,700', '138,650', '50'), blank,
+    full('박*원', '8500', '07:50', '02', '138,650', '138,650', '0'), full('박*원', '8833', '21:46', '02', '127,900', '131,900', '-4,000')]
     .forEach((lines, i) => lines.forEach(l => rows.push({ JNL_NO: String(i + 1), JNL_CODE: '[NOR]', JNL_CONT: l })));
   BGF.jnl = { '25377': rows };
   exec("GRADES = { '김성휘': '관리자' }");
@@ -936,12 +937,21 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   const req = log.fetch.slice(n0).find(f => f.u === '/stjs070/getJnlData');
   ok('X one 영수증 조회 call for the month: 거래항목 22, 전체인쇄, 1st..today', !!req && req.vars.strTradeItemCd === '22' && req.vars.strSvcID === 'getJnlDataAll' && req.vars.strSearchGubun === '2' &&
     req.vars.strSearchYmd === thisMon.replace('-', '') + '01' && req.vars.strSearchEYmd === today.replace(/-/g, '') && /STJS070_M0/.test(req.vars.GV_MENU_ID), req && req.vars);
-  ok('X the owner gets the receipts, newest first', h.ok && L.length === 3 && L.map(x => x.t).join() === '21:46,11:46,07:06' && h.r.month === thisMon && /^\d\d:\d\d$/.test(h.r.at) && h.r.wait === '', h);
+  ok('X the owner gets the final receipts, newest first', h.ok && L.length === 3 && L.map(x => x.t).join() === '21:46,07:50,07:06' && h.r.month === thisMon && /^\d\d:\d\d$/.test(h.r.at) && h.r.wait === '', h);
   const a = L[2] || {};
   ok('X a receipt parsed: 담당, 번호, 현금 합계 / 재고 / 과부족', a.d === today && a.pos === '01' && a.no === '8426' && a.who === '이*원' && a.nw === '01' && a.cash === 138700 && a.stock === 138650 && a.diff === 50, a);
   ok('X ... 권종 (all 9), 상품권 and 문화상품권 (zero rows left out)', a.bills && a.bills.length === 9 && a.bills[0][0] === '수표' && JSON.stringify(a.bills[2]) === '["10,000원",5,50000]' && JSON.stringify(a.bills[8]) === '["10원",25,250]' &&
     JSON.stringify(a.vouchers) === '[["상품권오천원",10],["상품권만원",7]]' && JSON.stringify(a.gifts) === '[["10,000원",1,0]]', a);
-  ok('X a negative 과부족 and a receipt printed without the count', L[0].diff === -4000 && L[0].cash === 127900 && L[1].cash === null && L[1].diff === null && L[1].bills.length === 0 && L[1].who === '박*원', [L[0], L[1]]);
+  ok('X a negative 과부족; the count started again and the one without the count left out', L[0].diff === -4000 && L[0].cash === 127900 && L[1].no === '8500' && L[1].diff === 0 && !L.some(x => x.no === '8401' || x.diff === null), L);
+  const blankP = exec("parseHandover_(" + JSON.stringify(blank) + ")");
+  ok('X ... (a receipt printed without the count parses with cash / diff null)', blankP && blankP.cash === null && blankP.diff === null && blankP.who === '박*원', blankP);
+  ok('X finalHandovers_: 60 min apart still counted again, 61 not; another POS is apart', exec(`(function () {
+    var r = function (t, pos, nw) { return { d: '2026-12-01', t: t, pos: pos, no: t, nw: nw, diff: 0 }; };
+    var a = finalHandovers_([r('10:00', '01', '01'), r('11:00', '01', '01'), r('11:00', '02', '01')]).map(function (h) { return h.t + h.pos; }).join();
+    var b = finalHandovers_([r('10:00', '01', '01'), r('11:01', '01', '01')]).length;
+    var c = finalHandovers_([{ d: '2026-11-30', t: '23:50', pos: '01', no: '1', nw: '01', diff: 0 }, { d: '2026-12-01', t: '00:10', pos: '01', no: '2', nw: '01', diff: 0 }]).length;
+    return a === '11:0001,11:0002' && b === 2 && c === 1;
+  })()`));
   const n1 = log.fetch.length;
   h = call('getHandover', [thisMon, true, '김성휘', ''], own);
   ok('X kept: a second call (also a refresh right after) does not ask BGF', h.ok && h.r.list.length === 3 && log.fetch.length === n1);

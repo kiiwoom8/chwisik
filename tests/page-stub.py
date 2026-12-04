@@ -12,7 +12,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
-인계 tab (김성휘 = 관리자, or ?admin=1): five made-up 인수인계 receipts in 둘리점 this month; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
+인수인계 tab (김성휘 = 관리자, or ?admin=1): four made-up final 인수인계 receipts in 둘리점 this month; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
 ?auto=1: 새 요청 자동 허용 is on, 47 h left); 더보기 > 관리 answers with made-up data (?admfail=1: its actions refuse, ?liveerr=1: 두왕점 shows an error).
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
@@ -161,7 +161,7 @@ stub = r'''
       return { members: DB[st].members, mp: mode === "m" };
     },
     getMonth: function (st, m, known, fresh, me) { var r = month(st, m, me); return known === r.version ? null : r; },
-    // 인계: POS 인수인계 receipts of the month (둘리점 only; 두왕점 has no 전산 password). ?hofail=1 refuses, a 직원 name too.
+    // 인수인계: the final POS 인수인계 receipts of the month (둘리점 only; 두왕점 has no 전산 password). ?hofail=1 refuses, a 직원 name too.
     getHandover: function (st, m, fresh, me) {
       if (Q.get("hofail")) throw new Error("전산에서 인수인계를 가져오지 못했어요: stub");
       if (Q.get("own") && me !== "김성휘" && !Q.get("admin")) throw new Error("인수인계는 관리자 · 매니저만 볼 수 있어요.");
@@ -172,7 +172,6 @@ stub = r'''
       var list = [
         r(0, "07:06", "전*훈", "01", "8426", bills(5, 10, 13, 37, 50), 138650),
         r(1, "21:46", "이*환", "02", "8833", bills(8, 12, 20, 30, 40), 158000, { gifts: [["10,000원", 1, 0]] }),
-        { d: d(1), t: "11:46", pos: "01", no: "9746", who: "이*환", nw: "", cash: null, stock: null, diff: null, bills: [], vouchers: [], gifts: [] },
         r(1, "07:22", "전*훈", "01", "2640", bills(5, 10, 13, 37, 50), 142700),
         r(2, "06:50", "김*휘", "01", "3046", bills(0, 12, 26, 0, 0), 118100)
       ].filter(function (x) { return x.d.slice(0, 7) === m; });

@@ -86,10 +86,11 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.01em; flex
 .mine div { background: var(--band); border-radius: var(--r); padding: 8px 10px; font-size: 12.5px; color: var(--muted); }
 .mine b { display: block; color: var(--ink); font-size: 16px; font-weight: 500; }
 .mine .eat b { color: var(--eat); }
-.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--band); border-radius: var(--r); padding: 3px; gap: 3px; }
+/* columns share the width equally while every label fits; with 9 tabs (관리자: 인수인계 + 원가) at 360 px the longer labels keep their width and the short ones share the rest */
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); background: var(--band); border-radius: var(--r); padding: 3px; gap: 3px; }
 .tab { border: 0; background: transparent; padding: 7px 1px; white-space: nowrap; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--muted); line-height: 1.2; }
 .tab .num { display: block; font-size: 11.5px; }
-.tab .num.hot { color: var(--ov3); font-weight: 600; }   /* 미등록 / 저회전 left to tag */
+.tab .num.hot { color: var(--ov3); font-weight: 600; }   /* 미등록 / 저회전 left to tag; 인수인계: a month with 과부족 */
 .tab[aria-selected="true"] { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 /* [더보기] tab + its menu (전체 / 취소). The tab shows the picked view's name and count while one of them is open. */
 .tabwrap { position: relative; }
@@ -102,14 +103,13 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.01em; flex
 .mi b { display: block; font-size: 14.5px; font-weight: 500; }
 .mi small { display: block; font-size: 12px; color: var(--muted); }
 .mi .num { font-size: 13px; color: var(--muted); }
-.mi .num.hot { color: var(--ov3); font-weight: 600; }   /* 인수인계: 과부족이 있는 달 */
 .mi:active { background: var(--band); }
 .mi[aria-checked="true"] { background: var(--accent-soft); }
 .mi[aria-checked="true"] b { color: var(--accent); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .moremenu { animation: none; } .chev { transition: none; } }
 /* 접근 계정 (owner only): item at the end of the 더보기 menu, red count when someone waits (also a dot on the tab) */
 .tab.more { position: relative; }
-.tab.more .dot { position: absolute; top: 5px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--ov3); box-shadow: 0 0 0 2px var(--band); }
+.tab.more .dot { position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--ov3); box-shadow: 0 0 0 2px var(--band); }
 .tab.more[aria-selected="true"] .dot { box-shadow: 0 0 0 2px var(--sheet); }
 .msep { height: 1px; background: var(--rule); margin: 3px 8px; }
 .mi .mil { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -264,7 +264,7 @@ button.row.ho[aria-expanded="true"] { background: var(--band); }
 .ho .hd small { font-size: 11.5px; color: var(--muted); }
 .hd.plus b { color: var(--cost); }
 .hd.minus b { color: var(--void); }
-.hd.zero b, .hd.none b { color: var(--muted); font-weight: 500; }
+.hd.zero b { color: var(--muted); font-weight: 500; }
 .hodet { padding: 6px 12px 12px; background: var(--band); border-bottom: 1px solid var(--rule); }
 .hodet:last-child { border-bottom: 0; }
 .hodet table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -506,6 +506,8 @@ body.gated { overflow: hidden; }
   <div class="tabwrap">
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" data-view="shift" aria-selected="true">출근<span class="num" id="c-shift"></span></button>
+    <!-- 인수인계 (POS 인수인계 영수증): 관리자 · 매니저 이름이거나 사장님 계정일 때만, 전산에서 읽을 수 있는 점포만 -->
+    <button class="tab" role="tab" data-view="handover" id="hoTab" aria-selected="false" hidden>인수인계<span class="num" id="c-handover"></span></button>
     <button class="tab" role="tab" data-view="todo" aria-selected="false">미등록<span class="num" id="c-todo"></span></button>
     <button class="tab" role="tab" data-view="eat" aria-selected="false">취식<span class="num" id="c-eat"></span></button>
     <!-- 원가: 관리자 · 매니저 이름이거나 원가 줄이 보일 때만 -->
@@ -515,10 +517,8 @@ body.gated { overflow: hidden; }
     <button class="tab" role="tab" data-view="sum" aria-selected="false">월별<span class="num">합계</span></button>
     <button class="tab more" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-selected="false"><span id="moreLbl">더보기</span><span class="num"><span id="c-more"></span><i class="chev" aria-hidden="true"></i></span><i class="dot" id="moreDot" hidden aria-hidden="true"></i></button>
   </div>
-  <!-- 인수인계 / 전체 / 취소: 자주 안 쓰는 목록이라 [더보기] 안에 (9번째 탭은 360 px에 안 들어감: 저회전 · 더보기가 잘림) -->
+  <!-- 전체 / 취소: 자주 안 쓰는 목록이라 [더보기] 안에 -->
   <div class="moremenu" id="moreMenu" role="menu" aria-label="더보기" hidden>
-    <!-- 인수인계 (POS 인수인계 영수증): 관리자 · 매니저 이름이거나 사장님 계정일 때만, 전산에서 읽을 수 있는 점포만 -->
-    <button type="button" class="mi" role="menuitemradio" aria-checked="false" data-view="handover" id="hoItem" hidden><span><b>인수인계</b><small>POS 인수인계 영수증 · 과부족</small></span><span class="num" id="c-handover"></span></button>
     <button type="button" class="mi" role="menuitemradio" aria-checked="false" data-view="all"><span><b>전체</b><small>이 달 폐기 목록 전부</small></span><span class="num" id="c-all"></span></button>
     <button type="button" class="mi" role="menuitemradio" aria-checked="false" data-view="cancel"><span><b>취소</b><small>BGF에서 취소된 폐기</small></span><span class="num" id="c-cancel"></span></button>
     <!-- 사장님 Google 계정으로 들어온 폰에만 보임 (서버가 init.admin을 그 폰에만 보냄) -->
@@ -682,8 +682,8 @@ body.gated { overflow: hidden; }
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
   var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
-  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {};   // 인계 tab per month (renderHandover)
-  var HO_POLL_MS = 120000;   // this month's 인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
+  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {};   // 인수인계 tab per month (renderHandover)
+  var HO_POLL_MS = 120000;   // this month's 인수인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
   function isLead(m) { return !!(m && (m.grade === "관리자" || m.grade === "매니저")); }   // 서버 GRADES
   /* 구분: 취식 · 원가 · 폐기. 원가 (owner, 2026-12-03) only a 관리자 / 매니저 name can give (the server checks too);
      like 취식 it keeps the full name and a 직원 sees only their own. */
@@ -1078,18 +1078,18 @@ body.gated { overflow: hidden; }
     var nCost = S.rows.filter(function (r) { return r[8] === T_COST; }).length, costOn = seeCost();
     $("costTab").hidden = !costOn;
     if (!costOn && S.view === "cost" && S.ready) S.view = "todo";
-    // 인계 tab: the same people as 원가 (seeCost), on a store whose 전산 gives 인수인계 receipts
+    // 인수인계 tab: the same people as 원가 (seeCost), on a store whose 전산 gives 인수인계 receipts
     var hoOn = costOn && (!cs || cs.ho !== false);
-    $("hoItem").hidden = !hoOn;
+    $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
     document.querySelector('.tab[data-view="jeo"]').hidden = !hasJeo;
     $("storeName").textContent = cs ? cs.name : "직원 취식 목록";
     $("storeBtn").disabled = S.stores.length < 2;
     var tabs = document.querySelectorAll("[data-view]");
     for (var i = 0; i < tabs.length; i++) tabs[i].setAttribute(tabs[i].className === "mi" ? "aria-checked" : "aria-selected", tabs[i].getAttribute("data-view") === S.view ? "true" : "false");
-    var inMore = S.view === "all" || S.view === "cancel" || S.view === "handover";
+    var inMore = S.view === "all" || S.view === "cancel";
     $("moreBtn").setAttribute("aria-selected", inMore ? "true" : "false");
-    $("moreLbl").textContent = S.view === "all" ? "전체" : S.view === "cancel" ? "취소" : S.view === "handover" ? "인계" : "더보기";
+    $("moreLbl").textContent = S.view === "all" ? "전체" : S.view === "cancel" ? "취소" : "더보기";
     $("mLabel").textContent = S.month ? S.month.replace("-", "년 ") + "월" : "–";
     var mr = monthRange();
     $("mPrev").disabled = !S.month || S.month <= mr[0];
@@ -1111,7 +1111,7 @@ body.gated { overflow: hidden; }
     $("c-todo").classList.toggle("hot", cTodo > 0); $("c-jeo").classList.toggle("hot", cJeo > 0);   // 남은 미등록 / 저회전이 있으면 숫자를 빨간색으로
     $("c-cancel").textContent = fmt(S.cancels.length); $("c-cost").textContent = fmt(nCost);
     var hoNow = HO[S.month];
-    $("c-handover").textContent = hoNow && hoNow.list ? fmt(hoNow.list.length) : "";
+    $("c-handover").textContent = hoNow && hoNow.list ? fmt(hoNow.list.length) : "영수증";   // 열어 보기 전에는 숫자 대신 (전산을 읽는 데 몇 초 걸려서 미리 안 읽음)
     $("c-handover").classList.toggle("hot", !!(hoNow && hoNow.list && hoNow.list.some(function (x) { return x.diff; })));   // 과부족이 있는 달은 빨간 숫자
     $("c-more").textContent = inMore ? $("c-" + S.view).textContent : "";
     $("c-shift").textContent = nWork ? nWork + "명" : "일지";
@@ -1345,7 +1345,7 @@ body.gated { overflow: hidden; }
     return hits.length === 1 ? hits[0].full : "";
   }
   function signed(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + fmt(Math.abs(n)); }
-  function diffCls(n) { return n === null || n === undefined ? "none" : n > 0 ? "plus" : n < 0 ? "minus" : "zero"; }
+  function diffCls(n) { return n > 0 ? "plus" : n < 0 ? "minus" : "zero"; }
   function renderHandover() {
     var list = $("list"), em = $("emptyMsg"), m = S.month, h = HO[m], me = memberOf(S.me);
     list.textContent = ""; em.textContent = "";
@@ -1374,13 +1374,12 @@ body.gated { overflow: hidden; }
       return;
     }
     var L = h.list || [], past = m < curMonth();
-    list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계 영수증이에요. 누르면 권종별 매수가 보여요." + (h.at ? " · " + h.at + " 기준" : "")));
+    list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 누르면 권종별 매수가 보여요." + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
     // 이 달 합계: 과부족 합계, 안 맞은 건수, 담당별
-    var counted = L.filter(function (x) { return x.diff !== null && x.diff !== undefined; });
-    if (counted.length) {
+    if (L.length) {
       var box = mk("div", "tot"), sum = 0, off = 0, by = {}, order = [];
-      counted.forEach(function (x) {
+      L.forEach(function (x) {
         sum += x.diff; if (x.diff) off++;
         var k = hoName(x.who) || x.who || "?";
         if (!by[k]) { by[k] = { n: 0, s: 0, off: 0 }; order.push(k); }
@@ -1388,7 +1387,7 @@ body.gated { overflow: hidden; }
       });
       var top = mk("div", "tl tot-sum"); top.appendChild(mk("span", "", "과부족 합계"));
       var tv = mk("b", "num " + diffCls(sum), signed(sum) + "원"); top.appendChild(tv); box.appendChild(top);
-      var l2 = mk("div", "tl"); l2.appendChild(mk("span", "", "인수인계 " + counted.length + "건")); l2.appendChild(mk("span", "num", off ? "안 맞음 " + off + "건" : "모두 맞음")); box.appendChild(l2);
+      var l2 = mk("div", "tl"); l2.appendChild(mk("span", "", "인수인계 " + L.length + "건")); l2.appendChild(mk("span", "num", off ? "안 맞음 " + off + "건" : "모두 맞음")); box.appendChild(l2);
       if (order.length > 1) {
         var ppl = mk("div", "ppl");
         order.sort(function (a, b) { return by[b].n - by[a].n; }).forEach(function (k) {
@@ -1414,20 +1413,19 @@ body.gated { overflow: hidden; }
   }
   /** One receipt: the row (time, 담당, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
   function hoRow(x) {
-    var key = x.d + "|" + x.pos + "|" + x.no, open = !!HO_OPEN[key], blank = x.diff === null || x.diff === undefined;
-    var full = hoName(x.who);
-    var b = mk(blank ? "div" : "button", "row ho");   // a receipt without the count has nothing to open
-    if (!blank) { b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false"); }
+    var key = x.d + "|" + x.pos + "|" + x.no, open = !!HO_OPEN[key], full = hoName(x.who);
+    var b = mk("button", "row ho");
+    b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false");
     var info = mk("div", "info");
     info.appendChild(mk("div", "n num", x.t + "  " + (full || x.who || "담당 없음")));
-    info.appendChild(mk("div", "meta num", blank ? "금액 없이 인수인계만 찍힌 영수증" : "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
+    info.appendChild(mk("div", "meta num", "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
     var hd = mk("div", "hd " + diffCls(x.diff));
-    hd.appendChild(mk("b", "num", blank ? "–" : x.diff ? signed(x.diff) : "0"));
-    hd.appendChild(mk("small", "", blank ? "" : x.diff ? "과부족" : "맞음"));
+    hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
+    hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
     b.appendChild(info); b.appendChild(hd);
-    if (!blank) b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
-    if (!open || blank) return [b];
+    b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
+    if (!open) return [b];
     var det = mk("div", "hodet"), t = mk("table", "num"), hr = mk("tr");
     ["권종", "매수", "금액"].forEach(function (s) { hr.appendChild(mk("th", "", s)); });
     t.appendChild(hr);
@@ -3004,7 +3002,7 @@ body.gated { overflow: hidden; }
   /** Sync label and pull to refresh: BGF check + this month reloaded past the server's kept answer + new page code. */
   function refresh() {
     refreshLive(); checkAppUpdate();
-    if (S.view === "handover") hoLoad(curMonth(), true);   // 인계: this month's receipts from BGF again (the server allows it every 30 s)
+    if (S.view === "handover") hoLoad(curMonth(), true);   // 인수인계: this month's receipts from BGF again (the server allows it every 30 s)
     if (S.month && S.month !== curMonth()) return toThisMonth(true);
     return load(true, true);
   }

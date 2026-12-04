@@ -1043,6 +1043,27 @@ function parseHandover_(lines) {
   return h.d && h.t ? h : null;
 }
 
+/*
+ * Only finished handovers (owner, 2026-12-05: "skip 금액 없이 인수인계만 찍힌 영수증 and progress (only list final
+ * receipts). we have customers in the middle of 인수인계 often"): receipts printed without the count are left out, and
+ * so is one that the next receipt on the same POS for the same 신규 근무자 follows within HANDOVER_REDO_MIN (the count
+ * was started again). Real handovers are hours apart: in November 2026 redone counts came 1-47 min apart, separate
+ * handovers 62 min or more. list: parseHandover_ receipts, any order; returns them newest first.
+ */
+var HANDOVER_REDO_MIN = 60;
+function finalHandovers_(list) {
+  var at = function (h) { return Date.UTC(+h.d.slice(0, 4), +h.d.slice(5, 7) - 1, +h.d.slice(8, 10), +h.t.slice(0, 2), +h.t.slice(3, 5)) / 60000; };
+  var key = function (h) { return h.d + h.t + h.no; };
+  var next = {};
+  return list.filter(function (h) { return h.diff !== null; })
+    .sort(function (a, b) { return key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0; })
+    .filter(function (h) {
+      var n = next[h.pos];
+      next[h.pos] = h;
+      return !(n && n.nw === h.nw && at(n) - at(h) <= HANDOVER_REDO_MIN);
+    });
+}
+
 /**
  * fetchHandover_ for the current store on the kept BGF login (keptSession_, shared with the live import); a kept
  * session that throws or answers nothing is not trusted (it may have expired): log in again and read once more.
@@ -2214,7 +2235,8 @@ function monthData_(month, v, ckey) {
 
 /*
  * 인수인계 tab (owner, 2026-12-05: "in the 점포시스템 i can view 인수인계 receipt from 정산 → 영수증 조회 → 인수인계 (22).
- * create new tab for this"): the month's POS 인수인계 receipts, read from BGF when asked (not stored in a sheet).
+ * create new tab for this"): the month's final POS 인수인계 receipts (finalHandovers_), read from BGF when asked (not
+ * stored in a sheet).
  * Only for 관리자 / 매니저 and the owner's account (viewer_ … all): 현금 과부족 per worker is management information.
  * Kept in the cache per (store, month): this month for HANDOVER_NOW_S, a past month for HANDOVER_PAST_S;
  * fresh (pull to refresh) reads BGF again when the kept answer is older than HANDOVER_FRESH_S.
@@ -2230,13 +2252,13 @@ function getHandover(month, fresh, me, token) {
   if (!ch || !ch.handover) { out.wait = 'adapter'; return out; }
   if (!pget_(ch.pwKey, st)) { out.wait = 'pw'; return out; }
   if (month > cur) return out;
-  var key = 'ho|' + st.id + '|' + month, kept = bigGet_(key);
+  var key = 'ho2|' + st.id + '|' + month, kept = bigGet_(key);   // ho2: final receipts only (ho kept them all)
   if (kept && (!fresh || Date.now() - Number(kept.ms || 0) < HANDOVER_FRESH_S * 1000)) return kept;
   var y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7));
   var from = month.replace('-', '') + '01';
   var to = month === cur ? ymd_(now) : month.replace('-', '') + String(new Date(Date.UTC(y, mo, 0)).getUTCDate());
   try {
-    out.list = ch.handover(from, to);
+    out.list = finalHandovers_(ch.handover(from, to));
   } catch (e) {
     var msg = '전산에서 인수인계를 가져오지 못했어요: ' + String(e && e.message || e).slice(0, 160);
     if (kept) { kept.err = msg; return kept; }   // the last good list stays on screen, with the reason
