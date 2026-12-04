@@ -7,12 +7,12 @@
 <title>취식 로그인</title>
 <link rel="icon" href="icon-192.png">
 <style>
-  :root { color-scheme: light dark; --ink: #191f28; --muted: #646e7a; --paper: #f2f4f6; --sheet: #fff; --rule: #e5e8eb; --accent: #0c7556; --accent-ink: #fff; --bad: #c8322a; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #e9ebee; --muted: #9aa3ad; --paper: #101214; --sheet: #1a1d21; --rule: #2a2f35; --accent: #38c793; --accent-ink: #04140e; --bad: #ff7d6e; } }
+  :root { color-scheme: light dark; --ink: #1a211d; --muted: #5c6660; --paper: #f6f7f6; --sheet: #fff; --rule: #e2e5e2; --accent: #32634f; --accent-ink: #fff; --bad: #a34740; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e9ecea; --muted: #a5adaa; --paper: #141618; --sheet: #1c1f21; --rule: #303538; --accent: #8ac8a9; --accent-ink: #0f1f18; --bad: #f0a49b; } }
   html, body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
   main { min-height: 100vh; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
-  .card { width: min(380px, 100%); background: var(--sheet); border-radius: 22px; padding: 24px 22px 22px; display: grid; gap: 12px; box-sizing: border-box; box-shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08); }
-  h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+  .card { width: min(380px, 100%); background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; padding: 22px 20px 20px; display: grid; gap: 12px; box-sizing: border-box; }
+  h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
   p { margin: 0; color: var(--muted); font-size: 14px; }
   #msg { min-height: 1.5em; }
   #msg.ok { color: var(--accent); font-weight: 700; }
@@ -21,7 +21,7 @@
   .btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; border-radius: 22px; text-decoration: none; font-weight: 700; box-sizing: border-box; }
   .btn[hidden] { display: none; }
   .gbtn { background: #fff; color: #1f1f1f; border: 1px solid #747775; }
-  .go { background: var(--accent); color: var(--accent-ink); border-radius: 12px; min-height: 50px; }
+  .go { background: var(--accent); color: var(--accent-ink); border-radius: 8px; min-height: 48px; }
   .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 </style>
 </head>
