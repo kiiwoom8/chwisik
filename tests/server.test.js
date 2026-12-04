@@ -684,4 +684,70 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   exec("GRADES = {}");
 }
 
+
+// ----- V. leaving Apps Script: the move switches (FROZEN, MOVED_TO, vmDump, vmLoad; docs/DEVNOTES.md → The VM) -----
+{
+  exec("VM_KEY_HASH = b64_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'test-key', Utilities.Charset.UTF_8))");
+  const vmPost = (fn, args) => post({ fn, args });
+  let r = vmPost('vmState', ['wrong']);
+  ok('V a wrong move key is refused', !r.ok && /이사 열쇠/.test(r.err), r);
+  r = exec("try { google_run_vmFreeze } catch (e) { 'none' }");
+  ok('V the vm functions are not top-level (no google.script.run)', r === 'none' && typeof S.vmFreeze === 'undefined' && typeof S.vmDump === 'undefined');
+  r = vmPost('vmDump', ['test-key', false]);
+  ok('V a dump needs the freeze first', !r.ok && /vmFreeze/.test(r.err), r);
+  r = vmPost('vmFreeze', ['test-key', true]);
+  ok('V freeze', r.ok && r.r.frozen === true && props.FROZEN === '1', r);
+  const ver0 = props.VER;
+  r = post({ fn: 'getMonth', args: [mon, ''], store: '25377' });
+  ok('V frozen: reads still answer', r.ok && r.r && Array.isArray(r.r.rows), r.err);
+  r = post({ fn: 'setTag', args: [2, 'x', '취식', '김성휘', mon, '', '', ''], store: '25377' });
+  ok('V frozen: a write answers the 점검 message', !r.ok && r.err === S.VM_FROZEN_MSG, r);
+  const fetches = log.fetch.length;
+  props.LIVE_AT = '0';
+  r = post({ fn: 'refreshNow', args: [], store: '25377' });
+  ok('V frozen: refreshNow answers without importing or writing', r.ok && r.r && log.fetch.length === fetches && props.LIVE_AT === '0' && props.VER === ver0, r);
+  let thrown = ''; try { exec("api('25377', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '10:00', '', '" + mon + "', ''])"); } catch (e) { thrown = e.message; }
+  ok('V frozen: the /exec page (api) is held too', thrown === S.VM_FROZEN_MSG, thrown);
+  ok('V frozen: triggers do nothing', /점검/.test(String(exec("nightly({ triggerUid: 'id-nightly' })"))) && exec("liveTick({ triggerUid: 'id-liveTick' })") === undefined && log.fetch.length === fetches);
+  r = vmPost('vmDump', ['test-key', false]);
+  const dumpItems = r.ok && r.r.sheets.find(x => x.name === '폐기목록');
+  ok('V dump: every sheet, values + display + formats, properties without FROZEN', r.ok && r.r.sheets.length === sheets.length && dumpItems && dumpItems.values.length === items.data.length &&
+    dumpItems.display.length === dumpItems.values.length && dumpItems.formats.length === dumpItems.values.length && r.r.props.BGF_PW === props.BGF_PW && !('FROZEN' in r.r.props), r.err || r.r.sheets.map(x => x.name));
+  const dump = r.r;
+  // move: Apps Script forwards everything to the VM, triggers gone, the file renamed (archive)
+  r = vmPost('vmMove', ['test-key', 'https://vm.test/api']);
+  ok('V move: forwarded from now on, triggers gone, unfrozen, renamed', r.ok && props.MOVED_TO === 'https://vm.test/api' && !('FROZEN' in props) && log.triggers.length === 0 && /보관/.test(doc.getName()), [r, log.triggers, doc.getName()]);
+  S.__vmAnswer = '{"ok":true,"r":{"from":"vm"}}';
+  const body = { fn: 'getMonth', args: [mon, ''], store: '31949', dev: 'k' };
+  const raw = exec('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify(body)) + ' } })').text;
+  ok('V moved: doPost hands the body to the VM unchanged and returns its answer', raw === S.__vmAnswer && log.forward[log.forward.length - 1] === JSON.stringify(body), [raw, log.forward]);
+  r = exec("api('31949', 'getInit', ['', ''], 'dev1')");
+  ok('V moved: the /exec page (api) is forwarded too', r && r.from === 'vm' && JSON.parse(log.forward[log.forward.length - 1]).fn === 'getInit');
+  S.__vmAnswer = '{"ok":false,"err":"no"}';
+  thrown = ''; try { exec("api('31949', 'getInit', ['', ''], 'dev1')"); } catch (e) { thrown = e.message; }
+  ok('V moved: a refusal from the VM comes back as an error', thrown === 'no', thrown);
+  const g = exec("doGet({ parameter: { allow: 'a@b.c', s: 'sig' } })").getContent();
+  ok('V moved: an old 허용 mail link points at the VM', /https:\/\/vm\.test\/exec\?allow=a%40b\.c&amp;s=sig|https:\/\/vm\.test\/exec\?allow=a%40b\.c&s=sig/.test(g), g);
+  log.triggers.push('nightly');
+  ok('V moved: the nightly trigger does nothing here', /옮겨서/.test(String(exec("nightly({ triggerUid: 'id-nightly' })"))));
+  log.triggers.splice(log.triggers.indexOf('nightly'), 1);
+  // rollback: serve here again, the VM's data loaded back while frozen
+  r = vmPost('vmMove', ['test-key', '']);
+  ok('V rollback: served here again, triggers back, name back', r.ok && !('MOVED_TO' in props) && log.triggers.indexOf('nightly') >= 0 && log.triggers.indexOf('liveTick') >= 0 && doc.getName() === '직원 취식 목록', [r, log.triggers]);
+  r = vmPost('vmLoad', ['test-key', dump]);
+  ok('V load needs the freeze', !r.ok && /vmFreeze/.test(r.err));
+  vmPost('vmFreeze', ['test-key', true]);
+  const changed = JSON.parse(JSON.stringify(dump));
+  changed.sheets.find(x => x.name === '폐기목록').values[1][12] = '폐기';
+  changed.sheets.find(x => x.name === '폐기목록').values[1][13] = '성휘';
+  changed.props.NEW_ON_VM = 'x'; changed.props.BAK_D1 = 'vmfile';
+  const keep = props.BAK_D1;
+  r = vmPost('vmLoad', ['test-key', changed]);
+  ok('V rollback load: the VM\'s rows and properties come back (BAK_* kept), versions move', r.ok && items.data[1][12] === '폐기' && items.data[1][13] === '성휘' && props.NEW_ON_VM === 'x' && props.BAK_D1 === keep && props.VER !== ver0, [r, items.data[1]]);
+  r = vmPost('vmFreeze', ['test-key', false]);
+  r = post({ fn: 'getMonth', args: [mon, ''], store: '25377' });
+  ok('V unfrozen: serves as before', r.ok && !('FROZEN' in props));
+  delete props.NEW_ON_VM; delete S.__vmAnswer;
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

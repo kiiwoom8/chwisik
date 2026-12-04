@@ -252,6 +252,10 @@ function storeSheets_(st, redo) {
 function posStores_() { return onStores_().filter(function (st) { return importWait_(st) !== 'adapter'; }); }
 
 function onOpen() {
+  if (movedTo_()) {   // the archive after the move: the menu lives in the app (더보기 > 관리) now
+    SpreadsheetApp.getUi().createMenu('취식 관리').addItem('이 시트는 보관용이에요 (안내)', 'menuMoved').addToUi();
+    return;
+  }
   var menu = SpreadsheetApp.getUi().createMenu('취식 관리');
   // 점포마다 전산 비밀번호가 따로 있음: menuSetPassword, menuSetPassword2, menuSetPassword3 (STORES 순서)
   posStores_().forEach(function (st) {
@@ -298,6 +302,10 @@ function askStores_(ui, list, all) {
   return [st];
 }
 
+function menuMoved() {
+  SpreadsheetApp.getUi().alert('서버를 옮겼어요', '취식 앱의 자료는 이제 새 서버에 있어요. 이 시트는 옮기기 전까지의 보관용이라 여기서 고쳐도 앱에 나오지 않아요.\n\n' +
+    '사장님 일(전산 비밀번호, 가져오기, 월 마감 다시 하기, 백업, 접근 계정)은 취식 앱 더보기 > 관리 에서 해요.', SpreadsheetApp.getUi().ButtonSet.OK);
+}
 function menuLiveNow() {
   var ui = SpreadsheetApp.getUi();
   var sts = importStores_();
@@ -401,6 +409,7 @@ function removeLiveTrigger_() {
  */
 function liveTick(e) {
   if (!fromTrigger_(e)) adminOnly_();
+  if (frozen_() || movedTo_()) return;   // the data is being copied, or lives on the VM now
   onStores_().forEach(function (st) { try { inStore_(st, autoOutAll_); } catch (x) {} });
   closeAll_();
   try { inStore_(STORES[0], octOnce_); } catch (x) {}
@@ -412,6 +421,7 @@ function liveTick(e) {
 /** Hand edits in the spreadsheet (owner): bump that store's data version so open pages and the month cache follow. */
 function onEdit(e) {
   try {
+    if (movedTo_()) return;   // the archive copy: nothing reads it any more
     var name = e.range.getSheet().getName();
     onStores_().forEach(function (st) {
       if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE].some(function (b) { return sheetName_(b, st) === name; })) return;
@@ -445,6 +455,7 @@ function fromTrigger_(e) {
 function nightly(e) {
   var trig = fromTrigger_(e);
   if (!trig) adminOnly_();
+  if (frozen_() || movedTo_()) return frozen_() ? '점검 중이라 건너뜀' : '서버를 옮겨서 여기서는 하지 않아요';
   var now = new Date();
   var d1 = ymd_(new Date(now.getTime() - 24 * 3600 * 1000));
   var d2 = ymd_(new Date(now.getTime() - 2 * 24 * 3600 * 1000));
@@ -986,6 +997,13 @@ function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyyMMdd'); }
 var WEB_APP_URL = 'https://kiiwoom8.github.io/chwisik/';
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  var to = movedTo_();
+  if (to && p.allow) {   // a 허용 link mailed before the move: the same link on the VM (same ALLOW_KEY)
+    var u = to.replace(/\/api$/, '/exec') + '?allow=' + encodeURIComponent(String(p.allow)) + '&s=' + encodeURIComponent(String(p.s || ''));
+    return HtmlService.createHtmlOutput('<!DOCTYPE html><meta charset="utf-8"><p style="font:16px system-ui;padding:24px">서버를 옮겼어요. ' +
+      '<a target="_top" href="' + u.replace(/"/g, '&quot;') + '">여기를 눌러 허용 화면을 여세요</a>.</p>').setTitle('접근 허용')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   if (p.allow) return allowPage_(p);   // the owner's 허용 link from the access-request mail
   if (p.stay === '1') {
     return HtmlService.createHtmlOutputFromFile('Index')
@@ -1023,7 +1041,9 @@ function doGet(e) {
  * Script Property ACCESS_OFF = '1' turns the check off (emergency switch; the tests use it). */
 var GOOGLE_CLIENT_ID = '274035594907-i92r76rlpp0c9h1dt79bm6fcheb77b44.apps.googleusercontent.com';   // Google Cloud project chwisik (noerror96), public value
 var LOGIN_PAGE = WEB_APP_URL + 'login.html';
-var EXEC_URL = 'https://script.google.com/macros/s/AKfycbzmsekRKq8HY5jqog-Dpb80yJqv-n3H4fZMItLZPISuM39M6RVyr3qOtqtz864YwlRKpw/exec';
+// the server's own address for links in mails (허용): on the VM the host's /exec (CHWISIK_VM, vm/gas-env.mjs)
+var EXEC_URL = (typeof CHWISIK_VM === 'object' && CHWISIK_VM && CHWISIK_VM.execUrl) ||
+  'https://script.google.com/macros/s/AKfycbzmsekRKq8HY5jqog-Dpb80yJqv-n3H4fZMItLZPISuM39M6RVyr3qOtqtz864YwlRKpw/exec';
 /* Phones that came in with the old 접근 코드 / APK key: their account is allowed by itself on its first Google sign-in
  * (they were invited already), until this day (KST). After it, a new account always waits for the owner. */
 var ACCESS_OLD_UNTIL = '2026-12-09';
@@ -1365,14 +1385,21 @@ function apiFns_() {
   };
 }
 function doPost(e) {
-  var out;
+  var out, raw = (e && e.postData && e.postData.contents) || '{}';
+  var to = movedTo_(), vmCall = /^\s*\{\s*"fn"\s*:\s*"vm[A-Z]\w*"/.test(raw);   // the move tool's calls stay here (rollback)
+  if (to && !vmCall) return ContentService.createTextOutput(vmForward_(to, raw)).setMimeType(ContentService.MimeType.JSON);
   try {
-    var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    var fns = apiFns_();
-    if (!req || typeof req.fn !== 'string' || !Object.prototype.hasOwnProperty.call(fns, req.fn)) throw new Error('알 수 없는 요청이에요.');
-    checkAccess_(req.fn, req.dev);
-    useStore_(req.store);   // no store = the first store (a page from before stores existed)
-    var r = fns[req.fn].apply(null, Array.isArray(req.args) ? req.args : []);
+    var req = JSON.parse(raw);
+    var fns = apiFns_(), r;
+    if (req && typeof req.fn === 'string' && Object.prototype.hasOwnProperty.call(VM_FNS_, req.fn)) {
+      r = VM_FNS_[req.fn].apply(null, Array.isArray(req.args) ? req.args : []);   // the move tool (tools/vm_move.py), move key checked inside
+    } else {
+      if (!req || typeof req.fn !== 'string' || !Object.prototype.hasOwnProperty.call(fns, req.fn)) throw new Error('알 수 없는 요청이에요.');
+      checkAccess_(req.fn, req.dev);
+      frozenCheck_(req.fn);
+      useStore_(req.store);   // no store = the first store (a page from before stores existed)
+      r = req.fn === 'refreshNow' && frozen_() ? (access_(), liveInfo_(0)) : fns[req.fn].apply(null, Array.isArray(req.args) ? req.args : []);
+    }
     out = { ok: true, r: r === undefined ? null : r };
   } catch (err) {
     out = { ok: false, err: String((err && err.message) || err) };
@@ -1385,12 +1412,150 @@ function doPost(e) {
  * (A page from before stores existed calls the functions directly; they then work for the first store.)
  */
 function api(store, fn, args, dev) {
+  var to = movedTo_();
+  if (to) {   // moved to the VM: the same call there (the ?stay=1 page keeps working)
+    var res = JSON.parse(vmForward_(to, JSON.stringify({ fn: fn, args: args, store: store, dev: dev })));
+    if (!res.ok) throw new Error(res.err);
+    return res.r;
+  }
   var fns = apiFns_();
   if (typeof fn !== 'string' || !Object.prototype.hasOwnProperty.call(fns, fn)) throw new Error('알 수 없는 요청이에요.');
   checkAccess_(fn, dev);
+  frozenCheck_(fn);
   useStore_(store);
+  if (fn === 'refreshNow' && frozen_()) { access_(); return liveInfo_(0); }
   return fns[fn].apply(null, Array.isArray(args) ? args : []);
 }
+
+/* ======================= VM 이사 (leaving Apps Script) =======================
+ * docs/DEVNOTES.md → The VM. This same file runs on Apps Script and on the owner's Oracle VM (vm/: node:vm over durable
+ * stand-ins of the Apps Script services); there the host defines CHWISIK_VM = { execUrl, apiUrl } before this file runs.
+ * tools/vm_move.py moves the data with these switches (Script Properties):
+ *   FROZEN = '1'      every write answers VM_FROZEN_MSG (staff tap again a minute later), refreshNow imports nothing,
+ *                     the triggers and hand-edit versions do nothing: the data holds still while it is copied
+ *   MOVED_TO = <url>  (Apps Script only) every call is forwarded to the VM's API (old apps, the /exec page, mail links),
+ *                     the triggers are gone and the spreadsheet is renamed: it is the archive from the move on
+ * The vm* functions need the move key (a random secret on the owner's PC and in the VM's config); the repo is public, so
+ * only its sha-256 is here. They are called through doPost only (VM_FNS_), never through google.script.run.
+ */
+var VM_KEY_HASH = 'oLFk1IkJGdITkNo65e09QLdJODnPVEsZ4LxXcLxZIiU';
+var VM_FROZEN_MSG = '잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.';
+var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'refreshNow'];   // answered while frozen
+var DOC_TITLE = '직원 취식 목록';
+function onVm_() { return typeof CHWISIK_VM === 'object' && !!CHWISIK_VM; }
+function frozen_() { return gget_('FROZEN') === '1'; }
+function movedTo_() { return onVm_() ? '' : gget_('MOVED_TO'); }
+function frozenCheck_(fn) { if (frozen_() && VM_READ_FNS_.indexOf(fn) < 0) throw new Error(VM_FROZEN_MSG); }
+function vmKey_(key) {
+  if (!key || b64_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(key), Utilities.Charset.UTF_8)) !== VM_KEY_HASH) {
+    throw new Error('[관리자] 이사 열쇠가 맞지 않아요.');
+  }
+}
+/** Apps Script after the move: the raw POST body to the VM, its answer back (text). */
+function vmForward_(to, raw) {
+  try {
+    var res = UrlFetchApp.fetch(to, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: raw, muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() === 200) return res.getContentText();
+    return JSON.stringify({ ok: false, err: '서버가 답하지 않아요 (' + res.getResponseCode() + '). 잠시 후 다시 해 주세요.' });
+  } catch (e) {
+    return JSON.stringify({ ok: false, err: '서버에 닿지 못했어요. 잠시 후 다시 해 주세요.' });
+  }
+}
+var VM_FNS_ = {
+  /** {host, frozen, moved, title, vers: {store id: VER}, triggers} */
+  vmState: function (key) {
+    vmKey_(key);
+    var vers = {};
+    STORES.forEach(function (st) { vers[st.id] = pget_('VER', st); });
+    return { host: onVm_() ? 'vm' : 'apps-script', frozen: frozen_(), moved: gget_('MOVED_TO'), title: doc_().getName(), vers: vers,
+      triggers: ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }) };
+  },
+  /** on = true: hold every write (FROZEN); false: let them through again. */
+  vmFreeze: function (key, on) {
+    vmKey_(key);
+    if (on) gset_('FROZEN', '1'); else gdel_('FROZEN');
+    return { frozen: frozen_() };
+  },
+  /**
+   * Everything that is data: every Script Property (FROZEN / MOVED_TO left out) and every sheet of the spreadsheet as
+   * values (a Date as {$d: ms}), display values, number formats and formulas. Frozen first (rehearse = true: a copy
+   * for a test run, taken while staff keep working).
+   */
+  vmDump: function (key, rehearse) {
+    vmKey_(key);
+    if (!rehearse && !frozen_()) throw new Error('먼저 vmFreeze 하세요.');
+    var props = ps_().getProperties();
+    delete props.FROZEN; delete props.MOVED_TO;
+    var d = doc_();
+    var sheets = d.getSheets().map(function (sh) {
+      var r = sh.getLastRow(), c = sh.getLastColumn();
+      var out = { name: sh.getName(), maxRows: sh.getMaxRows(), maxCols: sh.getMaxColumns(), frozen: sh.getFrozenRows(), values: [], display: [], formats: [], formulas: [] };
+      if (r > 0 && c > 0) {
+        var rg = sh.getRange(1, 1, r, c);
+        out.values = rg.getValues().map(function (row) { return row.map(function (v) { return v instanceof Date ? { $d: v.getTime() } : v; }); });
+        out.display = rg.getDisplayValues();
+        out.formats = rg.getNumberFormats();
+        out.formulas = rg.getFormulas().map(function (row) { return row.join('') ? row : null; });
+      }
+      return out;
+    });
+    return { at: Date.now(), host: onVm_() ? 'vm' : 'apps-script', title: d.getName(), props: props, sheets: sheets };
+  },
+  /**
+   * Apps Script: url = the VM's API -> forward every call there from now on (MOVED_TO), drop the triggers, unfreeze,
+   * rename the spreadsheet (archive). url = '' -> serve here again: name back, triggers back (FROZEN stays as it is).
+   */
+  vmMove: function (key, url) {
+    vmKey_(key);
+    if (onVm_()) throw new Error('VM 에서는 쓰지 않아요.');
+    url = String(url || '');
+    if (url && !/^https:\/\/[\w.-]+\/[\w\/.-]*$/.test(url)) throw new Error('주소가 이상해요: ' + url);
+    ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+    if (url) {
+      gset_('MOVED_TO', url);
+      gdel_('LIVE_TRIGGER');
+      gdel_('FROZEN');
+      doc_().rename(DOC_TITLE + ' (보관: ' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm') + ' 서버 이사 전까지. 지금 자료는 취식 앱에)');
+    } else {
+      gdel_('MOVED_TO');
+      doc_().rename(DOC_TITLE);
+      ScriptApp.newTrigger('nightly').timeBased().atHour(0).nearMinute(1).everyDays(1).inTimezone(TZ).create();
+      installLiveTrigger_();
+    }
+    return VM_FNS_.vmState(key);
+  },
+  /**
+   * Rollback (frozen only): the VM's data back into this spreadsheet. data = vmDump of the VM: every sheet's values are
+   * written over the sheet of that name (made when missing; formats kept), formulas put back, and the Script Properties
+   * set (FROZEN / MOVED_TO / BAK_* left out). Every store's version moves, so open pages read again.
+   */
+  vmLoad: function (key, data) {
+    vmKey_(key);
+    if (!frozen_()) throw new Error('먼저 vmFreeze 하세요.');
+    var d = doc_(), done = [];
+    (data.sheets || []).forEach(function (s) {
+      if (isSummarySheet_(s.name)) return;   // 월별 합계: a QUERY over 폐기목록, it follows by itself
+      var sh = d.getSheetByName(s.name) || d.insertSheet(s.name, d.getNumSheets());
+      var vals = (s.values || []).map(function (row) { return row.map(function (v) { return v && typeof v === 'object' && v.$d !== undefined ? new Date(v.$d) : v; }); });
+      var w = vals.reduce(function (m, row) { return Math.max(m, row.length); }, 0);
+      var have = sh.getLastRow(), haveC = sh.getLastColumn();
+      if (have > 0 && haveC > 0) sh.getRange(1, 1, have, haveC).clearContent();
+      if (vals.length && w) {
+        if (sh.getMaxColumns() < w) sh.insertColumnsAfter(sh.getMaxColumns(), w - sh.getMaxColumns());
+        sh.getRange(1, 1, vals.length, w).setValues(vals.map(function (row) { while (row.length < w) row.push(''); return row; }));
+        (s.formulas || []).forEach(function (row, i) { if (row) row.forEach(function (f, j) { if (f) sh.getRange(i + 1, j + 1).setFormula(f); }); });
+      }
+      done.push(s.name + ' ' + vals.length);
+    });
+    var props = {};
+    Object.keys(data.props || {}).forEach(function (k) { if (k !== 'FROZEN' && k !== 'MOVED_TO' && !/^BAK_/.test(k)) props[k] = String(data.props[k]); });
+    ps_().setProperties(props);
+    PSNAP_ = null;
+    SpreadsheetApp.flush();
+    STORES.forEach(function (st) { var v = nextVer_(st); pset_('VER', v, st); pset_('SVER', v, st); });
+    return done;
+  }
+};
 
 /** One call for the page start: init + the newest month (saves a round trip). */
 function getBoot(me, token) {

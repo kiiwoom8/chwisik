@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-12-03 (취식 금액 기준 [원가 | 매가] in the header on every tab, sets every 취식 금액; before that: moved from 더보기 onto 월별 합계; before that: 취식 매가로 보기 per name, 월별 마감 J 취식 매가; before that: 원가 tab between 취식 and 폐기; 월별 합계 취식 + 원가 view; before that: 원가: a third tag for 관리자 / 매니저; the owner's 이름 기준으로 보기 switch; before that: a refresh on a past month opens this month; 내가 근무했어요 follows the worker's usual shift)
+Last updated: 2026-12-04 (leaving Apps Script: the move switches in Code.gs; before that: 취식 금액 기준 [원가 | 매가] in the header on every tab, sets every 취식 금액; before that: moved from 더보기 onto 월별 합계; before that: 취식 매가로 보기 per name, 월별 마감 J 취식 매가; before that: 원가 tab between 취식 and 폐기; 월별 합계 취식 + 원가 view; before that: 원가: a third tag for 관리자 / 매니저; the owner's 이름 기준으로 보기 switch; before that: a refresh on a past month opens this month; 내가 근무했어요 follows the worker's usual shift)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -600,6 +600,18 @@ Set up 2026-11-08.
 - **Code got deleted in the editor** → restore from `apps-script/` in this repo (push again or run the workflow by hand).
 - **A wrong tag by another worker** → owner clears columns M–P of that row in 폐기목록.
 - **Data ruined or deleted** (someone emptied sheets, deleted the 직원 list, wiped tags) → menu 취식 관리 → 백업에서 되살리기, pick the last good backup (empty = all sheets). If the whole spreadsheet file is gone: open the newest `직원 취식 목록 백업 · …` file in Drive (or restore the original from Drive's 휴지통 within 30 days). One bad edit only → 파일 → 버전 기록 in the spreadsheet.
+
+## The VM (leaving Apps Script, 2026-12-04)
+
+Apps Script answers in 1.8-3.4 s a call (measured 2026-12-04) and the owner asked to leave it for the fastest host: the
+owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. Plan approved by the owner ("Go").
+
+- **Switches in Code.gs** (section `VM 이사`, called through `doPost` with the move key; only its sha-256 is in the repo):
+  `vmFreeze` (`FROZEN`: writes answer `잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.`, reads answer, no imports or triggers),
+  `vmDump` (every Script Property + every sheet: values, display values, number formats, formulas), `vmMove(url)`
+  (`MOVED_TO`: Apps Script forwards every call, triggers deleted, spreadsheet renamed as the archive; `''` = back),
+  `vmLoad` (rollback: the VM's data written back), `vmState`.
+- Status: step 1 of the move (switches live, unused). The rest of this section follows with the VM host.
 
 ## Known limits / gotchas
 

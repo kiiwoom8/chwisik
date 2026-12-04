@@ -19,6 +19,8 @@ class Range {
   setFontWeight() { return this; } setNumberFormat() { return this; }
   clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) if (this.sh.data[this.r - 1 + i]) this.sh.data[this.r - 1 + i][this.c - 1 + j] = ''; return this; }
   getSheet() { return this.sh; }
+  getNumberFormats() { return this.getValues().map(r => r.map(() => '@')); }
+  getFormulas() { return this.getValues().map(r => r.map(v => (typeof v === 'string' && v.charAt(0) === '=' ? v : ''))); }
   copyTo(dest) { const v = this.getValues(); dest.sh.getRange(dest.r, dest.c, v.length, v[0].length).setValues(v); }
   createTextFinder(key) { const self = this; return { matchEntireCell() { return this; }, findNext() { for (let i = 0; i < self.sh.data.length; i++) if (String(self.sh.data[i][self.c - 1]) === key) return { getRow: () => i + 1 }; return null; } }; }
 }
@@ -27,6 +29,8 @@ class Sheet {
   getName() { return this.name; }
   getLastRow() { let n = this.data.length; while (n > 0 && this.data[n - 1].every(v => v === '' || v === undefined)) n--; return n; }
   getMaxColumns() { return this.cols; } getMaxRows() { return Math.max(1000, this.data.length); }
+  getLastColumn() { return this.data.reduce((m, r) => { let n = r.length; while (n > 0 && (r[n - 1] === '' || r[n - 1] === undefined)) n--; return Math.max(m, n); }, 0); }
+  getFrozenRows() { return 1; }
   insertColumnsAfter(c, n) { this.cols += n; }
   setFrozenRows() {} clear() { this.data = []; }
   setName(n) { this.name = n; return this; } insertRowsAfter() {}
@@ -48,7 +52,7 @@ function newDoc(name, sheets) {
   const id = 'ss' + docs.length;
   const d = {
     sheets, name,
-    getId: () => id, getName: () => d.name, getUrl: () => 'https://docs.google.com/spreadsheets/d/' + id,
+    getId: () => id, getName: () => d.name, rename(n) { d.name = n; }, getUrl: () => 'https://docs.google.com/spreadsheets/d/' + id,
     getSheetByName: n => sheets.find(s => s.name === n) || null,
     insertSheet(n) { if (this.getSheetByName(n)) throw new Error('sheet exists: ' + n); const s = new Sheet(n); sheets.push(s); return s; },
     getNumSheets: () => sheets.length, getSheets: () => sheets, setSpreadsheetTimeZone() {}, deleteSheet(s) { if (sheets.length === 1) throw new Error('last sheet'); sheets.splice(sheets.indexOf(s), 1); }
@@ -88,13 +92,15 @@ const sandbox = {
     openById(id) { const d = docs.find(x => x.getId() === id && !x.gone); if (!d) throw new Error('no file ' + id); return d; } },
   PropertiesService: { getScriptProperties: () => ({
     getProperties: () => Object.assign({}, props), getProperty: k => (k in props ? props[k] : null),
+    setProperties(o) { Object.keys(o).forEach(k => { props[k] = String(o[k]); }); },
     setProperty(k, v) { props[k] = String(v); }, setProperties(o) { Object.assign(props, o); }, deleteProperty(k) { delete props[k]; } }) },
   CacheService: { getScriptCache: () => ({
     get: k => (k in cache ? cache[k] : null), put(k, v) { if (String(v).length > 100000) throw new Error('cache too big'); cache[k] = String(v); }, remove(k) { delete cache[k]; },
     removeAll(ks) { ks.forEach(k => delete cache[k]); }, putAll(o) { Object.keys(o).forEach(k => { if (String(o[k]).length > 100000) throw new Error('cache too big'); cache[k] = String(o[k]); }); },
     getAll(ks) { const o = {}; ks.forEach(k => { if (k in cache) o[k] = cache[k]; }); return o; } }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) },
-  ScriptApp: { getProjectTriggers: () => log.triggers.map(t => ({ getHandlerFunction: () => t, getUniqueId: () => 'id-' + t })), deleteTrigger() {},
+  ScriptApp: { getProjectTriggers: () => log.triggers.map(t => ({ getHandlerFunction: () => t, getUniqueId: () => 'id-' + t })),
+    deleteTrigger(t) { const i = log.triggers.indexOf(t.getHandlerFunction()); if (i >= 0) log.triggers.splice(i, 1); },
     newTrigger(fn) { const b = { timeBased: () => b, everyMinutes: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, inTimezone: () => b, create() { log.triggers.push(fn); } }; return b; } },
   Session: { getActiveUser: () => ({ getEmail: () => sandbox.__admin ? 'o@x' : '' }), getEffectiveUser: () => ({ getEmail: () => 'o@x' }) },
   MailApp: { sendEmail(to, subj) { log.mail.push(subj); } },
@@ -112,6 +118,11 @@ const sandbox = {
     newBlob: s => ({ getBytes: () => Array.from(Buffer.from(String(s), 'utf8')), getDataAsString: () => Buffer.from(s).toString('utf8') })
   },
   UrlFetchApp: { fetch(url, opt) {
+    // the VM after the move (tests/server.test.js V): the forwarded body is kept, the answer is sandbox.__vmAnswer
+    if (url.indexOf('https://vm.test/') === 0) {
+      log.forward = (log.forward || []).concat([opt.payload]);
+      return { getAllHeaders: () => ({}), getResponseCode: () => 200, getContentText: () => sandbox.__vmAnswer || '{"ok":true,"r":"vm"}' };
+    }
     // Google's tokeninfo (Sign in with Google): tests put the token's claims in sandbox.__tokens[token]
     if (url.indexOf('https://oauth2.googleapis.com/tokeninfo?id_token=') === 0) {
       const t = (sandbox.__tokens || {})[decodeURIComponent(url.split('id_token=')[1])];
