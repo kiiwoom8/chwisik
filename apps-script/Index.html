@@ -719,9 +719,13 @@ body.gated { overflow: hidden; }
   function needPw(m) { return !!(m && m.hasPw && !tok(m.full) && !S.admin); }
   function isAuthErr(e) { return String((e && e.message) || "").indexOf("[비밀번호]") >= 0; }
 
-  /* App mode (app/ loader sets window.CHWISIK_API = the /exec URL): JSON over fetch, no Google page.
-     Web mode (/exec link): google.script.run. Same server functions either way. */
+  /* App mode (app/ loader sets window.CHWISIK_API = the server's JSON address): JSON over fetch, no Google page.
+     Web mode (/exec link): google.script.run. Same server functions either way.
+     The server moved from Apps Script to the Oracle VM (2026-12, docs/DEVNOTES.md → The VM): a loader from before
+     (an installed Android app, kiiwoom8/z's shell) still passes the Apps Script address, which would only forward to
+     the VM; this page talks to the VM directly instead. */
   var API = window.CHWISIK_API || "";
+  if (API === "https://script.google.com/macros/s/AKfycbzmsekRKq8HY5jqog-Dpb80yJqv-n3H4fZMItLZPISuM39M6RVyr3qOtqtz864YwlRKpw/exec") API = "https://chwisik-132-145-120-208.sslip.io/api";
   try { localStorage.removeItem("chwisik.pageTry"); } catch (e) {}  // tells the app loader this page started fine
 
   /* iPhone: a store app needs a paid Apple account, so the installable page (app/www on GitHub Pages) goes on the

@@ -22,12 +22,15 @@ Instructions for Claude (and any other agent or person) working in this repo.
 ## Code ↔ Apps Script ↔ GitHub
 
 GitHub (`apps-script/`) is the source of truth for the code.
-The live copy runs in Google Apps Script, bound to the spreadsheet **직원 취식 목록**.
+The server is moving from Google Apps Script (bound to the spreadsheet **직원 취식 목록**) to the owner's Oracle VM:
+the same `apps-script/*.gs` files run there under `vm/` (docs/DEVNOTES.md → The VM). Every client talks to
+`https://chwisik-132-145-120-208.sslip.io/api`; until `tools/vm_move.py move` runs, the VM forwards to Apps Script.
 
-- **Auto-deploy is on.** Every push to `main` that touches `apps-script/` runs `.github/workflows/deploy.yml`:
-  syntax check → `clasp push` → `clasp deploy` onto the existing web app deployment.
-  The staff `/exec` link stays the same and serves the new version a minute later.
+- **Auto-deploy is on.** Every push to `main` that touches `apps-script/` or `vm/` runs `.github/workflows/deploy.yml`:
+  syntax check → `clasp push` → `clasp deploy` onto the existing web app deployment, and job `vm`: `node vm/test.mjs`
+  → `tools/deploy_vm.sh --ci` (deploy key in secret `CHWISIK_VM_KEY`; the service restarts in about a second).
   So: commit + push = live. Check the run in the repo's **Actions** tab; a red run means nothing went live.
+- Never commit data from the sheet or the VM (copies with the 전산 passwords stay in `~/.config/chwisik/` on the PC).
 - `apps-script/appsscript.json` is the manifest (timezone, web app access = anyone). Keep `webapp.access` as `ANYONE_ANONYMOUS` or staff lose access.
 - Do not edit code in the Apps Script editor. The next push from GitHub overwrites it. If someone did, run `clasp pull` (or copy it) into `apps-script/` and commit first.
 - Commits that should not deploy (docs only) don't need anything: the workflow only runs when `apps-script/` or the deploy config changes.

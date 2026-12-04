@@ -1,12 +1,16 @@
 name: Deploy to Apps Script
 
-# Every push to main that touches apps-script/ updates the live script
-# and the existing web app deployment (same /exec link, new version).
+# Every push to main that touches apps-script/ updates the live script and the existing web app deployment (same /exec
+# link, new version; after the move it only forwards to the VM and keeps the archive's menu), and the server on the
+# Oracle VM (job vm: tools/deploy_vm.sh --ci through the deploy key in secret CHWISIK_VM_KEY, whose forced command
+# installs only the program files; docs/DEVNOTES.md → The VM).
 on:
   push:
     branches: [main]
     paths:
       - "apps-script/**"
+      - "vm/**"
+      - "tools/deploy_vm.sh"
       - ".clasp.json"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
@@ -56,3 +60,27 @@ jobs:
         run: |
           MSG="$(git log -1 --pretty=%s | cut -c1-90)"
           clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "${GITHUB_SHA::7} $MSG"
+
+  vm:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-vm
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Test the VM server
+        run: node vm/test.mjs
+
+      - name: Install on the VM
+        env:
+          KEY: ${{ secrets.CHWISIK_VM_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::Repository secret CHWISIK_VM_KEY is missing (docs/DEVNOTES.md, The VM)"; exit 1; fi
+          umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/vm_key"
+          CHWISIK_VM_KEY="$RUNNER_TEMP/vm_key" bash tools/deploy_vm.sh --ci
+          rm -f "$RUNNER_TEMP/vm_key"
