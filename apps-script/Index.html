@@ -1389,13 +1389,6 @@ body.gated { overflow: hidden; }
       render();
     });
   }
-  /** BGF prints the name masked (김*휘): the one roster name it fits, else "". */
-  function hoName(masked) {
-    if (!masked || masked.indexOf("*") < 0) return "";
-    var re = new RegExp("^" + masked.split("").map(function (c) { return c === "*" ? "." : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("") + "$");
-    var hits = S.members.filter(function (m) { return re.test(m.full); });
-    return hits.length === 1 ? hits[0].full : "";
-  }
   function signed(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + fmt(Math.abs(n)); }
   function diffCls(n) { return n > 0 ? "plus" : n < 0 ? "minus" : "zero"; }
   function renderHandover() {
@@ -1427,14 +1420,14 @@ body.gated { overflow: hidden; }
     }
     var L = h.list || [], past = m < curMonth();
     list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
-      + (h.all ? "." : " (현금 합계 · 과부족은 내가 한 영수증만 보여요).") + (h.at ? " · " + h.at + " 기준" : "")));
+      + "." + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
     // 이 달 합계: 과부족 합계, 안 맞은 건수, 담당별
-    if (L.length && h.all) {
+    if (L.length) {
       var box = mk("div", "tot"), sum = 0, off = 0, by = {}, order = [];
       L.forEach(function (x) {
         sum += x.diff; if (x.diff) off++;
-        var k = x.by || hoName(x.who) || x.who || "?";
+        var k = x.by || "등록 안 됨";   // BGF's 담당 is the shared POS login, not the person
         if (!by[k]) { by[k] = { n: 0, s: 0, off: 0 }; order.push(k); }
         by[k].n++; by[k].s += x.diff; if (x.diff) by[k].off++;
       });
@@ -1465,23 +1458,21 @@ body.gated { overflow: hidden; }
     em.hidden = !!L.length;
     if (!L.length) em.textContent = past ? "이 달의 인수인계 영수증이 없어요." : "이 달의 인수인계 영수증이 아직 없어요.";
   }
-  /** One receipt: the row (time, 담당, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
+  /** One receipt: the row (time, who marked it, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
   function hoRow(x) {
-    var key = x.d + "|" + x.pos + "|" + x.no, open = !x.hide && !!HO_OPEN[key], full = hoName(x.who);
-    var b = mk(x.hide ? "div" : "button", "row ho" + (open ? " open" : ""));   // a 직원 sees 현금 합계 / 과부족 on their own receipts only (재고 on all): nothing to open
-    if (!x.hide) { b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false"); }
+    var key = x.d + "|" + x.pos + "|" + x.no, open = !!HO_OPEN[key];
+    var b = mk("button", "row ho" + (open ? " open" : ""));
+    b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false");
     var info = mk("div", "info");
-    info.appendChild(mk("div", "n num", x.t + "  " + (full || x.who || "담당 없음")));
-    info.appendChild(mk("div", "meta num", x.hide ? "재고 " + fmt(x.stock) + " · 현금 합계는 등록한 사람에게만" : "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
+    info.appendChild(mk("div", "n num", x.t + (x.by ? "  " + x.by : "")));   // only who marked it: BGF's 담당 is the shared POS login
+    info.appendChild(mk("div", "meta num", "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
     b.appendChild(info);
-    if (!x.hide) {
-      var hd = mk("div", "hd " + diffCls(x.diff));
-      hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
-      hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
-      b.appendChild(hd);
-      b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
-    }
+    var hd = mk("div", "hd " + diffCls(x.diff));
+    hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
+    hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
+    b.appendChild(hd);
+    b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
     var bar = mk("div", "hoby" + (open ? " open" : ""));
     if (x.by) { var who = mk("span", ""); who.appendChild(mk("b", "", x.by)); who.appendChild(document.createTextNode(" 님이 했어요")); bar.appendChild(who); }
     else bar.appendChild(mk("span", "todo", "누가 했는지 아직 없어요"));

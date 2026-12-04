@@ -13,7 +13,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
 인수인계 tab (any picked name): four made-up final 인수인계 receipts in 둘리점 this month, 전*훈 marked one (내가 했어요; setHandoverBy marks / takes back,
-?claimfail=1 refuses); 김성휘 (관리자) or ?admin=1 sees every amount, other names only their own; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
+?claimfail=1 refuses); every name sees every amount; the 담당 shown is only who marked it; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
 ?auto=1: 새 요청 자동 허용 is on, 47 h left); 더보기 > 관리 answers with made-up data (?admfail=1: its actions refuse, ?liveerr=1: 두왕점 shows an error).
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
@@ -180,7 +180,6 @@ stub = r'''
       var all = me === "김성휘" || !!Q.get("admin");
       list = list.map(function (x) {
         var k = x.d + "|" + x.pos + "|" + x.no; x.by = HOBY[k] || "";
-        if (!all && x.by !== me) { x.cash = x.stock = x.diff = null; x.bills = []; x.vouchers = []; x.gifts = []; x.hide = true; }
         return x;
       });
       return { month: m, store: st, list: list, at: "02:30", wait: "", err: "", ms: Date.now(), all: all, todo: list.filter(function (x) { return !x.by; }).length };

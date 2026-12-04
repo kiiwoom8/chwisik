@@ -970,15 +970,15 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   h = call('getHandover', ['2001-02', false, '김성휘', ''], own);
   ok('X an empty past month', h.ok && h.r.list.length === 0 && h.r.month === '2001-02', h);
   ok('X a future month asks nothing', call('getHandover', ['2999-01', false, '김성휘', ''], own).r.list.length === 0);
-  // 내가 했어요: every name marks its receipts; the count is what nobody marked; a 직원 sees amounts of their own only
+  // 내가 했어요: every name marks its receipts; the count is what nobody marked; every name sees every amount
   h = call('getHandover', [thisMon, false, '김성휘', ''], own);
   ok('X nobody marked yet: todo = every receipt, by empty, all', h.ok && h.r.todo === 3 && h.r.all === true && h.r.list.every(x => x.by === '' && !x.hide), h.r);
   let wk = call('getHandover', [thisMon, false, '이직원', ''], stf);
-  ok('X a 직원 sees the list without 현금 합계 / 과부족 / 권종 but with 현금 재고 (no 과부족 합계: all false)', wk.ok && wk.r.all === false && wk.r.todo === 3 && wk.r.list.length === 3 && wk.r.list.every(x => x.hide && x.diff === null && x.cash === null && x.bills.length === 0 && typeof x.stock === 'number'), wk);
+  ok('X a 직원 sees every amount of every receipt, none marked', wk.ok && wk.r.all === false && wk.r.todo === 3 && wk.r.list.length === 3 && wk.r.list.every(x => !x.hide && typeof x.diff === 'number' && typeof x.cash === 'number' && typeof x.stock === 'number' && x.bills.length > 0), wk);
   const k0 = today + '|01|8426';
   wk = call('setHandoverBy', [thisMon, k0, '이직원', true, '이직원', ''], stf);
   const mine = wk.ok ? wk.r.list.find(x => x.no === '8426') : null;
-  ok('X 이직원 marks 07:06: by, todo 2, its amounts shown to them, the others still hidden', wk.ok && wk.r.todo === 2 && mine && mine.by === '이직원' && !mine.hide && mine.diff === 50 && wk.r.list.filter(x => x.hide).length === 2, wk);
+  ok('X 이직원 marks 07:06: by, todo 2, every receipt still with its amounts', wk.ok && wk.r.todo === 2 && mine && mine.by === '이직원' && mine.diff === 50 && wk.r.list.every(x => !x.hide && x.cash !== null), wk);
   ok('X ... kept in the 인수인계 sheet', exec("handoverClaims_()['" + k0 + "'].full") === '이직원');
   h = call('getHandover', [thisMon, false, '김성휘', ''], own);
   ok('X ... the 관리자 view shows who marked it', h.ok && h.r.todo === 2 && h.r.list.find(x => x.no === '8426').by === '이직원', h.r);
