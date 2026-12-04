@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>직원 취식 목록</title>
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#19201c">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1d21">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="취식">
@@ -14,7 +14,8 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <style>
-  html, body { margin: 0; background: #f2f4f1; color: #646f69; font: 15px system-ui, sans-serif; }
+  html, body { margin: 0; background: #f2f4f6; color: #646e7a; font: 15px system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { html, body { background: #101214; color: #9aa3ad; } }
   .boot { min-height: 100vh; display: grid; place-items: center; }
 </style>
 <script>
@@ -37,7 +38,7 @@
       '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" href="icon-192.png">' +
       '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">' +
       '<meta name="apple-mobile-web-app-title" content="취식"><meta name="apple-mobile-web-app-status-bar-style" content="default">' +
-      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#19201c">';
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1d21">';
     html = html.replace(/<base[^>]*>/i, "").replace(/<head>/i, "<head>" + head);
     document.open(); document.write(html); document.close();
   }
