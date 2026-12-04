@@ -1438,17 +1438,15 @@ body.gated { overflow: hidden; }
     list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
       + "." + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
-    // 이 달 합계: 과부족 합계, 안 맞은 건수, 담당별
+    // 이 달: 건수, 안 맞은 건수, 담당별 (no 과부족 합계: the owner doesn't need it)
     if (L.length) {
-      var box = mk("div", "tot"), sum = 0, off = 0, by = {}, order = [];
+      var box = mk("div", "tot"), off = 0, by = {}, order = [];
       L.forEach(function (x) {
-        sum += x.diff; if (x.diff) off++;
+        if (x.diff) off++;
         var k = x.by || "등록 안 됨";   // BGF's 담당 is the shared POS login, not the person
         if (!by[k]) { by[k] = { n: 0, s: 0, off: 0 }; order.push(k); }
         by[k].n++; by[k].s += x.diff; if (x.diff) by[k].off++;
       });
-      var top = mk("div", "tl tot-sum"); top.appendChild(mk("span", "", "과부족 합계"));
-      var tv = mk("b", "num " + diffCls(sum), signed(sum) + "원"); top.appendChild(tv); box.appendChild(top);
       var l2 = mk("div", "tl"); l2.appendChild(mk("span", "", "인수인계 " + L.length + "건")); l2.appendChild(mk("span", "num", off ? "안 맞음 " + off + "건" : "모두 맞음")); box.appendChild(l2);
       if (h.todo) { var l3 = mk("div", "tl"); l3.appendChild(mk("span", "", "아직 등록 안 됨")); l3.appendChild(mk("span", "num neg", h.todo + "건")); box.appendChild(l3); }
       if (order.length > 1) {
