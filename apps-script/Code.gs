@@ -130,6 +130,7 @@ var SH_SUMMARY = '월별 합계';
 var SH_LOG = '가져오기 기록';
 var SH_SHIFTS = '출근일지';
 var SH_CLOSE = '월별 마감';
+var SH_HANDOVER = '인수인계';   // who did each 인수인계 receipt (내가 했어요): 영수증 (yyyy-MM-dd|POS|NO), 직원, 등록시각
 
 // 폐기목록 columns (1-based)
 var C = { KEY: 1, DATE: 2, TIME: 3, NAME: 4, CODE: 5, CAT: 6, QTY: 7, WPRICE: 8, WAMT: 9, MPRICE: 10, MAMT: 11, CHIT: 12, TYPE: 13, WHO: 14, MEMBER: 15, AT: 16, MONTH: 17, NOTE: 18, SRC: 19 };
@@ -426,7 +427,7 @@ function onEdit(e) {
     if (movedTo_()) return;   // the archive copy: nothing reads it any more
     var name = e.range.getSheet().getName();
     onStores_().forEach(function (st) {
-      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE].some(function (b) { return sheetName_(b, st) === name; })) return;
+      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER].some(function (b) { return sheetName_(b, st) === name; })) return;
       var v = nextVer_(st);
       pset_('VER', v, st);
       if (name !== sheetName_(SH_MEMBERS, st)) pset_('SVER', v, st);
@@ -1621,7 +1622,7 @@ function apiFns_() {
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
-    setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover,
+    setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -2244,7 +2245,11 @@ function monthData_(month, v, ckey) {
 var HANDOVER_NOW_S = 120, HANDOVER_PAST_S = 21600, HANDOVER_FRESH_S = 30;
 function getHandover(month, fresh, me, token) {
   access_();
-  if (!viewer_(me, token).all) throw new Error('인수인계는 관리자 · 매니저만 볼 수 있어요.');
+  var vw = viewer_(me, token);
+  if (!vw.all && !vw.full) throw new Error('인수인계는 이름을 고르면 보여요.');
+  return handoverFor_(handoverRaw_(month, fresh), vw);
+}
+function handoverRaw_(month, fresh) {
   var now = new Date(), cur = Utilities.formatDate(now, TZ, 'yyyy-MM');
   month = /^\d{4}-\d\d$/.test(String(month || '')) ? String(month) : cur;
   var st = store_(), ch = CHAINS[st.chain];
@@ -2268,6 +2273,70 @@ function getHandover(month, fresh, me, token) {
   out.at = Utilities.formatDate(now, TZ, month === cur ? 'HH:mm' : 'M/d HH:mm');
   bigPut_(key, out, month === cur ? HANDOVER_NOW_S : HANDOVER_PAST_S);
   return out;
+}
+
+/*
+ * 내가 했어요 (owner, 2026-12-05: "add button for 내가 했어요 or better word on 인수인계. set 0 when everyone registers"):
+ * whoever did a handover marks its receipt (BGF prints the POS login, masked, not always the person). Every name sees
+ * the 인수인계 tab so they can mark theirs; the tab's count is the month's receipts nobody marked yet. 현금 / 과부족
+ * stay management information: a 직원 sees the amounts of the receipts they marked only (and no 과부족 합계).
+ */
+function hoKey_(h) { return h.d + '|' + h.pos + '|' + h.no; }
+/** The 인수인계 sheet of this store, made on first use. */
+function handoverSheet_() {
+  var name = sheetName_(SH_HANDOVER), sh = doc_().getSheetByName(name);
+  if (sh) return sh;
+  sh = doc_().insertSheet(name, doc_().getNumSheets());
+  sh.getRange(1, 1, 1, 3).setValues([['영수증', '직원', '등록시각']]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange('A:C').setNumberFormat('@');
+  return sh;
+}
+/** { 'yyyy-MM-dd|POS|NO': { full, row } } of this store. */
+function handoverClaims_() {
+  var sh = doc_().getSheetByName(sheetName_(SH_HANDOVER)), n = sh ? sh.getLastRow() - 1 : 0, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, 2).getDisplayValues().forEach(function (r, i) { if (r[0] && r[1]) out[r[0]] = { full: r[1], row: i + 2 }; });
+  return out;
+}
+/** A getHandover answer as this viewer may see it: by (who marked it) on each receipt, todo (unmarked count), all. */
+function handoverFor_(out, vw) {
+  var by = handoverClaims_(), o = {};
+  Object.keys(out).forEach(function (k) { o[k] = out[k]; });
+  o.all = vw.all;
+  o.list = (out.list || []).map(function (h) {
+    var x = {};
+    Object.keys(h).forEach(function (k) { x[k] = h[k]; });
+    x.by = by[hoKey_(h)] ? by[hoKey_(h)].full : '';
+    if (!vw.all && x.by !== vw.full) { x.cash = null; x.stock = null; x.diff = null; x.bills = []; x.vouchers = []; x.gifts = []; x.hide = true; }
+    return x;
+  });
+  o.todo = o.list.filter(function (x) { return !x.by; }).length;
+  return o;
+}
+/**
+ * on = true: memberFull did the handover of receipt key; false: take that mark back (own mark only; the owner's
+ * account any). A receipt someone else marked is refused. Returns the month again (getHandover shape).
+ */
+function setHandoverBy(month, key, memberFull, on, me, token) {
+  access_();
+  key = String(key || '');
+  if (!/^\d{4}-\d\d-\d\d\|\d+\|\d+$/.test(key)) throw new Error('영수증을 찾지 못했어요. 새로고침해 주세요.');
+  withLock_(function () {
+    var mem = authMember_(memberFull, token), cur = handoverClaims_()[key];
+    if (on) {
+      if (cur && cur.full !== mem.full) throw new Error('이미 ' + cur.full + ' 님이 등록했어요.');
+      if (cur) return;
+      var sh = handoverSheet_();
+      sh.getRange(sh.getLastRow() + 1, 1, 1, 3).setValues([[key, mem.full, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')]]);
+    } else {
+      if (!cur) return;
+      if (cur.full !== mem.full && !ownerCaller_()) throw new Error(cur.full + ' 님이 등록한 영수증이에요.');
+      handoverSheet_().deleteRow(cur.row);
+    }
+  });
+  noteActor_(memberFull);
+  return getHandover(month, false, me || memberFull, token);
 }
 
 /**

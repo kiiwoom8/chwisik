@@ -265,8 +265,16 @@ button.row.ho[aria-expanded="true"] { background: var(--band); }
 .hd.plus b { color: var(--cost); }
 .hd.minus b { color: var(--void); }
 .hd.zero b { color: var(--muted); font-weight: 500; }
-.hodet { padding: 6px 12px 12px; background: var(--band); border-bottom: 1px solid var(--rule); }
-.hodet:last-child { border-bottom: 0; }
+/* 내가 했어요 bar under a receipt: who did it, and the button */
+.hoby { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px 10px; border-bottom: 1px solid var(--rule); font-size: 12.5px; color: var(--muted); }
+.hoby.open { background: var(--band); }
+.rows .hoby:last-child { border-bottom: 0; }
+.hoby b { color: var(--ink); font-weight: 600; }
+.hoby .todo { color: var(--ov3); font-weight: 600; }
+.hoby .stamp { height: 36px; font-size: 13.5px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--rule)); }
+.hoby .stamp.undo { color: var(--muted); border-color: var(--rule); font-weight: 500; }
+button.row.ho, div.row.ho { border-bottom: 0; }
+.hodet { padding: 6px 12px 12px; background: var(--band); }
 .hodet table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .hodet th { text-align: right; font-weight: 500; color: var(--muted); font-size: 11.5px; padding: 2px 0; }
 .hodet th:first-child, .hodet td:first-child { text-align: left; }
@@ -506,7 +514,7 @@ body.gated { overflow: hidden; }
   <div class="tabwrap">
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" data-view="shift" aria-selected="true">출근<span class="num" id="c-shift"></span></button>
-    <!-- 인수인계 (POS 인수인계 영수증): 관리자 · 매니저 이름이거나 사장님 계정일 때만, 전산에서 읽을 수 있는 점포만 -->
+    <!-- 인수인계 (POS 인수인계 영수증): 이름을 고른 폰 (내가 했어요) 또는 사장님 계정, 전산에서 읽을 수 있는 점포만 -->
     <button class="tab" role="tab" data-view="handover" id="hoTab" aria-selected="false" hidden>인수인계<span class="num" id="c-handover"></span></button>
     <button class="tab" role="tab" data-view="todo" aria-selected="false">미등록<span class="num" id="c-todo"></span></button>
     <button class="tab" role="tab" data-view="eat" aria-selected="false">취식<span class="num" id="c-eat"></span></button>
@@ -682,7 +690,7 @@ body.gated { overflow: hidden; }
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
   var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
-  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {};   // 인수인계 tab per month (renderHandover)
+  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
   var HO_POLL_MS = 120000;   // this month's 인수인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
   function isLead(m) { return !!(m && (m.grade === "관리자" || m.grade === "매니저")); }   // 서버 GRADES
   /* 구분: 취식 · 원가 · 폐기. 원가 (owner, 2026-12-03) only a 관리자 / 매니저 name can give (the server checks too);
@@ -905,7 +913,7 @@ body.gated { overflow: hidden; }
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(st, fn, args, dev);
     });
     p = p.then(null, function (e) { if (isAccessErr(e)) gate(); throw e; });
-    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow)$/.test(fn);
+    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy)$/.test(fn);
     if (write) writesInFlight++;
     // Page code is shared by all stores. Other replies for a store we left are dropped.
     return new Promise(function (resolve, reject) {
@@ -1078,10 +1086,13 @@ body.gated { overflow: hidden; }
     var nCost = S.rows.filter(function (r) { return r[8] === T_COST; }).length, costOn = seeCost();
     $("costTab").hidden = !costOn;
     if (!costOn && S.view === "cost" && S.ready) S.view = "todo";
-    // 인수인계 tab: the same people as 원가 (seeCost), on a store whose 전산 gives 인수인계 receipts
-    var hoOn = costOn && (!cs || cs.ho !== false);
+    // 인수인계 tab: any picked name (to mark 내가 했어요) or the owner's account, on a store whose 전산 gives 인수인계 receipts.
+    // This month's list is read once the page is up (quietly), so the tab can show how many nobody marked yet.
+    var hoOn = (costOn || !!memberOf(S.me)) && (!cs || cs.ho !== false);
     $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
+    if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_WHO = hoWho(); }
+    if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO[curMonth()] && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) hoLoad(curMonth(), false, true);
     document.querySelector('.tab[data-view="jeo"]').hidden = !hasJeo;
     $("storeName").textContent = cs ? cs.name : "직원 취식 목록";
     $("storeBtn").disabled = S.stores.length < 2;
@@ -1111,8 +1122,8 @@ body.gated { overflow: hidden; }
     $("c-todo").classList.toggle("hot", cTodo > 0); $("c-jeo").classList.toggle("hot", cJeo > 0);   // 남은 미등록 / 저회전이 있으면 숫자를 빨간색으로
     $("c-cancel").textContent = fmt(S.cancels.length); $("c-cost").textContent = fmt(nCost);
     var hoNow = HO[S.month];
-    $("c-handover").textContent = hoNow && hoNow.list ? fmt(hoNow.list.length) : "영수증";   // 열어 보기 전에는 숫자 대신 (전산을 읽는 데 몇 초 걸려서 미리 안 읽음)
-    $("c-handover").classList.toggle("hot", !!(hoNow && hoNow.list && hoNow.list.some(function (x) { return x.diff; })));   // 과부족이 있는 달은 빨간 숫자
+    $("c-handover").textContent = hoNow && hoNow.list ? fmt(hoNow.todo || 0) : "영수증";   // 아무도 '내가 했어요'를 안 누른 영수증 수 (읽기 전에는 '영수증')
+    $("c-handover").classList.toggle("hot", !!(hoNow && hoNow.todo));
     $("c-more").textContent = inMore ? $("c-" + S.view).textContent : "";
     $("c-shift").textContent = nWork ? nWork + "명" : "일지";
     var mp = eatM();   // 취식 금액 기준: 매가면 취식 금액은 모두 매가 (머리글, 취식 탭, 월별 합계). 폐기 · 원가는 그대로 원가
@@ -1324,15 +1335,21 @@ body.gated { overflow: hidden; }
      getHandover answers per (store, month), kept here for this session: HO[month] = {list, at, wait, err}.
      receipt: {d, t, pos, no, who (BGF masks it: 김*휘), nw, cash, stock, diff (null = printed without the count),
      bills [[권종, 매수, 금액]], vouchers [[상품권, 매수]], gifts [[문화상품권, 결제, 회입]]} */
-  function hoLoad(m, fresh) {
+  /** The viewer HO belongs to: the picked name and whether this phone has its password (the server's answer differs). */
+  function hoWho() { return S.me + "|" + (tok(S.me) ? 1 : 0); }
+  /** quiet: no top progress bar (the read when the page comes up, for the tab's count). */
+  function hoLoad(m, fresh, quiet) {
     if (!m || HO_BUSY[m]) return;
-    HO_BUSY[m] = 1; pend(1);
+    var who = hoWho();
+    HO_BUSY[m] = 1; if (!quiet) pend(1);
     run("getHandover", m, !!fresh, S.me, tok(S.me)).then(function (res) {
-      HO_BUSY[m] = 0; pend(-1);
+      HO_BUSY[m] = 0; if (!quiet) pend(-1);
+      if (who !== hoWho()) return;   // the name changed meanwhile: render() reads again for the new one
       HO[m] = res || { list: [] }; HO_AT[m] = Date.now(); delete HO_ERR[m];
       render();
     }, function (e) {
-      HO_BUSY[m] = 0; pend(-1);
+      HO_BUSY[m] = 0; if (!quiet) pend(-1);
+      if (who !== hoWho()) return;
       HO_ERR[m] = errMsg(e, "인수인계를 불러오지 못했어요"); HO_AT[m] = Date.now();
       render();
     });
@@ -1374,20 +1391,22 @@ body.gated { overflow: hidden; }
       return;
     }
     var L = h.list || [], past = m < curMonth();
-    list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 누르면 권종별 매수가 보여요." + (h.at ? " · " + h.at + " 기준" : "")));
+    list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
+      + (h.all ? "." : " (현금 · 과부족은 내가 한 영수증만 보여요).") + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
     // 이 달 합계: 과부족 합계, 안 맞은 건수, 담당별
-    if (L.length) {
+    if (L.length && h.all) {
       var box = mk("div", "tot"), sum = 0, off = 0, by = {}, order = [];
       L.forEach(function (x) {
         sum += x.diff; if (x.diff) off++;
-        var k = hoName(x.who) || x.who || "?";
+        var k = x.by || hoName(x.who) || x.who || "?";
         if (!by[k]) { by[k] = { n: 0, s: 0, off: 0 }; order.push(k); }
         by[k].n++; by[k].s += x.diff; if (x.diff) by[k].off++;
       });
       var top = mk("div", "tl tot-sum"); top.appendChild(mk("span", "", "과부족 합계"));
       var tv = mk("b", "num " + diffCls(sum), signed(sum) + "원"); top.appendChild(tv); box.appendChild(top);
       var l2 = mk("div", "tl"); l2.appendChild(mk("span", "", "인수인계 " + L.length + "건")); l2.appendChild(mk("span", "num", off ? "안 맞음 " + off + "건" : "모두 맞음")); box.appendChild(l2);
+      if (h.todo) { var l3 = mk("div", "tl"); l3.appendChild(mk("span", "", "아직 등록 안 됨")); l3.appendChild(mk("span", "num neg", h.todo + "건")); box.appendChild(l3); }
       if (order.length > 1) {
         var ppl = mk("div", "ppl");
         order.sort(function (a, b) { return by[b].n - by[a].n; }).forEach(function (k) {
@@ -1413,19 +1432,35 @@ body.gated { overflow: hidden; }
   }
   /** One receipt: the row (time, 담당, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
   function hoRow(x) {
-    var key = x.d + "|" + x.pos + "|" + x.no, open = !!HO_OPEN[key], full = hoName(x.who);
-    var b = mk("button", "row ho");
-    b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false");
+    var key = x.d + "|" + x.pos + "|" + x.no, open = !x.hide && !!HO_OPEN[key], full = hoName(x.who);
+    var b = mk(x.hide ? "div" : "button", "row ho" + (open ? " open" : ""));   // a 직원 sees amounts on their own receipts only: nothing to open
+    if (!x.hide) { b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false"); }
     var info = mk("div", "info");
     info.appendChild(mk("div", "n num", x.t + "  " + (full || x.who || "담당 없음")));
-    info.appendChild(mk("div", "meta num", "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
+    info.appendChild(mk("div", "meta num", x.hide ? "현금 · 재고는 등록한 사람에게만 보여요" : "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
-    var hd = mk("div", "hd " + diffCls(x.diff));
-    hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
-    hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
-    b.appendChild(info); b.appendChild(hd);
-    b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
-    if (!open) return [b];
+    b.appendChild(info);
+    if (!x.hide) {
+      var hd = mk("div", "hd " + diffCls(x.diff));
+      hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
+      hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
+      b.appendChild(hd);
+      b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
+    }
+    var bar = mk("div", "hoby" + (open ? " open" : ""));
+    if (x.by) { var who = mk("span", ""); who.appendChild(mk("b", "", x.by)); who.appendChild(document.createTextNode(" 님이 했어요")); bar.appendChild(who); }
+    else bar.appendChild(mk("span", "todo", "누가 했는지 아직 없어요"));
+    var me = memberOf(S.me);
+    if (!x.by && me) {
+      var c = mk("button", "stamp", "내가 했어요"); c.type = "button";
+      c.addEventListener("click", function () { hoClaim(x, true); });
+      bar.appendChild(c);
+    } else if (x.by && me && (x.by === S.me || S.admin)) {   // own mark (the owner's account: anyone's) can be taken back
+      var u = mk("button", "stamp undo", "취소"); u.type = "button";
+      u.addEventListener("click", function () { hoClaim(x, false); });
+      bar.appendChild(u);
+    }
+    if (!open) return [b, bar];
     var det = mk("div", "hodet"), t = mk("table", "num"), hr = mk("tr");
     ["권종", "매수", "금액"].forEach(function (s) { hr.appendChild(mk("th", "", s)); });
     t.appendChild(hr);
@@ -1437,7 +1472,29 @@ body.gated { overflow: hidden; }
     (x.vouchers || []).forEach(function (r, i) { tr([r[0].replace(/^상품권/, "상품권 "), fmt(r[1]) + "장", ""], i ? "" : "sep"); });
     (x.gifts || []).forEach(function (r, i) { tr(["문화상품권 " + r[0], "결제 " + fmt(r[1]), "회입 " + fmt(r[2])], i || (x.vouchers || []).length ? "" : "sep"); });
     det.appendChild(t);
-    return [b, det];
+    return [b, det, bar];
+  }
+  /** 내가 했어요 (on) / 취소: shows at once; the server's answer replaces the month once no other mark is on its way
+      (an older answer would undo a newer tap); a refusal puts it back and reads the month again (someone else may have marked it). */
+  var HO_W = 0;
+  function hoClaim(x, on) {
+    var m = S.month, h = HO[m], me = memberOf(S.me), prev = x.by;
+    if (!h || !me) return;
+    if (needPw(me)) { openPw("login", me.full); return; }
+    x.by = on ? S.me : ""; h.todo = (h.list || []).filter(function (y) { return !y.by; }).length;
+    render();
+    busy(1); HO_W++;
+    run("setHandoverBy", m, x.d + "|" + x.pos + "|" + x.no, S.me, !!on, S.me, tok()).then(function (res) {
+      busy(-1); HO_W--;
+      if (res && !HO_W && HO[m] === h) { HO[m] = res; HO_AT[m] = Date.now(); }
+      render();
+    }, function (e) {
+      busy(-1); HO_W--;
+      x.by = prev; h.todo = (h.list || []).filter(function (y) { return !y.by; }).length; render();
+      if (isAuthErr(e)) { openPw("login", S.me); snack(errMsg(e)); return; }
+      snack("저장하지 못했어요: " + errMsg(e));
+      if (!HO_W) hoLoad(m, false, true);
+    });
   }
 
   function renderShifts() {
@@ -3002,7 +3059,7 @@ body.gated { overflow: hidden; }
   /** Sync label and pull to refresh: BGF check + this month reloaded past the server's kept answer + new page code. */
   function refresh() {
     refreshLive(); checkAppUpdate();
-    if (S.view === "handover") hoLoad(curMonth(), true);   // 인수인계: this month's receipts from BGF again (the server allows it every 30 s)
+    if (!$("hoTab").hidden) hoLoad(curMonth(), S.view === "handover");   // 인수인계: this month again (from BGF when the tab is open; the server allows it every 30 s)
     if (S.month && S.month !== curMonth()) return toThisMonth(true);
     return load(true, true);
   }
