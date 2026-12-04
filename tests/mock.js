@@ -150,6 +150,13 @@ const sandbox = {
           const q = req.ds.dsSearch[0]; const rows = [];
           (BGF.slips[who] || []).forEach(c => { if (q.strChitNoList.indexOf("'" + c.head.CHIT_NO + "'") >= 0) c.lines.forEach(l => rows.push(l)); });
           body = ssv({ 'ErrorCode:string': '0' }, { dsListType1: Object.assign(rows, { cols: ['CHIT_NO', 'CHIT_SEQ', 'ITEM_CD', 'ITEM_NM', 'LARGE_NM', 'QTY', 'WONGA_PRICE', 'WONGA_AMT', 'MAEGA_PRICE', 'MAEGA_AMT'] }) });
+        } else if (u === '/stjs070/getJnlData') {   // 영수증 조회 전체인쇄 (인수인계): BGF.jnl[store] = [{JNL_NO, JNL_CODE, JNL_CONT}]
+          if (BGF.jnlErr) body = ssv({ 'ErrorCode:string': '-5', 'ErrorMsg:string': '영수증 조회 오류' }, {});
+          else {   // only the receipts whose printed date is in strSearchYmd..strSearchEYmd
+            const all = (BGF.jnl || {})[who] || [], inRange = {};
+            all.forEach(r => { const m = r.JNL_CONT.match(/(\d{4})-(\d\d)-(\d\d)\(/); if (m) { const d = m[1] + m[2] + m[3]; inRange[r.JNL_NO] = d >= req.vars.strSearchYmd && d <= req.vars.strSearchEYmd; } });
+            body = ssv({ 'ErrorCode:string': '0' }, { dsList: Object.assign(all.filter(r => inRange[r.JNL_NO]), { cols: ['JNL_NO', 'JNL_CODE', 'JNL_CONT'] }) });
+          }
         } else body = ssv({ 'ErrorCode:string': '-9', 'ErrorMsg:string': 'unknown ' + u }, {});
       }
     }

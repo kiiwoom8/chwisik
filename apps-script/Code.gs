@@ -51,6 +51,7 @@ var STORES = [
  *   live(from, to, known)  yesterday..today, may reuse a kept login; known = { 전표번호: lines in the sheet }
  *   range(from, to)        full re-read of a date range with a fresh login
  *   check()                logs in and returns a short text for the menu (throws when it fails)
+ *   handover(from, to)     (optional) the POS 인수인계 receipts of yyyyMMdd..yyyyMMdd (parseHandover_ shape)
  * live / range return { chits, jeoChits, fetched, items, jeoErr, session } where every item is
  *   { key, date 'yyyy-MM-dd', time 'yyyy-MM-dd HH:mm:ss', name, code, cat, qty, wprice, wamt, mprice, mamt, chit, src }
  * (key unique inside the store; src '' = 폐기, '저회전' = 저회전). A chain without live / range (GS25 for now)
@@ -61,7 +62,8 @@ var CHAINS = {
     system: 'BGF 점포시스템', pwKey: 'BGF_PW', jeo: true,
     live: function (from, to, known) { return liveFetch_(from, to, known); },
     range: function (from, to) { return fetchAll_(from, to); },
-    check: function () { var s = bgfLogin_(); return s.storeNm || store_().name; }
+    check: function () { var s = bgfLogin_(); return s.storeNm || store_().name; },
+    handover: function (from, to) { return handoverFetch_(from, to); }
   },
   GS25: { system: 'GS25 점포 전산', pwKey: 'GS_PW', jeo: false }
 };
@@ -721,7 +723,7 @@ function ssvBuild_(vars, dsName, cols, row) {
   vars.forEach(function (kv) { p.push(kv[0] + '=' + kv[1]); });
   p.push('Dataset:' + dsName);
   p.push(['_RowType_'].concat(cols.map(function (c) { return c + ':STRING(256)'; })).join(US));
-  p.push(['N'].concat(row).join(US));
+  if (row) p.push(['N'].concat(row).join(US));   // row null = the columns only (영수증 조회's empty dsList)
   p.push('');
   return p.join(RS) + RS;
 }
@@ -985,6 +987,78 @@ function fetchSlips_(s, divCode, onlyChitId, src, fromYmd, toYmd, known) {
 }
 
 function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyyMMdd'); }
+
+/* ---------- 인수인계 (POS 인수인계 영수증) ----------
+ * BGF 정산 → 영수증 조회 (form JS/STJS070_M0) with 거래항목 22 = 인수인계. Its "전체인쇄" call (strSvcID getJnlDataAll)
+ * gives every matching receipt of a date range in one answer: rows JNL_NO (1, 2, … = one receipt), JNL_CODE,
+ * JNL_CONT (one printed line, 34 columns). Read 2026-12-05: November = 114 receipts, ~380 KB, ~6 s. */
+var HANDOVER_ITEM = '22';
+var JNL_COLS = ['JNL_NO', 'JNL_CODE', 'JNL_CONT', 'JNL_BARCODE', 'JNL_TRAN_TYPE', 'SIGN_DAT_LEN', 'SIGN_DAT', 'SIGN_IMAGE_URL', 'SIGN_IMAGE_BLOB'];
+
+/** The 인수인계 receipts of fromYmd..toYmd on session s, parsed, newest first. Throws on a BGF error. */
+function fetchHandover_(s, fromYmd, toYmd) {
+  var vars = [['GV_USERFLAG', 'HOME']].concat(s.ss).concat([
+    ['GV_MENU_ID', '0001,STJS070_M0'], ['GV_USERFLAG', 'HOME'], ['GV_CHANNELTYPE', 'HOME'],
+    ['strSearchYmd', fromYmd], ['strSearchEYmd', toYmd], ['strPosNo', ''], ['strSearchGubun', '2'], ['strTranNo', ''],
+    ['strFromTime', '0000'], ['strToTime', '2400'], ['strBillNo', ''], ['strTradeItemCd', HANDOVER_ITEM], ['strSchType', '0'],
+    ['strPluCd', ''], ['strSvcID', 'getJnlDataAll']
+  ]);
+  var r = s.post('/stjs070/getJnlData', ssvBuild_(vars, 'dsList', JNL_COLS, null));
+  var by = {}, order = [];
+  (r.ds.dsList || []).forEach(function (x) {
+    var k = String(x.JNL_NO);
+    if (!by[k]) { by[k] = []; order.push(k); }
+    by[k].push(String(x.JNL_CONT || '').replace(/\s+$/, ''));
+  });
+  return order.map(function (k) { return parseHandover_(by[k]); }).filter(function (h) { return h; })
+    .sort(function (a, b) { var x = a.d + a.t + a.no, y = b.d + b.t + b.no; return x < y ? 1 : x > y ? -1 : 0; });
+}
+
+/**
+ * One receipt's printed lines → { d 'yyyy-MM-dd', t 'HH:mm', pos, no (영수증번호), who (담당, masked by BGF: 김*휘),
+ * nw (신규 근무자 번호), cash (현금 합계), stock (현금 재고), diff (과부족), bills [[권종, 매수, 금액]],
+ * vouchers [[상품권, 매수]] (0 left out), gifts [[문화상품권, 결제, 회입]] (0 left out) }. A receipt printed without the
+ * count (only "POS 인수인계" + the footer) has cash / stock / diff null. Null when the lines don't look like one.
+ */
+function parseHandover_(lines) {
+  var h = { d: '', t: '', pos: '', no: '', who: '', nw: '', cash: null, stock: null, diff: null, bills: [], vouchers: [], gifts: [] };
+  var num = function (x) { return Number(String(x).replace(/,/g, '')) || 0; };
+  var gifts = false, m;
+  lines.forEach(function (l) {
+    var t = l.trim(), c = t.replace(/\s+/g, '');
+    if ((m = t.match(/(\d{4}-\d\d-\d\d)\([^)]*\)\s*POS-(\d+)/))) { h.d = m[1]; h.pos = m[2]; return; }
+    if ((m = t.match(/담당:(\S*)\s+NO:(\d+)\s+(\d\d:\d\d)/))) { h.who = m[1]; h.no = m[2]; h.t = m[3]; return; }
+    if ((m = c.match(/^신규근무자:(\S+)$/))) { h.nw = m[1]; return; }
+    if (/^-{5,}$/.test(c)) { gifts = false; return; }
+    if (/^문화상품권/.test(c)) { gifts = true; return; }
+    if ((m = c.match(/^(현금합계|현금재고|과부족)(-?[\d,]+)$/))) { h[{ 현금합계: 'cash', 현금재고: 'stock', 과부족: 'diff' }[m[1]]] = num(m[2]); return; }
+    if ((m = t.match(/^(수\s*표|\d+\s*원\s*권)\s+(-?[\d,]+)\s+(-?[\d,]+)$/))) {
+      var face = m[1].replace(/\s+/g, '');
+      h.bills.push([face === '수표' ? face : face.replace(/\D/g, '').replace(/\B(?=(\d{3})+$)/g, ',') + '원', num(m[2]), num(m[3])]);
+      return;
+    }
+    if (gifts && (m = t.match(/^(\S*?[\d,]+원)\s+(-?[\d,]+)\s+(-?[\d,]+)$/))) { if (num(m[2]) || num(m[3])) h.gifts.push([m[1], num(m[2]), num(m[3])]); return; }
+    if ((m = c.match(/^(상품권\D+|기타)(-?[\d,]+)$/))) { if (num(m[2])) h.vouchers.push([m[1], num(m[2])]); return; }
+  });
+  return h.d && h.t ? h : null;
+}
+
+/**
+ * fetchHandover_ for the current store on the kept BGF login (keptSession_, shared with the live import); a kept
+ * session that throws or answers nothing is not trusted (it may have expired): log in again and read once more.
+ */
+function handoverFetch_(from, to) {
+  var s = keptSession_(), list = null;
+  if (s) {
+    try { list = fetchHandover_(s, from, to); } catch (e) { list = null; }
+    if (list && !list.length) list = null;
+  }
+  if (list) { keepSession_(s, true); return list; }
+  s = bgfLogin_();
+  list = fetchHandover_(s, from, to);
+  keepSession_(s, false);
+  return list;
+}
 
 /* ======================= 웹앱 ======================= */
 
@@ -1526,7 +1600,7 @@ function apiFns_() {
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
-    setOwnerView: setOwnerView, setEatPrice: setEatPrice,
+    setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -1588,7 +1662,7 @@ function api(store, fn, args, dev) {
  */
 var VM_KEY_HASH = 'oLFk1IkJGdITkNo65e09QLdJODnPVEsZ4LxXcLxZIiU';
 var VM_FROZEN_MSG = '잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.';
-var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow'];   // answered while frozen
+var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow', 'getHandover'];   // answered while frozen
 var DOC_TITLE = '직원 취식 목록';
 function onVm_() { return typeof CHWISIK_VM === 'object' && !!CHWISIK_VM; }
 function frozen_() { return gget_('FROZEN') === '1'; }
@@ -2097,10 +2171,11 @@ function getInitData_() {
   if (list.indexOf(cur) < 0) list.unshift(cur);
   return { members: members_(), months: list, version: v, live: liveInfo_(0), store: st.id, stores: storesInfo_() };
 }
-/** What the page knows about the stores: [{ id, name, short, chain, jeo (has a 저회전 tab) }]. */
+/** What the page knows about the stores: [{ id, name, short, chain, jeo (has a 저회전 tab), ho (has an 인계 tab) }]. */
 function storesInfo_() {
   return onStores_().map(function (st) {
-    return { id: st.id, name: st.name, short: st.short, chain: st.chain, jeo: !!(CHAINS[st.chain] && CHAINS[st.chain].jeo) };
+    var ch = CHAINS[st.chain];
+    return { id: st.id, name: st.name, short: st.short, chain: st.chain, jeo: !!(ch && ch.jeo), ho: !!(ch && ch.handover) };
   });
 }
 
@@ -2134,6 +2209,42 @@ function monthData_(month, v, ckey) {
   var all = readShifts_();
   var out = { version: v, store: st.id, month: month, rows: lines.rows, cancels: lines.cancels, closed: closed, shifts: shiftsFor_(month, all), usual: usualShifts_(all), members: members_(), others: otherShifts_(month) };
   bigPut_(ckey, out, MONTH_CACHE_S);
+  return out;
+}
+
+/*
+ * 인수인계 tab (owner, 2026-12-05: "in the 점포시스템 i can view 인수인계 receipt from 정산 → 영수증 조회 → 인수인계 (22).
+ * create new tab for this"): the month's POS 인수인계 receipts, read from BGF when asked (not stored in a sheet).
+ * Only for 관리자 / 매니저 and the owner's account (viewer_ … all): 현금 과부족 per worker is management information.
+ * Kept in the cache per (store, month): this month for HANDOVER_NOW_S, a past month for HANDOVER_PAST_S;
+ * fresh (pull to refresh) reads BGF again when the kept answer is older than HANDOVER_FRESH_S.
+ */
+var HANDOVER_NOW_S = 120, HANDOVER_PAST_S = 21600, HANDOVER_FRESH_S = 30;
+function getHandover(month, fresh, me, token) {
+  access_();
+  if (!viewer_(me, token).all) throw new Error('인수인계는 관리자 · 매니저만 볼 수 있어요.');
+  var now = new Date(), cur = Utilities.formatDate(now, TZ, 'yyyy-MM');
+  month = /^\d{4}-\d\d$/.test(String(month || '')) ? String(month) : cur;
+  var st = store_(), ch = CHAINS[st.chain];
+  var out = { month: month, store: st.id, list: [], at: '', wait: '', err: '' };
+  if (!ch || !ch.handover) { out.wait = 'adapter'; return out; }
+  if (!pget_(ch.pwKey, st)) { out.wait = 'pw'; return out; }
+  if (month > cur) return out;
+  var key = 'ho|' + st.id + '|' + month, kept = bigGet_(key);
+  if (kept && (!fresh || Date.now() - Number(kept.ms || 0) < HANDOVER_FRESH_S * 1000)) return kept;
+  var y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7));
+  var from = month.replace('-', '') + '01';
+  var to = month === cur ? ymd_(now) : month.replace('-', '') + String(new Date(Date.UTC(y, mo, 0)).getUTCDate());
+  try {
+    out.list = ch.handover(from, to);
+  } catch (e) {
+    var msg = '전산에서 인수인계를 가져오지 못했어요: ' + String(e && e.message || e).slice(0, 160);
+    if (kept) { kept.err = msg; return kept; }   // the last good list stays on screen, with the reason
+    throw new Error(msg);
+  }
+  out.ms = Date.now();
+  out.at = Utilities.formatDate(now, TZ, month === cur ? 'HH:mm' : 'M/d HH:mm');
+  bigPut_(key, out, month === cur ? HANDOVER_NOW_S : HANDOVER_PAST_S);
   return out;
 }
 

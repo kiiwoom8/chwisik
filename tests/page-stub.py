@@ -12,6 +12,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
+인계 tab (김성휘 = 관리자, or ?admin=1): five made-up 인수인계 receipts in 둘리점 this month; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
 ?auto=1: 새 요청 자동 허용 is on, 47 h left); 더보기 > 관리 answers with made-up data (?admfail=1: its actions refuse, ?liveerr=1: 두왕점 shows an error).
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
@@ -30,7 +31,7 @@ stub = r'''
   var Q = new URLSearchParams(location.search);
   var DELAY = Number(Q.get("delay") || 600), FAIL = Number(Q.get("fail") || 0);
   var STORES = [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", jeo: true }, { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", jeo: true }];
-  if (Q.get("gs")) STORES.push({ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", jeo: false });
+  if (Q.get("gs")) STORES.push({ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", jeo: false, ho: false });
   var now = new Date(Date.now() + 540 * 60000).toISOString(), today = now.slice(0, 10), mon = today.slice(0, 7);
   var prevMon = new Date(Date.UTC(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
   function d(n) { return new Date(Date.now() + 540 * 60000 - n * 86400000).toISOString().slice(0, 10); }
@@ -160,6 +161,23 @@ stub = r'''
       return { members: DB[st].members, mp: mode === "m" };
     },
     getMonth: function (st, m, known, fresh, me) { var r = month(st, m, me); return known === r.version ? null : r; },
+    // 인계: POS 인수인계 receipts of the month (둘리점 only; 두왕점 has no 전산 password). ?hofail=1 refuses, a 직원 name too.
+    getHandover: function (st, m, fresh, me) {
+      if (Q.get("hofail")) throw new Error("전산에서 인수인계를 가져오지 못했어요: stub");
+      if (Q.get("own") && me !== "김성휘" && !Q.get("admin")) throw new Error("인수인계는 관리자 · 매니저만 볼 수 있어요.");
+      if (st !== "25377") return { month: m, store: st, list: [], at: "", wait: "pw", err: "" };
+      if (m !== mon) return { month: m, store: st, list: [], at: "12/5 02:30", wait: "", err: "" };
+      function bills(n10, n5, n1, n500, n100) { return [["수표", 0, 0], ["50,000원", 0, 0], ["10,000원", n10, n10 * 10000], ["5,000원", n5, n5 * 5000], ["1,000원", n1, n1 * 1000], ["500원", n500, n500 * 500], ["100원", n100, n100 * 100], ["50원", 39, 1950], ["10원", 25, 250]]; }
+      function r(day, t, who, nw, no, b, stock, extra) { var cash = b.reduce(function (a, x) { return a + x[2]; }, 0); return Object.assign({ d: d(day), t: t, pos: "01", no: no, who: who, nw: nw, cash: cash, stock: stock, diff: cash - stock, bills: b, vouchers: [["상품권오천원", 10], ["상품권만원", 7]], gifts: [] }, extra || {}); }
+      var list = [
+        r(0, "07:06", "전*훈", "01", "8426", bills(5, 10, 13, 37, 50), 138650),
+        r(1, "21:46", "이*환", "02", "8833", bills(8, 12, 20, 30, 40), 158000, { gifts: [["10,000원", 1, 0]] }),
+        { d: d(1), t: "11:46", pos: "01", no: "9746", who: "이*환", nw: "", cash: null, stock: null, diff: null, bills: [], vouchers: [], gifts: [] },
+        r(1, "07:22", "전*훈", "01", "2640", bills(5, 10, 13, 37, 50), 142700),
+        r(2, "06:50", "김*휘", "01", "3046", bills(0, 12, 26, 0, 0), 118100)
+      ].filter(function (x) { return x.d.slice(0, 7) === m; });
+      return { month: m, store: st, list: list, at: "02:30", wait: "", err: "", ms: Date.now() };
+    },
     refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : "pw" }; },
     setTag: function (st, hint, key, type, member, m, note, me) { var o = DB[st]; if (type === "원가" && member !== "김성휘") throw new Error("원가는 관리자 · 매니저만 등록할 수 있어요."); o.rows.forEach(function (r) { if (r[1] === key) { r[8] = type; r[9] = type ? member : ""; r[10] = type ? member : ""; } }); o.ver++; return month(st, m, me || member); },
     addMember: function (st, full) { DB[st].members.push({ full: full, short: full.slice(1), hasPw: false }); return DB[st].members; },

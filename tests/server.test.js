@@ -909,4 +909,62 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('W adminRevokeAll: a new key, the owner\'s old key stops', out.ok && out.r === true && props.ACCESS_KEY !== key0 && call('adminInfo', [], own).ok === false, out);
 }
 
+// ----- X. 인수인계 (owner, 2026-12-05): POS 인수인계 receipts from BGF 영수증 조회 (거래항목 22); 관리자 / 매니저 and the owner only -----
+{
+  const A = '25377', thisMon = fmt(now, 'KST', 'yyyy-MM'), today = fmt(now, 'KST', 'yyyy-MM-dd');
+  const own = exec("accDev_('o@x')"), stf = exec("accDev_('staff@gmail.com')");
+  const call = (fn, args, dev) => post({ fn, args, store: A, dev });
+  // lines as BGF prints them (34 columns; spacing copied from a real receipt, shop details made up)
+  const head = ['CU 테스트점', '사업자등록번호:0000000000', '', '25377   ' + today + '(금)  POS-01    ', '----------------------------------'];
+  const full = (who, no, hm, nw, cash, stock, diff) => head.concat(['  POS 인수 인계', '신규 근무자 : ' + nw,
+    '수       표            0         0', '50000 원 권            0         0', '10000 원 권            5    50,000', ' 5000 원 권           10    50,000',
+    ' 1000 원 권           13    13,000', '  500 원 권           37    18,500', '  100 원 권           50     5,000', '   50 원 권           39     1,950',
+    '   10 원 권           25       250', '----------------------------------', '현 금  합 계' + cash.padStart(22), '현 금  재 고' + stock.padStart(22),
+    '과   부   족' + diff.padStart(22), '----------------------------------', '상품권오천원                    10', '상품권만  원                     7',
+    '상품권삼만원                     0', '기        타                     0', '----------------------------------', '    문화상품권      결제      회입',
+    '       5,000원         0         0', '      10,000원         1         0', '  쇼핑30,000원         0         0', '----------------------------------',
+    '인계자 서명', '', '', '객층:00 담당:' + who + '   NO:' + no + ' ' + hm, '']);
+  const blank = head.concat(['POS 인수인계', '객층:00 담당:박*원   NO:0965 11:46', '']);
+  const rows = [];
+  [full('이*원', '8426', '07:06', '01', '138,700', '138,650', '50'), blank, full('박*원', '8833', '21:46', '02', '127,900', '131,900', '-4,000')]
+    .forEach((lines, i) => lines.forEach(l => rows.push({ JNL_NO: String(i + 1), JNL_CODE: '[NOR]', JNL_CONT: l })));
+  BGF.jnl = { '25377': rows };
+  exec("GRADES = { '김성휘': '관리자' }");
+  const n0 = log.fetch.length;
+  let h = call('getHandover', [thisMon, false, '김성휘', ''], own);
+  const L = h.ok ? h.r.list : [];
+  const req = log.fetch.slice(n0).find(f => f.u === '/stjs070/getJnlData');
+  ok('X one 영수증 조회 call for the month: 거래항목 22, 전체인쇄, 1st..today', !!req && req.vars.strTradeItemCd === '22' && req.vars.strSvcID === 'getJnlDataAll' && req.vars.strSearchGubun === '2' &&
+    req.vars.strSearchYmd === thisMon.replace('-', '') + '01' && req.vars.strSearchEYmd === today.replace(/-/g, '') && /STJS070_M0/.test(req.vars.GV_MENU_ID), req && req.vars);
+  ok('X the owner gets the receipts, newest first', h.ok && L.length === 3 && L.map(x => x.t).join() === '21:46,11:46,07:06' && h.r.month === thisMon && /^\d\d:\d\d$/.test(h.r.at) && h.r.wait === '', h);
+  const a = L[2] || {};
+  ok('X a receipt parsed: 담당, 번호, 현금 합계 / 재고 / 과부족', a.d === today && a.pos === '01' && a.no === '8426' && a.who === '이*원' && a.nw === '01' && a.cash === 138700 && a.stock === 138650 && a.diff === 50, a);
+  ok('X ... 권종 (all 9), 상품권 and 문화상품권 (zero rows left out)', a.bills && a.bills.length === 9 && a.bills[0][0] === '수표' && JSON.stringify(a.bills[2]) === '["10,000원",5,50000]' && JSON.stringify(a.bills[8]) === '["10원",25,250]' &&
+    JSON.stringify(a.vouchers) === '[["상품권오천원",10],["상품권만원",7]]' && JSON.stringify(a.gifts) === '[["10,000원",1,0]]', a);
+  ok('X a negative 과부족 and a receipt printed without the count', L[0].diff === -4000 && L[0].cash === 127900 && L[1].cash === null && L[1].diff === null && L[1].bills.length === 0 && L[1].who === '박*원', [L[0], L[1]]);
+  const n1 = log.fetch.length;
+  h = call('getHandover', [thisMon, true, '김성휘', ''], own);
+  ok('X kept: a second call (also a refresh right after) does not ask BGF', h.ok && h.r.list.length === 3 && log.fetch.length === n1);
+  exec("HANDOVER_FRESH_S = 0");
+  BGF.jnlErr = true;
+  h = call('getHandover', [thisMon, true, '김성휘', ''], own);
+  ok('X a refresh that fails keeps the last list and says why', h.ok && h.r.list.length === 3 && /전산에서 인수인계를 가져오지 못했어요/.test(h.r.err) && log.fetch.length > n1, h);
+  BGF.jnlErr = false;
+  h = call('getHandover', [thisMon, true, '김성휘', ''], own);
+  ok('X ... and the next refresh reads BGF again', h.ok && h.r.err === '' && h.r.list.length === 3);
+  exec("HANDOVER_FRESH_S = 30");
+  BGF.jnlErr = true;
+  h = call('getHandover', ['2001-01', false, '김성휘', ''], own);
+  ok('X a month never read, BGF failing: an error, not an empty list', !h.ok && /가져오지 못했어요/.test(h.err), h);
+  BGF.jnlErr = false;
+  h = call('getHandover', ['2001-02', false, '김성휘', ''], own);
+  ok('X an empty past month', h.ok && h.r.list.length === 0 && h.r.month === '2001-02', h);
+  ok('X a future month asks nothing', call('getHandover', ['2999-01', false, '김성휘', ''], own).r.list.length === 0);
+  const wk = call('getHandover', [thisMon, false, '이직원', ''], stf), bad = call('getHandover', [thisMon, false, '김성휘', 'old-token'], stf);
+  ok('X a 직원 (and a 관리자 name without its password) is refused', !wk.ok && /관리자 · 매니저만/.test(wk.err) && !bad.ok && /관리자 · 매니저만/.test(bad.err), [wk, bad]);
+  ok('X no key: refused', call('getHandover', [thisMon, false, '김성휘', ''], undefined).ok === false);
+  ok('X listed for the page and answered while frozen', exec("Object.prototype.hasOwnProperty.call(apiFns_(), 'getHandover') && VM_READ_FNS_.indexOf('getHandover') >= 0"));
+  exec("GRADES = {}");
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');
