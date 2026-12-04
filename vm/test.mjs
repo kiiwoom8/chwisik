@@ -71,7 +71,7 @@ ok('B a second load needs --force', /--force/.test(threw), threw);
   });
   ok('B display values as Google showed them', JSON.stringify(r.disp) === JSON.stringify(lineShown), r.disp);
   ok('B a date stays a date', r.val && r.last === 2);
-  ok('B FROZEN / BAK_* left behind', r.props.FROZEN === undefined && r.props.BAK_H === undefined && r.props.BGF_PW === 'pw-a');
+  ok('B FROZEN / BAK_* left behind, LIVE_TRIGGER (minutes) kept', r.props.FROZEN === undefined && r.props.BAK_H === undefined && r.props.BGF_PW === 'pw-a' && r.props.LIVE_TRIGGER === '5', r.props.LIVE_TRIGGER);
   ok('B 월별 합계: only the title and the formula', r.sum === 3);
   ok('B triggers made like setup()', env.triggers().map(t => t.fn + ':' + t.kind).sort().join() === 'liveTick:minutes,nightly:daily');
   // ---------------- C. writes persist ----------------

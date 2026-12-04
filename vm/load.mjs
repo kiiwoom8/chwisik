@@ -90,14 +90,14 @@ export function load(dump, dataDir, { force = false, frozen = false, docId = 'ma
     const now = Date.now(), uid = (n) => String(now + n) + 'mv';
     sets['d|' + docId] = JSON.stringify({ title: dump.title || '직원 취식 목록', sheets: sheets.map(s => s.meta), next: sheets.length });
     sets['meta|main'] = docId;
-    // as setup() + installLiveTrigger_() make them (Code.gs): nightly at 00:01 KST, liveTick every 5 minutes
+    // as setup() + installLiveTrigger_() make them (Code.gs): nightly at 00:01 KST, liveTick every 5 minutes (the
+    // property LIVE_TRIGGER holds those minutes, not an id: it is kept as dumped)
     sets['meta|triggers'] = JSON.stringify([
       { uid: uid(1), fn: 'nightly', kind: 'daily', hour: 0, minute: 1, every: 1 },
       { uid: uid(2), fn: 'liveTick', kind: 'minutes', hour: 0, minute: 0, every: 5 }
     ]);
     docs.clear();
     docs.apply(sets, []);
-    if (p.LIVE_TRIGGER !== undefined) props.set('LIVE_TRIGGER', uid(2));
     props.sync(); docs.sync();
     props.compact(); docs.compact();
     fs.writeFileSync(path.join(dataDir, 'mode'), 'local\n');
@@ -114,7 +114,7 @@ export function check(dump, dataDir, { docId = 'main' } = {}) {
     const want = {};
     for (const [k, v] of Object.entries(dump.props)) if (!DROP_PROP(k)) want[k] = String(v);
     for (const k of new Set([...Object.keys(want), ...props.keys()])) {
-      if (k === 'LIVE_TRIGGER' || k === 'FROZEN') continue;
+      if (k === 'FROZEN') continue;
       if (want[k] !== props.get(k) && !(want[k] === undefined && props.get(k) === null)) diff.push('prop ' + k);
     }
     const meta = JSON.parse(docs.get('d|' + docId) || 'null');
