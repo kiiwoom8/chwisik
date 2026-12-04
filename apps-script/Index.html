@@ -1387,6 +1387,24 @@ body.gated { overflow: hidden; }
       render();
     });
   }
+  /** Whose work time the receipt fell in, from the 출근 tab's shifts (owner, 2026-12-05: "in 인수인계, show who's work time
+      it was"): [outgoing, incoming] full names. outgoing = the shift whose written 퇴근 is closest to the receipt (within
+      HO_SHIFT_MIN), incoming = the shift whose 출근 is closest; a night entered as two rows (22:00 – 00:00 + 00:00 – 08:00)
+      counts as one (its midnight edge is no handover). Neither near: whoever was working then. Returns the row's line:
+      "근무 A → B", "근무 A → ?", "근무 ? → B", "근무 A" (working then) or "근무 기록 없음". */
+  var HO_SHIFT_MIN = 90;   // a handover receipt can come up to ~50 min after the shift change (a count done again)
+  function hoShift(x) {
+    var T = toMin(x.d, x.t), nowM = nowMin(), eve = {}, outS = null, inS = null, od = 0, id = 0;
+    S.shifts.forEach(function (s) { if (s[5] === "00:00" && s[4] !== "00:00") eve[s[3] + "|" + addDays(s[2], 1)] = 1; });
+    S.shifts.forEach(function (s) {
+      var sp = span(s, nowM), cont = s[4] === "00:00" && eve[s[3] + "|" + s[2]], toNext = s[5] === "00:00" && eve[s[3] + "|" + addDays(s[2], 1)];
+      if (s[5] && !toNext) { var de = Math.abs(sp.b - T); if (de <= HO_SHIFT_MIN && (!outS || de < od)) { outS = s; od = de; } }
+      if (!cont) { var da = Math.abs(sp.a - T); if (da <= HO_SHIFT_MIN && (!inS || da < id)) { inS = s; id = da; } }
+    });
+    if (outS && inS && outS[3] === inS[3]) { if (od <= id) inS = null; else outS = null; }   // one person's own shift is no handover
+    if (!outS && !inS) { var w = S.shifts.filter(function (s) { var sp = span(s, nowM); return sp.a <= T && T < sp.e; })[0]; return w ? "근무 " + w[3] : "근무 기록 없음"; }
+    return "근무 " + (outS ? outS[3] : "?") + " → " + (inS ? inS[3] : "?");
+  }
   function signed(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + fmt(Math.abs(n)); }
   function diffCls(n) { return n > 0 ? "plus" : n < 0 ? "minus" : "zero"; }
   function renderHandover() {
@@ -1463,6 +1481,7 @@ body.gated { overflow: hidden; }
     b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false");
     var info = mk("div", "info");
     info.appendChild(mk("div", "n num", x.t + (x.by ? "  " + x.by : "")));   // only who marked it: BGF's 담당 is the shared POS login
+    info.appendChild(mk("div", "meta", hoShift(x)));
     info.appendChild(mk("div", "meta num", "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
     b.appendChild(info);
