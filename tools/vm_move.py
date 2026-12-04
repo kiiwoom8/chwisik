@@ -304,7 +304,7 @@ def move(yes):
         print(f"  {len(dump['sheets'])} sheets, {sum(len(s['values']) for s in dump['sheets'])} rows, {len(dump['props'])} properties -> {p}")
         print("3 load on the VM")
         subprocess.run(["scp", "-q", "-i", ssh_key(), "-o", "BatchMode=yes", str(p), VM + ":/tmp/chwisik-dump.json"], check=True)
-        out = ssh("set -e; trap 'rm -f /tmp/chwisik-dump.json' EXIT; sudo systemctl stop chwisik-api; "
+        out = ssh("set -e; cd /; trap 'rm -f /tmp/chwisik-dump.json' EXIT; sudo systemctl stop chwisik-api; "
                   f"sudo install -o chwisik-api -g chwisik-api -m 600 /tmp/chwisik-dump.json {DATA}/in.json; "
                   f"sudo -u chwisik-api node /opt/chwisik-api/load.mjs {DATA}/in.json --data {DATA} --force --frozen; "
                   f"sudo -u chwisik-api node /opt/chwisik-api/load.mjs {DATA}/in.json --data {DATA} --check; "

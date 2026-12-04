@@ -280,6 +280,13 @@ export async function main() {
       if (req.method === 'OPTIONS') { send(res, 204, ''); return; }
       if (p === '/api/ping') { send(res, 200, JSON.stringify({ ok: true, mode, now: Date.now() })); return; }
       if (!allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }
+      if (p === '/api/backup' && req.method === 'GET') {   // vm/backup.mjs on the VM itself only (Caddy always adds X-Forwarded-For)
+        const local = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
+        if (!local || mode !== 'local') { send(res, 404, JSON.stringify({ ok: false, err: 'not found' })); return; }
+        const m = await script.call({ type: 'backup' });
+        send(res, 200, JSON.stringify(m.err ? { ok: false, err: m.err } : { ok: true, r: m.r }));
+        return;
+      }
       if (p === '/api/stats' && req.method === 'GET') {
         send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { sent: mailer.sent, failed: mailer.failed } }));
         return;

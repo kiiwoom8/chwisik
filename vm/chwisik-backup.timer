@@ -1,0 +1,11 @@
+# Every night at 03:30 KST (after nightly's import at 00:01 and the 월 마감): vm/backup.mjs.
+[Unit]
+Description=chwisik backup every night
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Seoul
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

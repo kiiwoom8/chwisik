@@ -201,6 +201,11 @@ try {
   ok('D google.script.run: doPost not reachable', !r.ok && /not found/.test(r.err), r);
   r = await post(srv.base, { fn: 'checkAccess_', args: [] }, '/gsr');
   ok('D google.script.run: private functions not reachable', !r.ok, r);
+  r = await (await fetch(srv.base + '/api/backup')).json();
+  ok('D backup export: every sheet, no secrets', r.ok && r.r.sheets.length >= 9 && r.r.props.VER && !r.r.props.BGF_PW && !r.r.props.PW_SALT && !Object.keys(r.r.props).some(k => /KEY|SALT|_PW/.test(k)) &&
+    JSON.stringify(r.r.sheets.find(x => x.name === '폐기목록').display[1]) === JSON.stringify(lineShown), r.ok ? Object.keys(r.r.props) : r);
+  const viaCaddy = await fetch(srv.base + '/api/backup', { headers: { 'X-Forwarded-For': '1.2.3.4' } });
+  ok('D backup export refused through Caddy', viaCaddy.status === 404);
   r = await (await fetch(srv.base + '/api/stats')).json();
   ok('D stats', r.ok && r.calls > 10 && r.mode === 'local', r);
   // a restart keeps everything (the stores are fsynced before each answer)

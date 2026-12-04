@@ -1,0 +1,18 @@
+# The nightly off-site copy (vm/backup.mjs -> the private repo kiiwoom8/chwisik-backup), started by
+# chwisik-backup.timer; installed as /etc/systemd/system/chwisik-backup.service by tools/deploy_vm.sh.
+[Unit]
+Description=chwisik backup to kiiwoom8/chwisik-backup
+After=network-online.target chwisik-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=chwisik-api
+Group=chwisik-api
+ExecStart=/usr/bin/node /opt/chwisik-api/backup.mjs
+TimeoutStartSec=300
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/chwisik-api
+ProtectHome=true
+PrivateTmp=true

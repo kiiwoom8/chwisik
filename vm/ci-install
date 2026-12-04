@@ -12,7 +12,7 @@ trap 'rm -rf "$T"' EXIT
 head -c 50000000 | tar -xzf - -C "$T" --no-same-owner --no-same-permissions || { echo "chwisik-ci-install: not a gzip tar" >&2; exit 1; }
 if [ -n "$(find "$T" -type l -print -quit)" ]; then echo "chwisik-ci-install: links are not taken" >&2; exit 1; fi
 chg=0
-for f in chwisik-api.mjs script-worker.mjs gas-env.mjs store.mjs load.mjs smtp.mjs server/Code.gs server/Oct2026.gs app/Index.html app/Move.html; do
+for f in chwisik-api.mjs script-worker.mjs gas-env.mjs store.mjs load.mjs smtp.mjs backup.mjs server/Code.gs server/Oct2026.gs app/Index.html app/Move.html; do
   [ -f "$T/$f" ] || continue
   cmp -s "$T/$f" "/opt/chwisik-api/$f" || { install -m 644 "$T/$f" "/opt/chwisik-api/$f.new"; mv -f "/opt/chwisik-api/$f.new" "/opt/chwisik-api/$f"; chg=1; }
 done

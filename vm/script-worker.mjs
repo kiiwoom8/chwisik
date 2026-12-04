@@ -36,6 +36,8 @@ const env = createGasEnv({ dataDir, appDir, serverFiles, cfg, hooks });
 const trigText = () => JSON.stringify(env.triggers());
 const errText = (e) => String((e && e.message) || e).slice(0, 500);
 // names google.script.run may not reach here (Apps Script would let anyone call them; they guard themselves anyway)
+// left out of the off-site backup (vm/backup.mjs): keys, salts, the 전산 passwords and BGF session data
+const SECRET_PROP = /(^|_)(PW|KEY|SALT|CODE)(_|$)|^BGF_|^DEV_PW/;
 const GSR_DENY = new Set(['doGet', 'doPost', 'onOpen', 'onEdit', 'nightly', 'liveTick', 'setup', 'installNightlyTrigger', 'importThisMonth']);
 
 function htmlOut(o) {
@@ -64,6 +66,24 @@ parentPort.on('message', (job) => {
     } else if (job.type === 'trigger') {
       out.r = env.run(ctx => ctx[job.fn]({ triggerUid: job.uid, authMode: 'FULL' }));
       if (out.r === undefined) out.r = null;
+    } else if (job.type === 'backup') {   // vm/backup.mjs: every sheet of the main spreadsheet as vmDump gives it, props without secrets
+      out.r = env.run(ctx => {
+        const d = ctx.SpreadsheetApp.getActive();
+        const props = ctx.PropertiesService.getScriptProperties().getProperties();
+        for (const k of Object.keys(props)) if (SECRET_PROP.test(k)) delete props[k];
+        const sheets = d.getSheets().map(sh => {
+          const r = sh.getLastRow(), c = sh.getLastColumn();
+          const o = { name: sh.getName(), maxRows: sh.getMaxRows(), maxCols: sh.getMaxColumns(), frozen: sh.getFrozenRows(), values: [], display: [], formats: [], formulas: [] };
+          if (r > 0 && c > 0) {
+            const rg = sh.getRange(1, 1, r, c);
+            o.values = rg.getValues().map(row => row.map(v => (v instanceof Date ? { $d: v.getTime() } : v)));
+            o.display = rg.getDisplayValues(); o.formats = rg.getNumberFormats();
+            o.formulas = rg.getFormulas().map(row => (row.join('') ? row : null));
+          }
+          return o;
+        });
+        return { at: Date.now(), host: 'vm-backup', title: d.getName(), props, sheets };
+      });
     } else if (job.type === 'admin') {   // the VM's command line (chwisik-api.mjs run '<expr>'), as the owner at the editor
       out.r = env.run(String(job.expr), { admin: true });
       if (out.r === undefined) out.r = null;

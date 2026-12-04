@@ -199,6 +199,7 @@ Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mam
 - `vm/script-worker.mjs`: the worker thread: one call at a time (`post`, `get`, `gsr`, `trigger`, `admin`), synchronous `UrlFetchApp` (`Atomics.wait`).
 - `vm/gas-env.mjs`: the Apps Script stand-ins (`createGasEnv`, `Sheet`, `Doc`, `formatDate`, `formatCell`, `TtlCache`). `vm/store.mjs`: the durable store (from kiiwoom8/z). `vm/smtp.mjs`: Gmail mail.
 - `vm/load.mjs`: a dump into the stores (`load`, `check`, `columnFormats`, `toStored`). `vm/test.mjs`: the offline tests.
+- `vm/backup.mjs`: the nightly off-site copy (`GET /api/backup` → `dump.json` → kiiwoom8/chwisik-backup); `vm/chwisik-backup.{service,timer}`, `vm/github_known_hosts`.
 - `vm/setup.sh`, `vm/ci-install`, `vm/chwisik-api.service`, `vm/Caddyfile.chwisik`: the install. `tools/deploy_vm.sh`: deploy. `tools/vm_move.py`: move / rollback / rehearse / time.
 
 ## tests/

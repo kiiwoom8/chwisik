@@ -670,7 +670,25 @@ owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. P
   전산 passwords) stay in `~/.config/chwisik/move-*` on the PC, never in git.
 - Tests: `node vm/test.mjs` (formats, a dump loaded and checked cell by cell, the server as a child process with a fake
   BGF over HTTP, the trigger schedule, proxy mode).
-- Status: step 2 (the VM server written and tested offline, not serving yet).
+- **Moved 2026-12-05 00:21-00:22 KST** (`vm_move.py move`, 71 s of freeze; every compared answer the same, BGF
+  answered the VM for both stores). Apps Script now only forwards (`MOVED_TO`), has no triggers, and the spreadsheet is
+  renamed `직원 취식 목록 (보관: 2026-12-05 00:22 서버 이사 전까지. 지금 자료는 취식 앱에)`: an archive. Edits there
+  do not reach the app; the owner's spreadsheet menu is replaced by 더보기 → 관리 in the app. The VM's `nightly` and
+  `liveTick` run on the VM. Calls from the PC: `getInit` 0.18 s (Apps Script 2.4-2.6 s), `getMonth` 0.16-0.27 s
+  (Apps Script 1.9-5.6 s).
+- **Mail**: the VM sends mail only with `smtp` in its config (a Gmail app password of the owner's account in
+  `~/.config/chwisik/smtp.json` on the PC, then `tools/deploy_vm.sh`). Without it the access-request mails and a failed
+  nightly are only logged (`journalctl -u chwisik-api`); the owner allows accounts in 접근 계정.
+- **Backups**: `chwisik-backup.timer` runs `vm/backup.mjs` at 03:30 KST: `GET /api/backup` (answered to the VM itself
+  only) gives every sheet as `vmDump` does, with the Script Properties minus keys, salts, codes and the 전산 passwords;
+  it is committed as `dump.json` (one row a line) to the private repo **kiiwoom8/chwisik-backup** with a deploy key
+  made on the VM (`/etc/chwisik-api/backup_key`, write access to that repo only). The nightly in-sheet backups of
+  `Code.gs` (`BAK_*`) also run on the VM, as spreadsheets in the same docs store. Restore: stop the service,
+  `sudo -u chwisik-api node /opt/chwisik-api/load.mjs dump.json --data /var/lib/chwisik-api --force`, start it; then
+  enter the 전산 passwords in 관리 and every phone signs in again (a new `ACCESS_KEY`). The full copies with secrets
+  from the move are in `~/.config/chwisik/move-*` on the PC.
+- **Rollback** (only if the VM must go): `python -X utf8 tools/vm_move.py rollback` writes the VM's data back into the
+  spreadsheet, gives Apps Script its triggers and name back, and puts the VM in proxy mode.
 
 ## Known limits / gotchas
 

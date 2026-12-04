@@ -1,0 +1,4 @@
+# GitHub's ssh host key (ed25519, SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU, as GitHub publishes it): vm/backup.mjs
+# pushes to kiiwoom8/chwisik-backup only to this machine.
+# github.com:22 SSH-2.0-91c8027f
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
