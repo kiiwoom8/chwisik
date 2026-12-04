@@ -2278,8 +2278,10 @@ function handoverRaw_(month, fresh) {
 /*
  * 내가 했어요 (owner, 2026-12-05: "add button for 내가 했어요 or better word on 인수인계. set 0 when everyone registers"):
  * whoever did a handover marks its receipt (BGF prints the POS login, masked, not always the person). Every name sees
- * the 인수인계 tab so they can mark theirs; the tab's count is the month's receipts nobody marked yet. 현금 / 과부족
- * stay management information: a 직원 sees the amounts of the receipts they marked only (and no 과부족 합계).
+ * the 인수인계 tab so they can mark theirs; the tab's count is the month's receipts nobody marked yet. 현금 재고 shows on
+ * every receipt to every name (owner, 2026-12-05: "현금재고 can be seen by the registerer. fix this so everyone can see
+ * that"); 현금 합계 / 과부족 / 권종 stay management information: a 직원 sees those on the receipts they marked only (and no
+ * 과부족 합계).
  */
 function hoKey_(h) { return h.d + '|' + h.pos + '|' + h.no; }
 /** The 인수인계 sheet of this store, made on first use. */
@@ -2308,7 +2310,7 @@ function handoverFor_(out, vw) {
     var x = {};
     Object.keys(h).forEach(function (k) { x[k] = h[k]; });
     x.by = by[hoKey_(h)] ? by[hoKey_(h)].full : '';
-    if (!vw.all && x.by !== vw.full) { x.cash = null; x.stock = null; x.diff = null; x.bills = []; x.vouchers = []; x.gifts = []; x.hide = true; }
+    if (!vw.all && x.by !== vw.full) { x.cash = null; x.diff = null; x.bills = []; x.vouchers = []; x.gifts = []; x.hide = true; }
     return x;
   });
   o.todo = o.list.filter(function (x) { return !x.by; }).length;

@@ -1427,7 +1427,7 @@ body.gated { overflow: hidden; }
     }
     var L = h.list || [], past = m < curMonth();
     list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
-      + (h.all ? "." : " (현금 · 과부족은 내가 한 영수증만 보여요).") + (h.at ? " · " + h.at + " 기준" : "")));
+      + (h.all ? "." : " (현금 합계 · 과부족은 내가 한 영수증만 보여요).") + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
     // 이 달 합계: 과부족 합계, 안 맞은 건수, 담당별
     if (L.length && h.all) {
@@ -1468,11 +1468,11 @@ body.gated { overflow: hidden; }
   /** One receipt: the row (time, 담당, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
   function hoRow(x) {
     var key = x.d + "|" + x.pos + "|" + x.no, open = !x.hide && !!HO_OPEN[key], full = hoName(x.who);
-    var b = mk(x.hide ? "div" : "button", "row ho" + (open ? " open" : ""));   // a 직원 sees amounts on their own receipts only: nothing to open
+    var b = mk(x.hide ? "div" : "button", "row ho" + (open ? " open" : ""));   // a 직원 sees 현금 합계 / 과부족 on their own receipts only (재고 on all): nothing to open
     if (!x.hide) { b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false"); }
     var info = mk("div", "info");
     info.appendChild(mk("div", "n num", x.t + "  " + (full || x.who || "담당 없음")));
-    info.appendChild(mk("div", "meta num", x.hide ? "현금 · 재고는 등록한 사람에게만 보여요" : "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
+    info.appendChild(mk("div", "meta num", x.hide ? "재고 " + fmt(x.stock) + " · 현금 합계는 등록한 사람에게만" : "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
     b.appendChild(info);
     if (!x.hide) {

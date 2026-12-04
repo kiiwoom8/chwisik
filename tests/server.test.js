@@ -974,7 +974,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   h = call('getHandover', [thisMon, false, '김성휘', ''], own);
   ok('X nobody marked yet: todo = every receipt, by empty, all', h.ok && h.r.todo === 3 && h.r.all === true && h.r.list.every(x => x.by === '' && !x.hide), h.r);
   let wk = call('getHandover', [thisMon, false, '이직원', ''], stf);
-  ok('X a 직원 sees the list without amounts (no 과부족 합계: all false)', wk.ok && wk.r.all === false && wk.r.todo === 3 && wk.r.list.length === 3 && wk.r.list.every(x => x.hide && x.diff === null && x.cash === null && x.bills.length === 0), wk);
+  ok('X a 직원 sees the list without 현금 합계 / 과부족 / 권종 but with 현금 재고 (no 과부족 합계: all false)', wk.ok && wk.r.all === false && wk.r.todo === 3 && wk.r.list.length === 3 && wk.r.list.every(x => x.hide && x.diff === null && x.cash === null && x.bills.length === 0 && typeof x.stock === 'number'), wk);
   const k0 = today + '|01|8426';
   wk = call('setHandoverBy', [thisMon, k0, '이직원', true, '이직원', ''], stf);
   const mine = wk.ok ? wk.r.list.find(x => x.no === '8426') : null;
