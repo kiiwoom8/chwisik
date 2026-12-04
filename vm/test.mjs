@@ -1,0 +1,273 @@
+// Offline checks of the VM server (docs/DEVNOTES.md → The VM): `node vm/test.mjs`. Nothing here talks to Google, BGF or
+// the VM: BGF is a fake on 127.0.0.1 (the fake of tests/mock.js over HTTP), Apps Script (proxy mode) is a fake too.
+// A: the stand-ins' formats; B: a dump loaded and checked cell by cell; C: the stores survive a reopen; D: the real
+// server (chwisik-api.mjs as a child process) in local mode, end to end with BGF imports; E: the trigger scheduler;
+// F: proxy mode. The passwords here are made up.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { formatDate, formatCell, createGasEnv } from './gas-env.mjs';
+import { load, check, columnFormats, toStored } from './load.mjs';
+import { Scheduler } from './chwisik-api.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(HERE, '..');
+const APP = path.join(ROOT, 'apps-script');
+const SERVER_FILES = ['Code.gs', 'Oct2026.gs'].map(f => path.join(APP, f));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'chwisik-vm-'));
+let n = 0, bad = 0;
+function ok(name, cond, extra) { n++; if (cond) console.log('ok  ', name); else { bad++; console.log('FAIL', name, extra === undefined ? '' : JSON.stringify(extra).slice(0, 600)); } }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const KST = (d, f) => formatDate(d, 'Asia/Seoul', f);
+const now = new Date(), day = k => KST(new Date(now.getTime() - k * 86400000), 'yyyy-MM-dd'), ymd = k => day(k).replace(/-/g, '');
+const mon = day(1).slice(0, 7), thisMon = day(0).slice(0, 7);
+
+// ---------------- A. formats ----------------
+const t0 = new Date(Date.UTC(2026, 11, 3, 15, 4, 5));   // 2026-12-04 00:04:05 KST
+ok('A formatDate KST', KST(t0, 'yyyy-MM-dd HH:mm:ss') === '2026-12-04 00:04:05' && KST(t0, "M/d 'at' H:mm") === '12/4 at 0:04');
+ok('A formatDate UTC', formatDate(t0, 'UTC', 'yyyyMMdd HH') === '20261203 15');
+ok('A formatCell numbers', formatCell(1234.5, '#,##0') === '1,235' && formatCell(1234, '') === '1234' && formatCell(0.1 + 0.2, '') === '0.3' && formatCell(2, '0.00') === '2.00' && formatCell(true, '') === 'TRUE');
+ok('A formatCell text and blanks', formatCell('0123', '@') === '0123' && formatCell('', '#,##0') === '' && formatCell({ v: 5, x: '5개' }, '') === '5개');
+ok('A columnFormats: the common one under the header', JSON.stringify(columnFormats([['@', '@'], ['#,##0', 'General'], ['#,##0', 'General']], [['a', 'b'], [1, 2], [3, 4]])) === '{"1":"#,##0"}');
+ok('A toStored keeps a differing display only', toStored(1200, '1,200', '', '#,##0') === 1200 && JSON.stringify(toStored(1200, '₩1,200', '', '#,##0')) === '{"v":1200,"x":"₩1,200"}' &&
+  JSON.stringify(toStored({ $d: 5 }, '1970-01-01', '', '')) === '{"d":5,"x":"1970-01-01"}' && JSON.stringify(toStored(3, '3', '=1+2', '')) === '{"f":"=1+2","v":3,"x":"3"}');
+
+// ---------------- B. a dump as Apps Script's vmDump gives it ----------------
+const memEnv = createGasEnv({ dataDir: null, appDir: APP, serverFiles: SERVER_FILES });
+const HEAD = memEnv.ctx.HEADERS.slice(), SHEAD = memEnv.ctx.SHIFT_HEADERS.slice();
+memEnv.close();
+const d1 = new Date(day(1) + 'T00:00:00+09:00'), d1t = new Date(day(1) + 'T10:00:00+09:00');
+const line = ['900-1', { $d: d1.getTime() }, { $d: d1t.getTime() }, '삼각김밥', 'c1', '간편식', 1, 800, 800, 1200, 1200, '900', '', '', '', '', mon, '', ''];
+const lineShown = ['900-1', day(1), day(1) + ' 10:00:00', '삼각김밥', 'c1', '간편식', '1', '800', '800', '1,200', '1,200', '900', '', '', '', '', mon, '', ''];
+const fmtRow = HEAD.map((h, i) => (i >= 7 && i <= 10 ? '#,##0' : i === 11 || i === 16 ? '@' : i === 1 ? 'yyyy-mm-dd' : i === 2 ? 'yyyy-mm-dd hh:mm:ss' : 'General'));
+const sheet = (name, values, display, formats, formulas) => ({ name, maxRows: 1000, maxCols: 26, frozen: 1, values, display: display || values.map(r => r.map(String)), formats: formats || values.map(r => r.map(() => 'General')), formulas: formulas || values.map(() => null) });
+const dump = {
+  at: Date.now(), host: 'apps-script', title: '직원 취식 목록',
+  props: { ACCESS_OFF: '1', BGF_PW: 'pw-a', VER: '100', LIVE_TRIGGER: '5', OCT_IMPORT: '1', OCT_APPLY: '1', OCT_APPLY2: '1', JEO_BACKFILL: '1', JEO_DIV: '31', BAK_H: 'google-file-id', FROZEN: '1' },
+  sheets: [
+    sheet('폐기목록', [HEAD, line], [HEAD, lineShown], [HEAD.map(() => '@'), fmtRow]),
+    sheet('직원', [['이름(전체)', '폐기용 이름', '메모', '비밀번호(암호)'], ['김성휘', '성휘', '', ''], ['전병훈', '병훈', '', '']]),
+    sheet('출근일지', [SHEAD]),
+    sheet('월별 합계', [['울산둘리점 월별 합계 (폐기목록 시트에서 자동 계산)', ''], ['', ''], ['=QUERY(…)', ''], ['2026-11', '취식']],
+      [['울산둘리점 월별 합계 (폐기목록 시트에서 자동 계산)', ''], ['', ''], ['월', '구분'], ['2026-11', '취식']], null, [null, null, ['=QUERY(…)', ''], null]),
+    sheet('가져오기 기록', [['실행시각', '대상 기간', '전표 수', '새 품목', '결과']])
+  ]
+};
+const DATA = path.join(TMP, 'data');
+const res = load(dump, DATA);
+ok('B load', res.ok !== false && res.sheets.length === 5 && fs.readFileSync(path.join(DATA, 'mode'), 'utf8').trim() === 'local', res);
+const diff = check(dump, DATA);
+ok('B every cell, display and property as in the dump', diff.length === 0, diff);
+let threw = ''; try { load(dump, DATA); } catch (e) { threw = e.message; }
+ok('B a second load needs --force', /--force/.test(threw), threw);
+{
+  const env = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES, cfg: { ownerEmail: 'o@x' } });
+  const r = env.run(ctx => {
+    const sh = ctx.SpreadsheetApp.getActive().getSheetByName('폐기목록');
+    return { disp: sh.getRange(2, 1, 1, 19).getDisplayValues()[0], val: sh.getRange(2, 2).getValue() instanceof Date, last: sh.getLastRow(), props: ctx.PropertiesService.getScriptProperties().getProperties(), sum: ctx.SpreadsheetApp.getActive().getSheetByName('월별 합계').getLastRow() };
+  });
+  ok('B display values as Google showed them', JSON.stringify(r.disp) === JSON.stringify(lineShown), r.disp);
+  ok('B a date stays a date', r.val && r.last === 2);
+  ok('B FROZEN / BAK_* left behind', r.props.FROZEN === undefined && r.props.BAK_H === undefined && r.props.BGF_PW === 'pw-a');
+  ok('B 월별 합계: only the title and the formula', r.sum === 3);
+  ok('B triggers made like setup()', env.triggers().map(t => t.fn + ':' + t.kind).sort().join() === 'liveTick:minutes,nightly:daily');
+  // ---------------- C. writes persist ----------------
+  env.run(ctx => { ctx.SpreadsheetApp.getActive().getSheetByName('직원').appendRow(['박경현', '경현', '메모', '']); ctx.PropertiesService.getScriptProperties().setProperty('X_TEST', 'y'); });
+  env.close();
+  const env2 = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });
+  const r2 = env2.run(ctx => [ctx.SpreadsheetApp.getActive().getSheetByName('직원').getRange(4, 1, 1, 3).getValues()[0].join(), ctx.PropertiesService.getScriptProperties().getProperty('X_TEST')]);
+  ok('C a row and a property survive a reopen', r2[0] === '박경현,경현,메모' && r2[1] === 'y', r2);
+  env2.run(ctx => { ctx.SpreadsheetApp.getActive().getSheetByName('직원').deleteRow(4); ctx.PropertiesService.getScriptProperties().deleteProperty('X_TEST'); });
+  env2.close();
+}
+
+// ---------------- the fake BGF (tests/mock.js, over HTTP) ----------------
+const RS = '\x1e', US = '\x1f';
+function ssv(vars, dss) {
+  const p = ['SSV:utf-8'];
+  Object.keys(vars).forEach(k => p.push(k + '=' + vars[k]));
+  Object.keys(dss).forEach(name => { const rows = dss[name]; const cols = rows.cols || Object.keys(rows[0] || {}); p.push('Dataset:' + name); p.push(['_RowType_'].concat(cols.map(c => c + ':STRING(256)')).join(US)); rows.forEach(r => p.push(['N'].concat(cols.map(c => r[c] === undefined ? '\x03' : r[c])).join(US))); p.push(''); });
+  return p.join(RS) + RS;
+}
+function parseReq(buf) {
+  const recs = buf.toString('utf8').split(RS), vars = {}, ds = {}; let cur = null, cols = null;
+  for (let i = 1; i < recs.length; i++) {
+    const rec = recs[i];
+    if (rec.startsWith('Dataset:')) { cur = rec.slice(8); ds[cur] = []; continue; }
+    if (cur === null) { const eq = rec.indexOf('='); if (eq > 0) vars[rec.slice(0, eq)] = rec.slice(eq + 1); continue; }
+    if (rec === '') { cur = null; continue; }
+    if (rec.startsWith('_RowType_')) { cols = rec.split(US).slice(1).map(c => c.split(':')[0]); continue; }
+    const f = rec.split(US), o = {}; cols.forEach((c, k) => { o[c] = f[k + 1]; }); ds[cur].push(o);
+  }
+  return { vars, ds };
+}
+function slip(no, id, k, lines) { return { head: { CHIT_NO: no, CHIT_ID: id, CHIT_FLAG: '', CHIT_YMD: ymd(k), ITEM_CNT: String(lines.length), CRE_YMDHMS: ymd(k) + '093000' }, lines: lines.map((nm, i) => ({ CHIT_NO: no, CHIT_SEQ: String(i + 1), ITEM_CD: 'i' + i, ITEM_NM: nm, LARGE_NM: '간편식', QTY: '1', WONGA_PRICE: '700.4', WONGA_AMT: '700.4', MAEGA_PRICE: '1100', MAEGA_AMT: '1100' })) }; }
+const BGF = {
+  pw: { '25377': 'pw-a', '31949': 'pw-b' }, logins: 0, calls: [],
+  jumpo: { '25377': { STORE_CD: '25377', STORE_NM: '울산둘리점', USER_NO: '25377' }, '31949': { STORE_CD: '31949', PRE_STORE_CD: '170001', STORE_NM: '울산두왕점', USER_NO: '31949', SGGD_CD: '31140999', LOGIN_USER_NO: '31949' } },
+  slips: { '25377': [slip('A100', '04', 0, ['둘리 김밥', '둘리 우유'])], '31949': [slip('B200', '04', 0, ['두왕 김밥'])] }
+};
+const bgf = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', c => chunks.push(c));
+  req.on('end', () => {
+    const u = req.url, cookie = req.headers.cookie || '';
+    let body = '', headers = { 'Content-Type': 'text/plain; charset=UTF-8' };
+    BGF.calls.push(u);
+    if (req.method === 'GET') body = 'ok';
+    else {
+      const q = parseReq(Buffer.concat(chunks));
+      if (u === '/login/login') {
+        const l = q.ds.ds_login[0]; BGF.logins++;
+        if (BGF.pw[l.USER_NO] && BGF.pw[l.USER_NO] === l.PASSWD) { body = ssv({ 'ErrorCode:string': '0' }, { GDS_JUMPO: [BGF.jumpo[l.USER_NO]], GDS_MSG: [] }); headers['Set-Cookie'] = ['JSESSIONID=sess' + l.USER_NO + '; Path=/', 'WMONID=x; Path=/']; }
+        else body = ssv({ 'ErrorCode:string': '0' }, { GDS_MSG: [{ MSG_CONT: '비밀번호 오류' }] });
+      } else {
+        const m = cookie.match(/JSESSIONID=sess(\d+)/), who = m && m[1];
+        if (!who) body = ssv({ 'ErrorCode:string': '-1', 'ErrorMsg:string': '세션 없음' }, {});
+        else if (u === '/stco010/selComCd') body = ssv({ 'ErrorCode:string': '0' }, { _ds_S312: [{ CODE: '10', NAME: '폐기' }, { CODE: '31', NAME: '저회전상품철수' }] });
+        else if (u === '/stgj020/search') {
+          const s = q.ds.dsSearch[0];
+          body = s.strStoreCd !== who ? ssv({ 'ErrorCode:string': '-2', 'ErrorMsg:string': '점포 다름' }, {})
+            : ssv({ 'ErrorCode:string': '0' }, { dsList: Object.assign((BGF.slips[who] || []).filter(c => s.strChitDiv === '' || (s.strChitDiv === '10' ? c.head.CHIT_ID === '04' : c.head.CHIT_ID === '24')).map(c => c.head), { cols: ['CHIT_NO', 'CHIT_ID', 'CHIT_FLAG', 'CHIT_YMD', 'ITEM_CNT', 'CRE_YMDHMS'] }) });
+        } else if (/searchDetail/.test(u)) {
+          const s = q.ds.dsSearch[0], rows = [];
+          (BGF.slips[who] || []).forEach(c => { if (s.strChitNoList.indexOf("'" + c.head.CHIT_NO + "'") >= 0) c.lines.forEach(l => rows.push(l)); });
+          body = ssv({ 'ErrorCode:string': '0' }, { dsListType1: Object.assign(rows, { cols: ['CHIT_NO', 'CHIT_SEQ', 'ITEM_CD', 'ITEM_NM', 'LARGE_NM', 'QTY', 'WONGA_PRICE', 'WONGA_AMT', 'MAEGA_PRICE', 'MAEGA_AMT'] }) });
+        } else body = ssv({ 'ErrorCode:string': '-9', 'ErrorMsg:string': 'unknown ' + u }, {});
+      }
+    }
+    res.writeHead(200, headers); res.end(body);
+  });
+});
+await new Promise(r => bgf.listen(0, '127.0.0.1', r));
+const BGF_URL = 'http://127.0.0.1:' + bgf.address().port;
+
+// ---------------- the server as a child process ----------------
+async function freePort() { const s = http.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; }
+async function startServer(dataDir, cfg) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(HERE, 'chwisik-api.mjs')], {
+    env: Object.assign({}, process.env, { CHWISIK_API_PORT: String(port), CHWISIK_API_DATA: dataDir, CHWISIK_API_CONFIG: path.join(TMP, 'none.json'),
+      CHWISIK_API_SERVER: APP, CHWISIK_API_APP: APP, CHWISIK_API_TEST_CFG: JSON.stringify(cfg), TZ: 'Asia/Seoul' }),
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let out = '';
+  child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+  const base = 'http://127.0.0.1:' + port;
+  for (let i = 0; i < 100; i++) { try { const r = await fetch(base + '/api/ping'); if (r.ok) break; } catch (e) { /* not yet */ } await sleep(100); }
+  return { child, base, log: () => out, stop: async () => { child.kill('SIGTERM'); await new Promise(r => { if (child.exitCode !== null) r(); else child.on('exit', r); }); } };
+}
+const post = async (base, body, p = '/api') => { const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return r.json(); };
+const cfg = { ownerEmail: 'o@x', apiUrl: 'https://vm.test/api', execUrl: 'https://vm.test/exec', rewrite: { 'https://store.bgfretail.com': BGF_URL } };
+
+// ---------------- D. local mode, end to end ----------------
+let srv = await startServer(DATA, cfg);
+try {
+  const ping = await (await fetch(srv.base + '/api/ping')).json();
+  ok('D ping: local mode', ping.ok && ping.mode === 'local', ping);
+  const opt = await fetch(srv.base + '/api', { method: 'OPTIONS' });
+  ok('D CORS preflight', opt.status === 204 && opt.headers.get('access-control-allow-origin') === '*');
+  let r = await post(srv.base, { fn: 'getBoot', args: ['김성휘', ''] });
+  ok('D getBoot (first store)', r.ok && r.r.init.store === '25377' && r.r.init.members.length >= 2, r);
+  r = await post(srv.base, { fn: 'getMonth', args: [mon, ''], store: '25377' });
+  ok('D getMonth: the loaded line', r.ok && r.r.rows.length === 1 && JSON.stringify(r.r.rows[0]).includes('삼각김밥'), r);
+  r = await post(srv.base, { fn: 'nope', args: [] });
+  ok('D unknown function refused', !r.ok && /알 수 없는/.test(r.err), r);
+  r = await post(srv.base, '{bad json');
+  ok('D bad JSON answered', r.ok === false, r);
+  r = await post(srv.base, { fn: 'getBoot', args: ['', ''], store: '31949' });
+  ok('D 두왕: its sheets appear', r.ok && r.r.init.store === '31949', r);
+  // BGF: 둘리 has its password (BGF_PW), the import runs through the host's fetch bridge
+  r = await post(srv.base, { fn: 'refreshNow', args: [], store: '25377' });
+  ok('D refreshNow imports from BGF', r.ok && BGF.logins >= 1 && BGF.calls.includes('/stgj020/search'), [r, BGF.calls]);
+  r = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' });
+  const names = r.ok ? JSON.stringify(r.r.rows) : '';
+  ok('D the imported lines are there', names.includes('둘리 김밥') && names.includes('둘리 우유') && !names.includes('두왕'), r.ok ? r.r.rows.length : r);
+  // many calls at once: one at a time, all answered
+  const many = await Promise.all(Array.from({ length: 12 }, (_, i) => post(srv.base, { fn: 'getMonth', args: [i % 2 ? mon : thisMon, ''], store: '25377' })));
+  ok('D 12 calls at once all answered', many.every(x => x.ok), many.filter(x => !x.ok));
+  // the old /exec page and google.script.run
+  const page = await fetch(srv.base + '/exec?stay=1');
+  const html = await page.text();
+  ok('D /exec?stay=1 serves the page with google.script.run', page.status === 200 && html.includes('window.google={script:') && html.includes('<title>직원 취식 목록</title>') && html.length > 50000, [page.status, html.length]);
+  const move = await (await fetch(srv.base + '/exec')).text();
+  ok('D /exec: the Move page', /<title>/.test(move) && move.length > 200, move.slice(0, 200));
+  r = await post(srv.base, { fn: 'api', args: ['25377', 'getMonth', [mon, '']] }, '/gsr');
+  ok('D google.script.run api()', r.ok && JSON.stringify(r.r.rows).includes('삼각김밥'), r);
+  r = await post(srv.base, { fn: 'doPost', args: [] }, '/gsr');
+  ok('D google.script.run: doPost not reachable', !r.ok && /not found/.test(r.err), r);
+  r = await post(srv.base, { fn: 'checkAccess_', args: [] }, '/gsr');
+  ok('D google.script.run: private functions not reachable', !r.ok, r);
+  r = await (await fetch(srv.base + '/api/stats')).json();
+  ok('D stats', r.ok && r.calls > 10 && r.mode === 'local', r);
+  // a restart keeps everything (the stores are fsynced before each answer)
+  await srv.stop();
+  srv = await startServer(DATA, cfg);
+  r = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' });
+  ok('D after a restart the imported lines are still there', r.ok && JSON.stringify(r.r.rows).includes('둘리 김밥'), r);
+} finally { await srv.stop(); }
+if (bad) console.log(srv.log().slice(-3000));
+
+// ---------------- E. the trigger scheduler ----------------
+{
+  const calls = [];
+  let clock = new Date(day(0) + 'T10:00:00+09:00').getTime();
+  const fake = { triggers: [{ uid: 'n', fn: 'nightly', kind: 'daily', hour: 0, minute: 1 }, { uid: 'l', fn: 'liveTick', kind: 'minutes', every: 5 }], call: async (job) => { calls.push(job.fn); return job.fn === 'nightly' ? { err: 'boom' } : {}; } };
+  const failed = [];
+  const sc = new Scheduler(fake, path.join(TMP, 'sched.json'), (fn, err) => failed.push(fn + ':' + err), () => clock);
+  sc.tick(); await sleep(5);
+  ok('E first seen at 10:00: nothing runs yet', calls.length === 0, calls);
+  clock += 5 * 60000; sc.tick(); await sleep(5);
+  ok('E every 5 minutes', calls.join() === 'liveTick', calls);
+  clock += 60000; sc.tick(); await sleep(5);
+  ok('E not twice within 5 minutes', calls.join() === 'liveTick', calls);
+  clock = new Date(day(-1) + 'T00:01:30+09:00').getTime(); sc.tick(); await sleep(5);
+  ok('E nightly at 00:01 the next day, its failure reported', calls.filter(f => f === 'nightly').length === 1 && failed.join() === 'nightly:boom', [calls, failed]);
+  clock += 20000; sc.tick(); await sleep(5);
+  ok('E nightly once a day', calls.filter(f => f === 'nightly').length === 1, calls);
+  const sc2 = new Scheduler(fake, path.join(TMP, 'sched.json'), () => {}, () => clock + 30000);
+  sc2.tick(); await sleep(5);
+  ok('E a restart remembers what ran', calls.filter(f => f === 'nightly').length === 1, calls);
+  fake.triggers = [];
+  sc2.tick();
+  ok('E a deleted trigger is forgotten', Object.keys(JSON.parse(fs.readFileSync(path.join(TMP, 'sched.json'), 'utf8'))).length === 0);
+}
+
+// ---------------- F. proxy mode (before the move): everything goes to Apps Script ----------------
+{
+  const seen = [];
+  const up = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      seen.push(req.method + ' ' + req.url);
+      if (req.method === 'POST') { res.writeHead(302, { Location: '/echo?b=' + encodeURIComponent(Buffer.concat(chunks).toString('utf8')) }); res.end(); return; }   // Apps Script answers POST with a redirect
+      const b = new URL(req.url, 'http://x').searchParams.get('b');
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, r: JSON.parse(b) }));
+    });
+  });
+  await new Promise(r => up.listen(0, '127.0.0.1', r));
+  const upstream = 'http://127.0.0.1:' + up.address().port + '/exec';
+  const pd = path.join(TMP, 'proxy');
+  fs.mkdirSync(pd);
+  const ps = await startServer(pd, Object.assign({}, cfg, { upstream }));
+  try {
+    const ping = await (await fetch(ps.base + '/api/ping')).json();
+    ok('F ping: proxy mode', ping.mode === 'proxy', ping);
+    const r = await post(ps.base, { fn: 'getMonth', args: ['2026-11', ''], store: '25377', dev: 'k' });
+    ok('F a call goes to Apps Script unchanged', r.ok && r.r.fn === 'getMonth' && r.r.dev === 'k' && seen[0] === 'POST /exec' && /^GET \/echo/.test(seen[1]), [r, seen]);
+    const g = await fetch(ps.base + '/exec?allow=a&s=b', { redirect: 'manual' });
+    ok('F /exec redirects to Apps Script', g.status === 302 && g.headers.get('location') === upstream + '?allow=a&s=b', [g.status, g.headers.get('location')]);
+    up.close();
+    const r2 = await post(ps.base, { fn: 'getInit', args: [] });
+    ok('F Apps Script down: a clear answer', r2.ok === false && /닿지 못했어요/.test(r2.err), r2);
+  } finally { await ps.stop(); }
+}
+
+bgf.close();
+try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* Windows may hold a file a moment */ }
+console.log(bad ? bad + ' of ' + n + ' FAILED' : 'ALL ' + n + ' PASSED');
+process.exit(bad ? 1 : 0);

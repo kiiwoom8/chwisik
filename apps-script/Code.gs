@@ -1615,7 +1615,7 @@ var VM_FNS_ = {
     vmKey_(key);
     var vers = {};
     STORES.forEach(function (st) { vers[st.id] = pget_('VER', st); });
-    return { host: onVm_() ? 'vm' : 'apps-script', frozen: frozen_(), moved: gget_('MOVED_TO'), title: doc_().getName(), vers: vers,
+    return { host: onVm_() ? 'vm' : 'apps-script', owner: ownerEmail_(), frozen: frozen_(), moved: gget_('MOVED_TO'), title: doc_().getName(), vers: vers,
       triggers: ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }) };
   },
   /** on = true: hold every write (FROZEN); false: let them through again. */

@@ -1,0 +1,26 @@
+# chwisik's server on the Oracle VM: installed as /etc/caddy/sites/chwisik.caddy by tools/deploy_vm.sh (kiiwoom8/v's
+# web/Caddyfile imports /etc/caddy/sites/*.caddy). Caddy gets and renews the HTTPS certificate itself. The name is the
+# VM's public IP through sslip.io: a new IP needs a new name here, in /etc/chwisik-api/config.json and in the clients.
+chwisik-132-145-120-208.sslip.io {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	# POST /api (the Apps Script doPost body and answer), GET /api/ping, GET|POST /exec + /gsr (the old /exec page and
+	# the 허용 mail links), GET / redirects to the staff page. An import from BGF may take minutes (Apps Script: 6 min).
+	reverse_proxy 127.0.0.1:8793 {
+		transport http {
+			read_timeout 380s
+			write_timeout 60s
+			dial_timeout 5s
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "SAMEORIGIN"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}

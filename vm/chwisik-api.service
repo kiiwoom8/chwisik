@@ -1,0 +1,41 @@
+# chwisik's server (vm/chwisik-api.mjs): installed as /etc/systemd/system/chwisik-api.service. Node 18 standard library
+# only, listens on 127.0.0.1:8793; Caddy forwards to it (Caddyfile.chwisik). Layout (read-only for the service):
+#   /opt/chwisik-api/*.mjs                       the program (vm/*.mjs)
+#   /opt/chwisik-api/server/Code.gs, Oct2026.gs  the Apps Script server files, unchanged
+#   /opt/chwisik-api/app/Index.html, Move.html   the pages doGet serves (/exec)
+#   /etc/chwisik-api/config.json                 {ownerEmail, apiUrl, execUrl, upstream, smtp?}; root:chwisik-api, 640
+# The data (props/, docs/, mode, sched.json; mode 700) is in /var/lib/chwisik-api. TZ and LANG as Apps Script's
+# (Asia/Seoul; toLocaleString gives 1,234). The system user is made by vm/setup.sh.
+[Unit]
+Description=chwisik API (the Apps Script server files on the VM)
+After=network.target
+
+[Service]
+User=chwisik-api
+Group=chwisik-api
+ExecStart=/usr/bin/node /opt/chwisik-api/chwisik-api.mjs
+Environment=NODE_OPTIONS=--max-old-space-size=96
+Environment=TZ=Asia/Seoul
+Environment=LANG=en_US.UTF-8
+Restart=always
+RestartSec=2
+TimeoutStopSec=30
+MemoryMax=320M
+LimitNOFILE=65536
+StateDirectory=chwisik-api
+StateDirectoryMode=0700
+ReadOnlyPaths=/opt/chwisik-api /etc/chwisik-api
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

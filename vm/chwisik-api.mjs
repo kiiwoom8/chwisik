@@ -1,0 +1,391 @@
+#!/usr/bin/env node
+// chwisik's server on the Oracle VM (docs/DEVNOTES.md → The VM): POST /api answers exactly like the Apps Script web app
+// (Code.gs doPost), GET /exec like its doGet (old 허용 mail links, the ?stay=1 page), from the same files run in the
+// script thread (script-worker.mjs, gas-env.mjs) over durable stores in <data>. Listens on 127.0.0.1:8793; Caddy
+// (Caddyfile.chwisik) gives it https://chwisik-132-145-120-208.sslip.io. Node 18+ standard library only.
+//
+// Modes, from <data>/mode at start (restart to change): `local` serves from the stores; anything else is `proxy`:
+// every POST is forwarded unchanged to Apps Script (config `upstream`) and GET /exec redirects there, so clients can
+// use this address before the data moves (tools/vm_move.py moves it).
+// The host also runs the time triggers the server code made (ScriptApp stand-in: nightly 00:01 KST, liveTick every
+// 5 min), sends MailApp's mails (smtp.mjs; none without config smtp) and mails the owner when a trigger run fails.
+//   node chwisik-api.mjs                 the service
+//   node chwisik-api.mjs run '<expr>'    one execution as the owner (adminOnly_ passes), service stopped; prints JSON
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Worker, MessageChannel } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
+import { sendMail } from './smtp.mjs';
+import { formatDate } from './gas-env.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const E = process.env;
+export const CFG = {
+  port: Number(E.CHWISIK_API_PORT || 8793),
+  host: E.CHWISIK_API_HOST || '127.0.0.1',
+  config: E.CHWISIK_API_CONFIG || '/etc/chwisik-api/config.json',
+  data: E.CHWISIK_API_DATA || '/var/lib/chwisik-api',
+  serverDir: E.CHWISIK_API_SERVER || path.join(HERE, 'server'),
+  appDir: E.CHWISIK_API_APP || path.join(HERE, 'app'),
+  bodyMax: 2 * 1024 * 1024,
+  jobMaxMs: 6 * 60 * 1000,      // a call still running after this: the script thread is replaced (Apps Script: 6 min)
+  rateBurst: 240, ratePerSec: 20
+};
+const STAFF_URL = 'https://kiiwoom8.github.io/chwisik/';
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const errText = (e) => String((e && e.message) || e).slice(0, 300).replace(/\s+/g, ' ');
+
+function readJson(file, dflt) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return dflt; } }
+function serverFiles(dir) { return ['Code.gs', 'Oct2026.gs'].map(f => path.join(dir, f)).filter(f => fs.existsSync(f)); }
+
+// ---- outgoing requests (UrlFetchApp for the script thread; the proxy mode)
+function request(url, { method = 'GET', headers = {}, body = null, follow = true, timeoutMs = 30000 } = {}, hops = 0) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(url); } catch (e) { resolve({ error: 'bad url' }); return; }
+    const lib = u.protocol === 'http:' ? http : https;
+    const req = lib.request(u, { method, headers: Object.assign({ 'User-Agent': 'Mozilla/5.0 (chwisik server)' }, headers), timeout: timeoutMs }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const code = res.statusCode;
+        if (follow && [301, 302, 303, 307, 308].includes(code) && res.headers.location && hops < 6) {
+          const next = new URL(res.headers.location, u).toString();
+          const keep = code === 307 || code === 308;
+          request(next, { method: keep ? method : 'GET', headers: keep ? headers : {}, body: keep ? body : null, follow, timeoutMs }, hops + 1).then(resolve);
+          return;
+        }
+        resolve({ code, headers: res.headers, body: Buffer.concat(chunks) });
+      });
+      res.on('error', e => resolve({ error: errText(e) }));
+    });
+    req.on('timeout', () => req.destroy(new Error('Timeout')));
+    req.on('error', e => resolve({ error: errText(e) }));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+// ---- the script thread and its queue
+class Script {
+  constructor(cfg) {
+    this.cfg = cfg; this.queue = []; this.busy = null; this.worker = null; this.triggers = []; this.ready = false; this.closing = false;
+    this.onMail = () => {};
+    this.start();
+  }
+  start() {
+    const { port1, port2 } = new MessageChannel();
+    const flag = new SharedArrayBuffer(4), flagArr = new Int32Array(flag);
+    this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
+      workerData: {
+        dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, flag,
+        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
+      },
+      transferList: [port1],
+      resourceLimits: { maxOldGenerationSizeMb: this.cfg.workerHeapMb || 160 }
+    });
+    port2.on('message', async (req) => {
+      let url = req.url;   // cfg.rewrite: tests only (vm/test.mjs sends BGF to a fake)
+      for (const [from, to] of Object.entries(this.cfg.rewrite || {})) if (url.startsWith(from)) url = to + url.slice(from.length);
+      const r = await request(url, { method: req.method, headers: req.headers, body: req.body ? Buffer.from(req.body, 'base64') : null, follow: req.follow });
+      const msg = r.error ? { id: req.id, error: r.error } : { id: req.id, code: r.code, headers: r.headers, body: r.body.toString('base64') };
+      port2.postMessage(msg);
+      Atomics.store(flagArr, 0, 1);
+      Atomics.notify(flagArr, 0);
+    });
+    this.port2 = port2;
+    this.ready = false;
+    this.worker.on('message', (m) => {
+      if (m.type === 'ready') { this.triggers = JSON.parse(m.triggers); this.ready = true; this.pump(); return; }
+      if (m.type === 'mail') { this.onMail(m.mail); return; }
+      if (m.type === 'log') { log('script:', m.text); return; }
+      if (m.type === 'closed') { this._closed && this._closed(); return; }
+      const b = this.busy;
+      if (!b || b.job.id !== m.id) return;
+      clearTimeout(b.timer);
+      this.busy = null;
+      if (m.triggers) { try { this.triggers = JSON.parse(m.triggers); } catch (e) { /* keep */ } }
+      b.resolve(m);
+      this.pump();
+    });
+    this.worker.on('error', (e) => log('script thread error:', errText(e)));
+    this.worker.on('exit', (code) => {
+      const b = this.busy;
+      this.busy = null; this.ready = false;
+      if (b) { clearTimeout(b.timer); b.resolve({ id: b.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' }); }
+      try { this.port2.close(); } catch (e) { /* gone */ }
+      if (this.closing) return;
+      log('script thread exited (' + code + '): starting again');
+      setTimeout(() => this.start(), 500);
+    });
+  }
+  /** resolves with the worker's answer ({err} on failure) */
+  call(job) {
+    return new Promise((resolve) => {
+      job.id = (this.seq = (this.seq || 0) + 1);
+      this.queue.push({ job, resolve });
+      this.pump();
+    });
+  }
+  pump() {
+    if (this.busy || !this.queue.length || !this.ready) return;
+    const b = this.busy = this.queue.shift();
+    b.timer = setTimeout(() => { log('call', b.job.type, b.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
+    this.worker.postMessage(b.job);
+  }
+  close() {
+    this.closing = true;
+    return new Promise((res) => {
+      const finish = () => { this.worker.postMessage({ type: 'close' }); this._closed = () => { this.worker.terminate(); res(); }; setTimeout(res, 15000); };
+      const wait = () => (this.busy ? setTimeout(wait, 100) : finish());
+      wait();
+    });
+  }
+}
+
+// ---- the triggers (ScriptApp stand-in): run here at their times, one at a time through the queue
+class Scheduler {
+  constructor(script, file, onFail, now) { this.script = script; this.file = file; this.onFail = onFail; this.state = readJson(file, {}); this.running = new Set(); this.now = now || Date.now; }
+  save() { try { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.state)); fs.renameSync(this.file + '.tmp', this.file); } catch (e) { log('scheduler state not saved:', errText(e)); } }
+  tick() {
+    const now = this.now(), day = formatDate(new Date(now), 'Asia/Seoul', 'yyyy-MM-dd'), hm = formatDate(new Date(now), 'Asia/Seoul', 'HH:mm');
+    const mins = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
+    for (const t of this.script.triggers || []) {
+      if (this.running.has(t.uid)) continue;
+      const st = this.state[t.uid] = this.state[t.uid] || {};
+      let due = false;
+      if (t.kind === 'minutes') {
+        if (!st.last) { st.last = now; this.save(); }   // first seen: the first run one period from now
+        due = now - st.last >= t.every * 60000;
+      } else if (t.kind === 'daily') {
+        const at = t.hour * 60 + t.minute;
+        if (!st.day) { st.day = mins >= at ? day : ''; this.save(); }   // first seen after today's time: from tomorrow
+        due = mins >= at && st.day !== day;
+      }
+      if (!due) continue;
+      if (t.kind === 'daily') st.day = day; else st.last = now;
+      this.save();
+      this.running.add(t.uid);
+      const t0 = Date.now();
+      this.script.call({ type: 'trigger', fn: t.fn, uid: t.uid }).then((m) => {
+        this.running.delete(t.uid);
+        log('trigger', t.fn, m.err ? 'FAILED: ' + m.err : 'ok', Date.now() - t0, 'ms');
+        if (m.err) this.onFail(t.fn, m.err);
+      });
+    }
+    // forget the state of triggers that are gone
+    const live = new Set((this.script.triggers || []).map(t => t.uid));
+    let gone = false;
+    for (const k of Object.keys(this.state)) if (!live.has(k)) { delete this.state[k]; gone = true; }
+    if (gone) this.save();
+  }
+}
+
+// ---- mail
+class Mailer {
+  constructor(cfg) { this.cfg = cfg; this.q = []; this.busy = false; this.sent = 0; this.failed = 0; }
+  send(m) {
+    const s = this.cfg.smtp;
+    if (!s || !s.user || !s.pass) { log('mail not sent (no smtp in the config):', m.subject.slice(0, 80)); return; }
+    this.q.push(Object.assign({ tries: 0 }, m));
+    this.pump();
+  }
+  pump() {
+    if (this.busy || !this.q.length) return;
+    this.busy = true;
+    const m = this.q.shift(), s = this.cfg.smtp;
+    sendMail({ user: s.user, pass: s.pass, from: s.user, to: m.to || this.cfg.ownerEmail, subject: m.subject, text: m.body })
+      .then(() => { this.sent++; log('mail sent:', m.subject.slice(0, 80)); })
+      .catch((e) => {
+        this.failed++;
+        log('mail failed:', errText(e));
+        if (++m.tries < 3) setTimeout(() => { this.q.push(m); this.pump(); }, 60000 * m.tries);
+      })
+      .finally(() => { this.busy = false; this.pump(); });
+  }
+}
+
+// ---- HTTP
+const GSR_POLYFILL = '<script>(function(){var api=location.pathname.replace(/\\/exec$/,"")+"/gsr";' +
+  'function runner(ok,fail){var o={withSuccessHandler:function(f){return runner(f,fail)},withFailureHandler:function(f){return runner(ok,f)},withUserObject:function(){return p}};' +
+  'var p=new Proxy(o,{get:function(t,k){if(k in t)return t[k];return function(){var a=[].slice.call(arguments);' +
+  'fetch(api,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({fn:String(k),args:a})})' +
+  '.then(function(r){return r.json()}).then(function(j){if(j.ok){ok&&ok(j.r)}else{fail&&fail(new Error(j.err))}},function(e){fail&&fail(e)})}}});return p}' +
+  'window.google={script:{run:runner(null,null),url:{getLocation:function(cb){var q={},qs={};new URLSearchParams(location.search).forEach(function(v,k){q[k]=v;(qs[k]=qs[k]||[]).push(v)});cb({parameter:q,parameters:qs,hash:location.hash.slice(1)})}},host:{close:function(){},setHeight:function(){}}}}})();</script>';
+
+function pageHtml(o) {
+  const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+  const head = '<meta charset="utf-8">' + (o.title ? '<title>' + esc(o.title) + '</title>' : '') +
+    (o.metas || []).map(([n, c]) => '<meta name="' + esc(n) + '" content="' + esc(c) + '">').join('') + GSR_POLYFILL;
+  const html = String(o.html || '');
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + head);
+  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, m => m + '<head>' + head + '</head>');
+  return '<!DOCTYPE html><html><head>' + head + '</head><body>' + html.replace(/^<!DOCTYPE html>/i, '') + '</body></html>';
+}
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' };
+function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
+  res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store' }, CORS, extra));
+  res.end(body);
+}
+function readBody(req, max) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let n = 0;
+    req.on('data', c => { n += c.length; if (n > max) { reject(Object.assign(new Error('too large'), { code: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+export async function main() {
+  const cfg = readJson(CFG.config, {});
+  if (E.CHWISIK_API_TEST_CFG) Object.assign(cfg, JSON.parse(E.CHWISIK_API_TEST_CFG));
+  let mode = 'proxy';
+  try { mode = fs.readFileSync(path.join(CFG.data, 'mode'), 'utf8').trim() === 'local' ? 'local' : 'proxy'; } catch (e) { /* proxy */ }
+  const t0 = Date.now();
+  const mailer = new Mailer(cfg);
+  let script = null, sched = null;
+  if (mode === 'local') {
+    script = new Script(cfg);
+    script.onMail = (m) => mailer.send(m);
+    sched = new Scheduler(script, path.join(CFG.data, 'sched.json'), (fn, err) => mailer.send({
+      to: cfg.ownerEmail, subject: '[직원 취식 목록] 자동 실행 실패: ' + fn,
+      body: fn + ' 자동 실행이 실패했어요 (' + formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm') + ').\n\n' + err +
+        '\n\n취식 앱 더보기 > 관리 에서 다시 가져오기를 할 수 있어요.'
+    }));
+    if (!cfg.noTriggers) {   // noTriggers: a rehearsal on the PC (tools/vm_move.py rehearse) must not log in to BGF
+      setInterval(() => sched.tick(), 20000).unref();
+      setTimeout(() => sched.tick(), 3000).unref();
+    }
+  }
+  const stats = { calls: 0, errors: 0, proxied: 0, slow: 0 };
+  const buckets = new Map();
+  setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (now - b.at > 60000) buckets.delete(k); }, 60000).unref();
+  const allow = (ip) => {
+    const now = Date.now(); let b = buckets.get(ip);
+    if (!b) { b = { n: CFG.rateBurst, at: now }; buckets.set(ip, b); }
+    b.n = Math.min(CFG.rateBurst, b.n + (now - b.at) / 1000 * CFG.ratePerSec); b.at = now;
+    if (b.n < 1) return false;
+    b.n -= 1; return true;
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    let url;
+    try { url = new URL(req.url, 'http://x'); } catch (e) { send(res, 400, '{"ok":false,"err":"bad request"}'); return; }
+    const p = url.pathname.replace(/\/+$/, '') || '/';
+    try {
+      if (req.method === 'OPTIONS') { send(res, 204, ''); return; }
+      if (p === '/api/ping') { send(res, 200, JSON.stringify({ ok: true, mode, now: Date.now() })); return; }
+      if (!allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }
+      if (p === '/api/stats' && req.method === 'GET') {
+        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { sent: mailer.sent, failed: mailer.failed } }));
+        return;
+      }
+      if ((p === '/api' || p === '/exec') && req.method === 'POST') {
+        const body = await readBody(req, CFG.bodyMax);
+        stats.calls++;
+        if (mode !== 'local') {
+          stats.proxied++;
+          const r = await request(cfg.upstream, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: Buffer.from(body, 'utf8'), timeoutMs: 330000 });
+          if (r.error || r.code !== 200) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: '서버에 닿지 못했어요. 잠시 후 다시 해 주세요.' })); return; }
+          send(res, 200, r.body);
+          return;
+        }
+        const ts = Date.now();
+        const m = await script.call({ type: 'post', body });
+        if (Date.now() - ts > 5000) stats.slow++;
+        if (m.err) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: m.err })); return; }
+        send(res, 200, m.text);
+        return;
+      }
+      if (p === '/gsr' && req.method === 'POST') {
+        if (mode !== 'local') { send(res, 200, JSON.stringify({ ok: false, err: '잠시 후 다시 해 주세요.' })); return; }
+        let j = {};
+        try { j = JSON.parse(await readBody(req, CFG.bodyMax)); } catch (e) { send(res, 400, '{"ok":false,"err":"bad request"}'); return; }
+        const m = await script.call({ type: 'gsr', fn: String(j.fn || ''), args: Array.isArray(j.args) ? j.args : [] });
+        send(res, 200, JSON.stringify(m.err ? { ok: false, err: m.err } : { ok: true, r: m.r }));
+        return;
+      }
+      if (p === '/exec' && req.method === 'GET') {
+        if (mode !== 'local') { send(res, 302, '', 'text/plain', { Location: cfg.upstream + url.search }); return; }
+        const params = {};
+        url.searchParams.forEach((v, k) => { if (!(k in params)) params[k] = v; });
+        const m = await script.call({ type: 'get', params, query: url.search.slice(1) });
+        if (m.err) { send(res, 500, '<!DOCTYPE html><meta charset="utf-8"><p>오류: ' + m.err.replace(/</g, '&lt;') + '</p>', 'text/html; charset=utf-8'); return; }
+        if (m.html !== undefined) { send(res, 200, pageHtml(m), 'text/html; charset=utf-8', { 'X-Frame-Options': 'SAMEORIGIN' }); return; }
+        send(res, 200, m.text, (m.mime || 'text/plain') + '; charset=utf-8');
+        return;
+      }
+      if (p === '/' && req.method === 'GET') { send(res, 302, '', 'text/plain', { Location: STAFF_URL }); return; }
+      send(res, 404, JSON.stringify({ ok: false, err: 'not found' }));
+    } catch (e) {
+      stats.errors++;
+      log('request failed', req.method, p, errText(e));
+      if (!res.headersSent) send(res, e && e.code === 413 ? 413 : 500, JSON.stringify({ ok: false, err: '서버 오류예요. 다시 해 주세요.' }));
+    }
+  });
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 70000;
+  server.requestTimeout = 400000;
+  await new Promise(r => server.listen(CFG.port, CFG.host, r));
+  log('chwisik-api listening on', CFG.host + ':' + CFG.port, 'mode', mode, 'data', CFG.data);
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    log('stopping');
+    server.close();
+    if (script) await script.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  return { server, script, mailer, sched, mode };
+}
+
+export { Script, Scheduler, Mailer, request, pageHtml };
+
+// command line: one execution as the owner, the service stopped (it holds the data files)
+async function runOnce(expr) {
+  const cfg = readJson(CFG.config, {});
+  const { createGasEnv } = await import('./gas-env.mjs');
+  const fetched = await import('node:child_process');
+  const env = createGasEnv({
+    dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir),
+    cfg: { ownerEmail: cfg.ownerEmail || '', execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },
+    hooks: {
+      fetch: (req) => {   // synchronous, through curl (the command line only)
+        const args = ['-sS', '-m', '30', '-X', req.method, '-D', '-', '-o', '-'];
+        for (const [k, v] of Object.entries(req.headers || {})) args.push('-H', k + ': ' + v);
+        if (req.body) args.push('--data-binary', '@-');
+        if (req.follow) args.push('-L');
+        args.push(req.url);
+        const out = fetched.spawnSync('curl', args, { input: req.body ? Buffer.from(req.body, 'base64') : undefined, maxBuffer: 64 << 20 });
+        if (out.status !== 0) return { error: String(out.stderr || 'curl failed').slice(0, 200) };
+        const buf = out.stdout; let i = 0, code = 0, headers = {};
+        for (;;) {   // the last header block wins (redirects, 100 Continue)
+          const end = buf.indexOf('\r\n\r\n', i);
+          if (end < 0 || !/^HTTP\//.test(buf.toString('latin1', i, i + 5))) break;
+          const lines = buf.toString('latin1', i, end).split('\r\n');
+          code = Number(lines[0].split(' ')[1]); headers = {};
+          for (const l of lines.slice(1)) { const c = l.indexOf(':'); if (c > 0) { const k = l.slice(0, c).toLowerCase(), v = l.slice(c + 1).trim(); if (k === 'set-cookie') (headers[k] = headers[k] || []).push(v); else headers[k] = v; } }
+          i = end + 4;
+        }
+        return { code, headers, body: buf.subarray(i).toString('base64') };
+      },
+      mail: (m) => console.error('(mail not sent from the command line)', m.subject)
+    }
+  });
+  try {
+    const r = env.run(expr, { admin: true });
+    console.log(JSON.stringify(r === undefined ? null : r, null, 1));
+  } finally { env.close(); }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  if (process.argv[2] === 'run') runOnce(process.argv[3] || 'null').catch(e => { console.error(errText(e)); process.exit(1); });
+  else main().catch(e => { console.error(e); process.exit(1); });
+}

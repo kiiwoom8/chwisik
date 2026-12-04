@@ -633,7 +633,43 @@ owner's Oracle VM in Tokyo, where kiiwoom8/z and kiiwoom8/v's API already run. P
   `vmDump` (every Script Property + every sheet: values, display values, number formats, formulas), `vmMove(url)`
   (`MOVED_TO`: Apps Script forwards every call, triggers deleted, spreadsheet renamed as the archive; `''` = back),
   `vmLoad` (rollback: the VM's data written back), `vmState`.
-- Status: step 1 of the move (switches live, unused). The rest of this section follows with the VM host.
+  `vmState` also gives the owner's account (`ownerEmail_()`), which the VM's config needs.
+- **The VM server** (`vm/`, Node 18 standard library only): `chwisik-api.mjs` listens on 127.0.0.1:8793; Caddy
+  (`vm/Caddyfile.chwisik` → `/etc/caddy/sites/chwisik.caddy`) gives it `https://chwisik-132-145-120-208.sslip.io`.
+  The same `Code.gs` + `Oct2026.gs` run unchanged in a `node:vm` context (`gas-env.mjs`), inside one worker thread
+  (`script-worker.mjs`) that takes one call at a time, like the script lock. Every call re-runs the server files first,
+  so globals start fresh as in a new Apps Script execution.
+  - Routes: `POST /api` = `doPost` (the app's JSON API, same body and answer); `GET /exec` = `doGet` (the `?stay=1` page,
+    the 허용 mail links, the Move page) with a `google.script.run` stand-in that posts to `POST /gsr` (public functions
+    only, not `doGet`/`doPost`/triggers/`setup`); `GET /api/ping`, `GET /api/stats`; `GET /` → the staff page. CORS `*`.
+  - Modes (`/var/lib/chwisik-api/mode`, read at start): `proxy` forwards every POST to Apps Script (`upstream`) and
+    redirects `GET /exec` there, so clients can point at the VM before the data moves; `local` serves from the stores.
+  - Stand-ins: Script Properties and every spreadsheet are two durable stores (`store.mjs`, from kiiwoom8/z: a Map + an
+    fsynced JSONL log + a snapshot; fsynced before each answer). A row is one key `c|<doc>|<sheet>|<row>`. Number formats
+    are per column (every `setNumberFormat` in `Code.gs` covers whole columns); the display text Google showed is kept
+    per cell (`x`) where it differs from what the VM renders, so `getDisplayValues` answers what Google answered.
+    Strings written by the code stay strings (Google would parse `2026-12-04` into a date in an automatic column); the
+    code reads display values, so the app sees the same text. `월별 합계` sheets keep only their title and formula
+    (Google computed the QUERY; nothing reads it).
+  - `UrlFetchApp` is synchronous as `Code.gs` expects: the worker hands the request to the main thread and waits
+    (`Atomics.wait`); only `store.bgfretail.com` and `oauth2.googleapis.com` (sign-in) are allowed.
+  - Triggers the code makes (`ScriptApp`) are kept in the docs store and run by the host: `nightly` 00:01 KST,
+    `liveTick` every 5 min, through the same queue. A failed run mails the owner.
+  - `MailApp` → `smtp.mjs` (Gmail, smtp.gmail.com:465, an app password in the config); without one the mail is logged
+    as not sent (the 허용 links can still be opened from 접근 계정).
+  - Files on the VM: `/opt/chwisik-api` (program, `server/*.gs`, `app/*.html`), `/etc/chwisik-api/config.json`
+    (`ownerEmail`, `apiUrl`, `execUrl`, `upstream`, `smtp`; root:chwisik-api 640), data in `/var/lib/chwisik-api`
+    (`props/`, `docs/`, `mode`, `sched.json`; 700). Service `chwisik-api` (`vm/chwisik-api.service`, user chwisik-api,
+    TZ Asia/Seoul, 320 MB at most). `vm/setup.sh` makes the user and folders.
+  - One execution by hand (service stopped): `sudo -u chwisik-api node /opt/chwisik-api/chwisik-api.mjs run '<expr>'`.
+- **Tools**: `tools/deploy_vm.sh` installs from the committed files (`--ci`: the program files only, through the CI's
+  deploy key, whose forced command is `vm/ci-install`); `tools/vm_move.py` `status` / `rehearse` (a copy loaded on the
+  PC and compared, changes nothing) / `move` / `rollback` / `time`. The move compares, as the owner, `getInit` and
+  `getMonth` of every month for every store on both servers before Apps Script starts forwarding. Copies (with the
+  전산 passwords) stay in `~/.config/chwisik/move-*` on the PC, never in git.
+- Tests: `node vm/test.mjs` (formats, a dump loaded and checked cell by cell, the server as a child process with a fake
+  BGF over HTTP, the trigger schedule, proxy mode).
+- Status: step 2 (the VM server written and tested offline, not serving yet).
 
 ## Known limits / gotchas
 

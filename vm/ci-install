@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The forced command of the CI's deploy key (user chwisikdeploy; vm/setup.sh installs this as
+# /usr/local/bin/chwisik-ci-install). stdin: a gzip tar of chwisik's program files as tools/deploy_vm.sh stages them
+# (.github/workflows/deploy.yml). Only the files named below are taken, regular files only; each replaces the installed
+# one when different (write beside, then rename); the service restarts when one changed (about a second; open pages
+# retry), then /api/ping must answer. It can change nothing else: chwisikdeploy owns /opt/chwisik-api and may run only
+# that restart as root. The data and its mode (/var/lib/chwisik-api) are never touched.
+set -euo pipefail
+umask 022
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+head -c 50000000 | tar -xzf - -C "$T" --no-same-owner --no-same-permissions || { echo "chwisik-ci-install: not a gzip tar" >&2; exit 1; }
+if [ -n "$(find "$T" -type l -print -quit)" ]; then echo "chwisik-ci-install: links are not taken" >&2; exit 1; fi
+chg=0
+for f in chwisik-api.mjs script-worker.mjs gas-env.mjs store.mjs load.mjs smtp.mjs server/Code.gs server/Oct2026.gs app/Index.html app/Move.html; do
+  [ -f "$T/$f" ] || continue
+  cmp -s "$T/$f" "/opt/chwisik-api/$f" || { install -m 644 "$T/$f" "/opt/chwisik-api/$f.new"; mv -f "/opt/chwisik-api/$f.new" "/opt/chwisik-api/$f"; chg=1; }
+done
+[ $chg = 1 ] && sudo -n /usr/bin/systemctl restart chwisik-api
+for i in $(seq 1 20); do
+  if curl -fsS http://127.0.0.1:8793/api/ping; then echo; exit 0; fi
+  sleep 1
+done
+echo "chwisik-ci-install: chwisik-api does not answer" >&2
+exit 1

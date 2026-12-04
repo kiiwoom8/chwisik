@@ -193,6 +193,14 @@ Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mam
 - `build.mjs` — `apps-script/Index.html` → `www/page.html` (generated, git-ignored).
 - `capacitor.config.json` — app id `com.kiiwoom8.chwisik`, name 취식, `webDir: www`. `package.json` / `package-lock.json` — Capacitor 7. `android/` is generated in CI (git-ignored).
 
+## vm/ (the server on the Oracle VM) and tools/
+
+- `vm/chwisik-api.mjs`: the HTTP host (routes, proxy / local mode, `Script` = the worker and its queue + the fetch bridge, `Scheduler` = the triggers, `Mailer`, `run '<expr>'` on the command line).
+- `vm/script-worker.mjs`: the worker thread: one call at a time (`post`, `get`, `gsr`, `trigger`, `admin`), synchronous `UrlFetchApp` (`Atomics.wait`).
+- `vm/gas-env.mjs`: the Apps Script stand-ins (`createGasEnv`, `Sheet`, `Doc`, `formatDate`, `formatCell`, `TtlCache`). `vm/store.mjs`: the durable store (from kiiwoom8/z). `vm/smtp.mjs`: Gmail mail.
+- `vm/load.mjs`: a dump into the stores (`load`, `check`, `columnFormats`, `toStored`). `vm/test.mjs`: the offline tests.
+- `vm/setup.sh`, `vm/ci-install`, `vm/chwisik-api.service`, `vm/Caddyfile.chwisik`: the install. `tools/deploy_vm.sh`: deploy. `tools/vm_move.py`: move / rollback / rehearse / time.
+
 ## tests/
 
 - `mock.js` — loads `Code.gs` + `Oct2026.gs` into a Node `vm` with in-memory SpreadsheetApp (several files: `SpreadsheetApp.create` / `openById` for backups), PropertiesService, CacheService, LockService, ScriptApp, Utilities and a fake BGF behind `UrlFetchApp`. `exec(src)` = one Apps Script execution (resets the per-execution globals).
