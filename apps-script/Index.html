@@ -124,6 +124,27 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.01em; flex
 .mi:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .badge { flex: none; font-family: var(--font-num); min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--ov3); color: #fff; font-size: 11.5px; font-weight: 600; line-height: 20px; text-align: center; }
 #accSheet { z-index: 32; }
+/* 관리 (owner only): same card / row look as 접근 계정 */
+#admSheet { z-index: 32; }
+#admBody { display: grid; gap: 16px; }
+.admsec h3 { margin: 0 2px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.admbox { display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--paper); }
+.admbox > *, .admitem > *, .admrow > * { min-width: 0; }
+.admitem { display: grid; gap: 8px; }
+.admitem + .admitem, .admlist .admrow + .admrow { border-top: 1px solid var(--rule); padding-top: 10px; }
+.admrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.admlist { display: grid; gap: 10px; }
+.admt { font-size: 14.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.adms { margin-top: 2px; font-size: 12px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.adms.bad, .admout.bad { color: var(--void); }
+.admbtns, .admdates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.admbox .sbtn { white-space: normal; padding: 6px 10px; line-height: 1.25; }
+.admfld { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.admfld select, .admfld input, .admpw select, .admpw input { width: 100%; max-width: 100%; min-width: 0; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--rule); background: var(--sheet); font-size: 16px; color: var(--ink); }
+.admpw { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.admout { font-size: 13px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; color: var(--ink); }
+.admlog { display: grid; gap: 4px; font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.sbtn.busy { opacity: .6; }
 .acchead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .xbtn { flex: none; width: 36px; height: 36px; margin: -8px -8px -8px 0; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
 .xbtn svg { width: 20px; height: 20px; }
@@ -481,6 +502,7 @@ body.gated { overflow: hidden; }
     <div class="msep" id="accSep" role="separator" hidden></div>
     <button type="button" class="mi vmi" role="menuitemcheckbox" aria-checked="false" id="viewItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg><span><b>이름 기준으로 보기</b><small id="viewSub">끄면 Google 계정 기준 · 모두 보여요</small></span></span><span class="sw" aria-hidden="true"><i></i></span></button>
     <button type="button" class="mi" role="menuitem" id="accItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5-4-1.2-7-5.1-7-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg><span><b>접근 계정</b><small>Google 계정 허용 · 끊기</small></span></span><span class="badge" id="c-acc" hidden></span></button>
+    <button type="button" class="mi" role="menuitem" id="admItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.6M12 18.4V21M3 12h2.6M18.4 12H21M5.6 5.6l1.9 1.9M16.5 16.5l1.9 1.9M18.4 5.6l-1.9 1.9M7.5 16.5l-1.9 1.9"/></svg><span><b>관리</b><small>전산 · 가져오기 · 백업 · 비밀번호</small></span></span></button>
   </div>
   </div>
   <input class="search" id="q" type="search" placeholder="상품명 검색" autocomplete="off">
@@ -566,6 +588,55 @@ body.gated { overflow: hidden; }
       <button type="submit" class="primary" id="accAddBtn">허용</button>
     </form>
     <div id="accList" aria-live="polite"></div>
+  </div>
+</div>
+
+<div class="sheet" id="admSheet" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="admTitle">
+    <div class="acchead"><h2 id="admTitle">관리</h2><button type="button" class="xbtn" id="admX" aria-label="닫기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p>스프레드시트 메뉴 [취식 관리]에서 하던 일이에요. 사장님 Google 계정으로 들어온 폰에서만 보여요. <span id="admHost"></span></p>
+    <div class="accfail" id="admFail" hidden></div>
+    <div id="admBody" hidden>
+      <section class="admsec"><h3>전산 연결</h3><div class="admbox" id="admStores"></div></section>
+      <section class="admsec"><h3>가져오기</h3><div class="admbox">
+        <label class="admfld">점포<select id="admImpStore"></select></label>
+        <div class="admbtns"><button type="button" class="sbtn" id="admToday">오늘 지금 가져오기</button><button type="button" class="sbtn" id="admYest">어제 다시 가져오기</button></div>
+        <div class="admdates"><label class="admfld">시작일<input type="date" id="admFrom"></label><label class="admfld">끝나는 날<input type="date" id="admTo"></label></div>
+        <button type="button" class="sbtn" id="admRange">기간 가져오기</button>
+        <button type="button" class="sbtn" id="admJeo">저회전 지난 날짜 모두</button>
+        <div class="admout" id="admImpOut" hidden aria-live="polite"></div>
+      </div></section>
+      <section class="admsec"><h3>실시간 가져오기</h3><div class="admbox"><div class="admrow"><div><div class="admt">오늘 폐기 자동 가져오기</div><div class="adms" id="admLiveSub"></div></div><button type="button" class="sw" id="admLive" role="switch" aria-checked="false" aria-label="실시간 가져오기"><i></i></button></div></div></section>
+      <section class="admsec"><h3>월 마감 다시 하기</h3><div class="admbox">
+        <div class="adms">지난 달 합계를 지금 폐기목록 숫자로 다시 적어요.</div>
+        <div class="admdates"><label class="admfld">점포<select id="admCloseStore"></select></label><label class="admfld">달<select id="admCloseMonth"></select></label></div>
+        <button type="button" class="sbtn" id="admClose">다시 하기</button>
+        <div class="admout" id="admCloseOut" hidden aria-live="polite"></div>
+      </div></section>
+      <section class="admsec"><h3>백업</h3><div class="admbox">
+        <button type="button" class="sbtn" id="admBak">지금 백업하기</button>
+        <div class="admout" id="admBakOut" hidden aria-live="polite"></div>
+        <div class="admlist" id="admBakList"></div>
+      </div></section>
+      <section class="admsec"><h3>비밀번호</h3><div class="admbox">
+        <div><div class="admt">개발자 비밀번호</div><div class="adms" id="admDevSub"></div></div>
+        <form class="admpw" id="admDevForm" novalidate><input type="password" id="admDevPw" autocomplete="off" maxlength="30" placeholder="새 비밀번호 (4자 이상)" aria-label="새 개발자 비밀번호"><button type="submit" class="sbtn go" id="admDevSet">바꾸기</button></form>
+        <button type="button" class="sbtn cut" id="admDevDel">없애기</button>
+        <div class="admt">직원 비밀번호 지우기</div>
+        <div class="admpw"><select id="admPwMember" aria-label="직원"></select><button type="button" class="sbtn cut" id="admPwClear">지우기</button></div>
+        <div class="admout" id="admPwOut" hidden aria-live="polite"></div>
+      </div></section>
+      <section class="admsec"><h3>엑셀로 받기</h3><div class="admbox">
+        <div class="adms">모든 시트의 지금 내용을 엑셀 파일로 받아요. (월별 합계는 빼요)</div>
+        <button type="button" class="sbtn" id="admXlsx">받기</button>
+        <div class="admout" id="admXlsxOut" hidden aria-live="polite"></div>
+      </div></section>
+      <section class="admsec"><h3>모든 폰 다시 로그인</h3><div class="admbox">
+        <div class="adms">모든 폰이 Google 계정으로 다시 들어와야 해요. 허용된 계정은 그대로예요.</div>
+        <button type="button" class="sbtn cut" id="admRevoke">하기</button>
+      </div></section>
+      <section class="admsec"><h3>가져오기 기록</h3><div class="admbox"><div class="admlog" id="admLog"></div></div></section>
+    </div>
   </div>
 </div>
 
@@ -1159,7 +1230,7 @@ body.gated { overflow: hidden; }
       if (r[8] === "폐기" && r[12]) { t.appendChild(document.createTextNode(" · ")); t.appendChild(mk("span", "offtag", "근무 외")); }
       info.appendChild(t);
     }
-    var others = !!(r[9] && r[9] !== S.me);   // 다른 직원이 등록한 줄은 바꾸거나 지울 수 없음
+    var others = !!(r[9] && r[9] !== S.me && !S.admin);   // 다른 직원이 등록한 줄은 바꾸거나 지울 수 없음 (사장님 계정은 가능)
     // 버튼: [취식] [폐기], 관리자 · 매니저는 [취식] [원가] [폐기] (저회전 탭도 같음, 등록하면 그 탭으로 감).
     // 취식 / 원가 / 폐기 탭: 다른 구분 버튼은 왼쪽, 오른쪽은 [취소] (이 탭의 등록을 지움)
     var tabType = S.view === "eat" ? T_EAT : S.view === "void" ? T_VOID : S.view === "cost" ? T_COST : "";
@@ -1357,9 +1428,9 @@ body.gated { overflow: hidden; }
   /** One shift's row on day d. A shift that started the day before (cont) shows only its part on d, from 00:00;
    *  a shift that runs past midnight shows only its part up to 24:00 when the rest has its own row on the next day. */
   function shiftEl(s, nowM, d) {
-    var name = s[3], mine = name === S.me, cont = d !== s[2], sp = span(s, nowM);
+    var name = s[3], own = name === S.me, mine = own || !!S.admin, cont = d !== s[2], sp = span(s, nowM);
     var day0 = toMin(d, "00:00"), nd = addDays(d, 1);
-    var el = mk(mine ? "button" : "div", "srow" + (mine ? " me" : "") + (pendingShift(s) ? " pending" : ""));
+    var el = mk(mine ? "button" : "div", "srow" + (own ? " me" : "") + (pendingShift(s) ? " pending" : ""));
     if (mine) { el.type = "button"; el.addEventListener("click", function () { openEditor(s); }); el.setAttribute("aria-label", s[2] + " " + s[4] + " 근무 기록 고치기"); }
     var left = mk("div");
     left.appendChild(mk("div", "who", name));
@@ -1709,7 +1780,7 @@ body.gated { overflow: hidden; }
   /* ---------- 취식 / 폐기 ---------- */
   function tap(r, type) {
     if (!memberOf(S.me)) { openPicker(); return; }
-    if (r[9] && r[9] !== S.me) { snack(shortOf(r[9]) + " 님이 등록한 항목이라 바꿀 수 없어요."); return; }
+    if (r[9] && r[9] !== S.me && !S.admin) { snack(shortOf(r[9]) + " 님이 등록한 항목이라 바꿀 수 없어요."); return; }
     var next = r[8] === type ? "" : type;
     // 오늘 상품은 근무 시간 경고 없이 바로 폐기 (출근일지가 아직 덜 적혔을 수 있음). 지난 날만 확인.
     if (next === "폐기" && String(r[2]).slice(0, 10) !== todayStr() && !workedAt(S.me, r[2], GRACE_MIN)) {
@@ -1730,7 +1801,7 @@ body.gated { overflow: hidden; }
     apply(r, next, null, note);
     send(r, next, prev, null, note);
     var moved = !r[13] ? "" : next ? " · " + next + " 탭으로 옮겼어요" : prev.type ? " · 저회전 탭으로 돌아갔어요" : "";
-    snack((next ? next + ": " : "취소: ") + r[3] + moved, function () {
+    snack((next ? next + ": " : "취소: ") + r[3] + moved, prev.member && prev.member !== S.me ? null : function () {   // the owner's change of someone else's tag can't be undone from here
       var cur = { type: r[8], member: r[9], who: r[10], note: r[12] };
       apply(r, prev.type, prev);
       send(r, prev.type, cur, prev.member, prev.note);
@@ -1793,10 +1864,11 @@ body.gated { overflow: hidden; }
     if (!m) { openPicker(); return; }
     ED = s;
     preset = preset || {};
+    var who = s ? s[3] : S.me;   // the owner's account edits another worker's row: it keeps that worker
     var usual = S.usual[S.me] || S.usual["*"] || null;
     var useUsual = !s && !preset.start && usual;
     $("sfTitle").textContent = s ? "근무 기록 고치기" : "근무 직접 입력";
-    $("sfWho").textContent = m.full + " 님의 기록" + (useUsual ? " · 자주 하던 출근 시간으로 채웠어요" : !s && preset.usual ? " · 자주 하던 근무 시간에 맞췄어요" : "");
+    $("sfWho").textContent = who + " 님의 기록" + (useUsual ? " · 자주 하던 출근 시간으로 채웠어요" : !s && preset.usual ? " · 자주 하던 근무 시간에 맞췄어요" : "");
     $("sfDate").value = s ? s[2] : preset.date || (S.month && S.month < curMonth() ? S.month + "-01" : todayStr());
     $("sfDate").max = todayStr();
     $("sfStart").value = s ? s[4] : preset.start || (usual ? usual[0] : "");
@@ -1857,7 +1929,7 @@ body.gated { overflow: hidden; }
     var memo = $("sfMemo").value, typed = { date: d, start: a, end: b, memo: memo };
     var month = d.slice(0, 7), key = ED ? ED[1] : "", i = key ? shiftAt(key) : -1, old = i >= 0 ? S.shifts[i] : null;
     // shown at once, with the times the server will round to (30-min slots)
-    var row = [old ? old[0] : 0, key || "tmp:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), d, S.me, slotHm(a, false), b ? slotHm(b, true) : "", memo];
+    var who = ED ? ED[3] : S.me, row = [old ? old[0] : 0, key || "tmp:" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), d, who, slotHm(a, false), b ? slotHm(b, true) : "", memo];
     var shown = month === S.month || (old && d === old[2]);
     if (old) { if (shown) S.shifts[i] = row; else S.shifts.splice(i, 1); }
     else if (shown) S.shifts.push(row);
@@ -1866,7 +1938,7 @@ body.gated { overflow: hidden; }
     closeEditor();
     render();
     snack(month !== S.month ? month.replace("-", "년 ") + "월 기록으로 저장했어요." : "저장했어요.");
-    shiftCall("saveShift", [key, d, S.me, a, b, memo, S.month], row[1], function (res) {
+    shiftCall("saveShift", [key, d, who, a, b, memo, S.month], row[1], function (res) {
       var msg = "";
       ((res && res.trimmed) || []).forEach(function (x) { msg += " · " + x[0] + " 퇴근 " + x[1] + "로 맞춤"; });
       ((res && res.closed) || []).forEach(function (x) { msg += " · " + x[0] + " " + x[1] + " 자동 퇴근"; });
@@ -1888,7 +1960,7 @@ body.gated { overflow: hidden; }
     confirmBox("이 기록을 지울까요?", dayLabel(s[2]) + " " + s[4] + " – " + (s[5] || "") + "\n지우면 되돌릴 수 없어요.", "지우기", true, function () {
       var key = s[1], i = shiftAt(key), gone = i >= 0 ? S.shifts.splice(i, 1)[0] : null;
       closeEditor(); render(); snack("지웠어요.");
-      shiftCall("deleteShift", [key, S.me, S.month], key, null, function (err) {
+      shiftCall("deleteShift", [key, s[3], S.month], key, null, function (err) {
         if (gone && shiftAt(key) < 0) S.shifts.splice(Math.min(i, S.shifts.length), 0, gone);
         snack("지우지 못했어요: " + errMsg(err));
       });
@@ -1922,13 +1994,13 @@ body.gated { overflow: hidden; }
   function setAdmin(a) {
     S.admin = a || null;
     var on = !!S.admin, w = on ? S.admin.wait || 0 : 0, byName = on && S.admin.view === "name";
-    $("accItem").hidden = !on; $("accSep").hidden = !on; $("viewItem").hidden = !on;
+    $("accItem").hidden = !on; $("admItem").hidden = !on; $("accSep").hidden = !on; $("viewItem").hidden = !on;
     $("viewItem").setAttribute("aria-checked", byName ? "true" : "false");
     $("viewSub").textContent = byName ? "고른 이름의 등급대로 보여요" : "끄면 Google 계정 기준 · 모두 보여요";
     $("c-acc").hidden = !w; $("c-acc").textContent = w ? String(w) : "";
     $("accItem").setAttribute("aria-label", "접근 계정" + (w ? ", 허용 기다림 " + w + "개" : ""));
     $("moreDot").hidden = !w;
-    if (!on) { ACC = null; accEd = ""; accEnd = null; $("accSheet").hidden = true; }
+    if (!on) { ACC = null; accEd = ""; accEnd = null; $("accSheet").hidden = true; ADM = null; admSeq++; $("admSheet").hidden = true; }
   }
   /* 보기 기준 (owner only, 2026-12-03): 이름 기준 = the picked name decides what this account sees, as on that person's
      phone (a 직원: their own 취식 / 원가 and 월별 합계 only); off = the Google account, which sees everything. Kept on the
@@ -2252,6 +2324,267 @@ body.gated { overflow: hidden; }
     setAcc(v, "ok", v + " 허용했어요. 그 계정으로 들어오면 바로 들어가져요.");
   });
   document.addEventListener("visibilitychange", function () { if (!document.hidden && S.admin) fetchAcc(); });   // new requests while away
+
+  /* ---------- 관리 (owner only) ----------
+     The spreadsheet's 취식 관리 menu, as a sheet under 더보기 (same rule as 접근 계정: init.admin, and every adminXxx call is
+     refused by the server for any other account). adminInfo fills it when it opens; every button shows a busy state and is
+     disabled while its call runs; results are shown under the button. Nothing here keeps a password: the field is emptied
+     once it is sent. */
+  var ADM = null, admSeq = 0, admPwOpen = "", admPwVal = {}, admPwText = {};
+  var admStores = [], admMonths = [];
+  function admClock(ms) {
+    if (!ms) return "";
+    var d = new Date(ms + 540 * 60000).toISOString();
+    return (d.slice(0, 10) === todayStr() ? "" : +d.slice(5, 7) + "/" + +d.slice(8, 10) + " ") + d.slice(11, 16);
+  }
+  /** One admin call behind a button: disabled and "…" while it runs. ok(result) paints; a refusal shows as a snack or in fail(text). */
+  function admAct(btn, fn, args, ok, fail) {
+    if (!btn || btn.disabled) return null;
+    var t = btn.textContent;
+    function back() { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = t; }
+    btn.disabled = true; btn.classList.add("busy"); btn.textContent = "잠시만요…";
+    return run.apply(null, [fn].concat(args)).then(function (r) { back(); if (ok) ok(r); }, function (e) {
+      back();
+      if (/\[관리자\]/.test(String((e && e.message) || ""))) setAdmin(null);
+      var m = errMsg(e, "하지 못했어요.");
+      if (fail) fail(m); else snack(m);
+    });
+  }
+  function admOut(id, text, bad) { var o = $(id); o.hidden = !text; o.textContent = text || ""; o.classList.toggle("bad", !!bad); }
+  function admOpt(sel, list, first) {   // [[value, label]], keeps the choice
+    var v = sel.value; sel.textContent = "";
+    (first ? [first] : []).concat(list).forEach(function (o) { var op = mk("option", "", o[1]); op.value = o[0]; sel.appendChild(op); });
+    sel.value = v; if (sel.value !== v) sel.selectedIndex = 0;
+  }
+  function admStatus(st) {
+    if (st.wait === "adapter") return ["아직 전산 연결이 준비되지 않았어요", false];
+    if (st.wait === "pw") return ["비밀번호가 아직 없어요", true];
+    if (st.liveErr) return ["오류: " + st.liveErr, true];
+    return ["연결됨" + (st.liveOk ? " · 업데이트 " + admClock(st.liveOk) : ""), false];
+  }
+  function admPaintStores() {
+    var box = $("admStores"); box.textContent = "";
+    admStores.forEach(function (st) {
+      var it = mk("div", "admitem"), row = mk("div", "admrow"), t = mk("div", ""), s = admStatus(st);
+      t.appendChild(mk("div", "admt", st.name));
+      t.appendChild(mk("div", "adms" + (s[1] ? " bad" : ""), s[0]));
+      row.appendChild(t);
+      if (st.wait !== "adapter") row.appendChild(sbtn(admPwOpen === st.id ? "닫기" : "비밀번호 넣기", "", function () { admPwOpen = admPwOpen === st.id ? "" : st.id; admPaintStores(); }));
+      it.appendChild(row);
+      if (admPwOpen === st.id) {
+        var f = mk("form", "admpw"), inp = document.createElement("input"), go = sbtn("저장", "go", function () {});
+        inp.type = "password"; inp.autocomplete = "off"; inp.maxLength = 64; inp.value = admPwVal[st.id] || "";
+        inp.setAttribute("aria-label", st.name + " " + st.system + " 비밀번호"); inp.placeholder = st.system + " 비밀번호";
+        inp.addEventListener("input", function () { admPwVal[st.id] = inp.value; });
+        go.type = "submit"; f.noValidate = true;
+        f.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var pw = inp.value.trim();
+          if (!pw) { inp.focus(); return; }
+          admAct(go, "adminSetBgfPw", [st.id, pw], function (r) {
+            delete admPwVal[st.id]; inp.value = ""; admPwText[st.id] = r;
+            if (r && r.ok) admPwOpen = "";
+            admFetch(true); refresh();
+          }, function (m) { admPwText[st.id] = { ok: false, text: m }; admPaintStores(); });
+        });
+        f.appendChild(inp); f.appendChild(go);
+        it.appendChild(f);
+      }
+      var tx = admPwText[st.id];
+      if (tx) it.appendChild(mk("div", "adms" + (tx.ok ? "" : " bad"), tx.text));
+      box.appendChild(it);
+    });
+  }
+  function admPaintBackups() {
+    var box = $("admBakList"); box.textContent = "";
+    box.hidden = !ADM.backups.length;
+    ADM.backups.forEach(function (b) {
+      var row = mk("div", "admrow"), t = mk("div", "");
+      t.appendChild(mk("div", "admt num", b.when));
+      t.appendChild(mk("div", "adms", b.name));
+      row.appendChild(t);
+      var go = sbtn("되살리기", "cut", function () {
+        confirmBox("백업에서 되살리기", b.when + " 백업으로 모든 시트를 바꿔요. 지금 내용은 먼저 [되살리기 직전] 백업에 남겨요.", "되살리기", true, function () {
+          admAct(go, "adminRestore", [b.slot, null], function (r) {
+            snack("되살렸어요: " + ((r && r.done) || []).join(", "));
+            admFetch(true); MONTHS = {}; refresh();
+          });
+        });
+      });
+      row.appendChild(go);
+      box.appendChild(row);
+    });
+  }
+  function admPaint() {
+    if (!ADM) return;
+    $("admFail").hidden = true; $("admBody").hidden = false;
+    admStores = ADM.stores || [];
+    admPaintStores();
+    var so = admStores.map(function (st) { return [st.id, st.name]; });
+    admOpt($("admImpStore"), so, ["", "모든 점포"]);
+    admOpt($("admCloseStore"), so);
+    var cur = curMonth(), ms = (S.months || []).filter(function (m) { return m < cur; });
+    admOpt($("admCloseMonth"), ms.map(function (m) { return [m, m.slice(0, 4) + "년 " + +m.slice(5, 7) + "월"]; }));
+    $("admClose").disabled = !ms.length;
+    var js = admStores[0];
+    $("admJeo").textContent = "저회전 지난 날짜 모두" + (js ? " (" + js.short + ")" : "");
+    var on = !ADM.liveOff;
+    $("admLive").setAttribute("aria-checked", on ? "true" : "false");
+    $("admLiveSub").textContent = on ? "켜짐 · 5분마다, 링크가 열려 있으면 1분마다 오늘 폐기를 가져와요" : "꺼짐 · 매일 밤 00:01 가져오기만 해요";
+    admPaintBackups();
+    $("admDevSub").textContent = ADM.devPw ? "있어요 · 어느 이름이든 이 비밀번호로 들어가요" : "없어요";
+    $("admDevDel").hidden = !ADM.devPw;
+    admOpt($("admPwMember"), (S.members || []).map(function (m) { return [m.full, m.full]; }));
+    $("admPwClear").disabled = !(S.members || []).length;
+    var lg = $("admLog"); lg.textContent = "";
+    (ADM.log || []).forEach(function (r) { lg.appendChild(mk("div", "", [r[0], r[1], r[2] !== "" ? "전표 " + r[2] : "", r[3] !== "" ? "새 " + r[3] : "", r[4]].filter(String).join(" · "))); });
+    if (!lg.firstChild) lg.appendChild(mk("div", "", "아직 기록이 없어요."));
+    $("admHost").textContent = ADM.host === "vm" ? "서버: 새 서버 (VM)" : "서버: Google Apps Script";
+  }
+  function admFetch(quiet) {
+    var seq = ++admSeq;
+    if (!quiet) { $("admFail").hidden = true; $("admBody").hidden = !ADM; }
+    return run("adminInfo").then(function (r) {
+      if (seq !== admSeq) return;
+      ADM = r; admPaint();
+    }, function (e) {
+      if (seq !== admSeq || quiet) return;
+      if (/\[관리자\]/.test(String((e && e.message) || ""))) { setAdmin(null); snack(errMsg(e)); return; }
+      var f = $("admFail"); f.textContent = ""; f.hidden = false; $("admBody").hidden = !ADM;
+      f.appendChild(mk("span", "", "불러오지 못했어요. " + errMsg(e, "")));
+      f.appendChild(sbtn("다시 시도", "", function () { admFetch(); }));
+    });
+  }
+  function openAdm() {
+    closeMore();
+    $("admSheet").hidden = false;
+    if (ADM) admPaint();
+    admFetch();
+    setTimeout(function () { $("admX").focus({ preventScroll: true }); }, 50);
+  }
+  function closeAdm() { $("admSheet").hidden = true; }
+  $("admItem").addEventListener("click", openAdm);
+  $("admX").addEventListener("click", closeAdm);
+  $("admSheet").addEventListener("click", function (e) { if (e.target === this) closeAdm(); });
+  function admImport(btn, out, kind, store, from, to) {
+    admOut(out, "");
+    return admAct(btn, "adminImport", [kind, store, from || "", to || ""], function (r) { admOut(out, r); admFetch(true); refresh(); }, function (m) { admOut(out, m, true); });
+  }
+  $("admToday").addEventListener("click", function () { admImport(this, "admImpOut", "today", $("admImpStore").value); });
+  $("admYest").addEventListener("click", function () { admImport(this, "admImpOut", "yesterday", $("admImpStore").value); });
+  $("admRange").addEventListener("click", function () {
+    var a = $("admFrom").value, b = $("admTo").value || a;
+    if (!a) { snack("시작일을 골라 주세요."); $("admFrom").focus(); return; }
+    if (b < a) { snack("끝나는 날이 시작일보다 빨라요."); return; }
+    admImport(this, "admImpOut", "range", $("admImpStore").value, a.replace(/-/g, ""), b.replace(/-/g, ""));
+  });
+  $("admJeo").addEventListener("click", function () { admImport(this, "admImpOut", "jeo", ""); });
+  $("admLive").addEventListener("click", function () {
+    if (!ADM) return;
+    var sw = this, on = ADM.liveOff;   // the new state
+    if (sw.disabled) return;
+    sw.disabled = true; sw.setAttribute("aria-checked", on ? "true" : "false");
+    run("adminLive", on).then(function (r) { sw.disabled = false; ADM = r; admPaint(); snack(on ? "실시간 가져오기를 켰어요." : "실시간 가져오기를 껐어요."); }, function (e) {
+      sw.disabled = false; admPaint(); snack(errMsg(e, "바꾸지 못했어요."));
+    });
+  });
+  $("admClose").addEventListener("click", function () {
+    var btn = this, st = $("admCloseStore").value, m = $("admCloseMonth").value, name = $("admCloseStore").selectedOptions[0];
+    if (!st || !m) return;
+    confirmBox("월 마감 다시 하기", (name ? name.textContent + " · " : "") + m + "\n그 달 합계를 지금 폐기목록 숫자로 다시 적어요.", "다시 하기", true, function () {
+      admOut("admCloseOut", "");
+      admAct(btn, "adminReclose", [st, m], function (r) { admOut("admCloseOut", r); MONTHS = {}; }, function (t) { admOut("admCloseOut", t, true); });
+    });
+  });
+  $("admBak").addEventListener("click", function () {
+    admOut("admBakOut", "");
+    admAct(this, "adminBackup", [], function (r) { admOut("admBakOut", "백업했어요 (" + r.when + ", 시트 " + r.sheets + "개)"); admFetch(true); }, function (t) { admOut("admBakOut", t, true); });
+  });
+  $("admDevForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var inp = $("admDevPw"), pw = inp.value.trim();
+    if (pw.length < 4) { snack("4자 이상으로 적어 주세요."); inp.focus(); return; }
+    admAct($("admDevSet"), "adminDevPw", [pw], function (r) { inp.value = ""; ADM = r; admPaint(); snack("개발자 비밀번호를 바꿨어요."); });
+  });
+  $("admDevDel").addEventListener("click", function () {
+    var btn = this;
+    confirmBox("개발자 비밀번호 없애기", "없애면 직원 이름을 이 비밀번호로 열 수 없어요.", "없애기", true, function () {
+      admAct(btn, "adminDevPw", [""], function (r) { ADM = r; admPaint(); snack("개발자 비밀번호를 없앴어요."); });
+    });
+  });
+  $("admPwClear").addEventListener("click", function () {
+    var btn = this, n = $("admPwMember").value;
+    if (!n) return;
+    confirmBox("직원 비밀번호 지우기", n + " 님 비밀번호를 모든 점포에서 지워요.", "지우기", true, function () {
+      admOut("admPwOut", "");
+      admAct(btn, "adminClearPw", [n], function (r) {
+        admOut("admPwOut", r);
+        var m = memberOf(n); if (m) m.hasPw = false;   // the next load brings the real list
+        if (S.me === n) { MONTHS = {}; refresh(); }
+      }, function (t) { admOut("admPwOut", t, true); });
+    });
+  });
+  $("admRevoke").addEventListener("click", function () {
+    var btn = this;
+    confirmBox("모든 폰 다시 로그인", "모든 폰(안드로이드 앱, 아이폰, 브라우저)이 Google 계정으로 다시 들어와야 해요. 허용된 계정은 그대로라 로그인만 하면 돼요. 이 폰도요. 할까요?", "하기", true, function () {
+      admAct(btn, "adminRevokeAll", [], function () { snack("했어요. 이 폰도 다시 로그인해 주세요."); });
+    });
+  });
+  /** A real .xlsx from the export, no library: a ZIP with STORE (no compression) and CRC-32 computed here; cells as inline strings, plain numbers as numbers. */
+  function admXlsx(data) {
+    var enc = new TextEncoder(), files = [], esc = function (t) { return String(t).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); };
+    var NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", HD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    var sheets = (data.sheets && data.sheets.length ? data.sheets : [{ name: "시트", rows: [] }]), names = [];
+    function colL(i) { var s = ""; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; }
+    sheets.forEach(function (sh, i) {
+      var nm = String(sh.name || "").replace(/[\[\]:*?\/\\]/g, " ").replace(/^'+|'+$/g, "").trim().slice(0, 31) || "시트" + (i + 1), base = nm, k = 1;
+      while (names.some(function (x) { return x.toLowerCase() === nm.toLowerCase(); })) nm = base.slice(0, 31 - String(++k).length - 1) + "_" + k;
+      names.push(nm);
+      var xml = HD + "<worksheet " + NS + "><sheetData>" + (sh.rows || []).map(function (row, r) {
+        return '<row r="' + (r + 1) + '">' + row.map(function (v, c) {
+          v = String(v === null || v === undefined ? "" : v);
+          if (v === "") return "";
+          var ref = colL(c) + (r + 1);
+          if (/^-?(0|[1-9]\d{0,14})(\.\d{1,10})?$/.test(v) && v.length <= 11) return '<c r="' + ref + '"><v>' + v + "</v></c>";
+          return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + esc(v) + "</t></is></c>";
+        }).join("") + "</row>";
+      }).join("") + "</sheetData></worksheet>";
+      files.push(["xl/worksheets/sheet" + (i + 1) + ".xml", xml]);
+    });
+    files.unshift(
+      ["[Content_Types].xml", HD + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        sheets.map(function (x, i) { return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("") + "</Types>"],
+      ["_rels/.rels", HD + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + RNS + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ["xl/workbook.xml", HD + "<workbook " + NS + ' xmlns:r="' + RNS + '"><sheets>' + names.map(function (n, i) { return '<sheet name="' + esc(n) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join("") + "</sheets></workbook>"],
+      ["xl/_rels/workbook.xml.rels", HD + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + names.map(function (n, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="' + RNS + '/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join("") + "</Relationships>"]
+    );
+    var T = [], i, j, c;
+    for (i = 0; i < 256; i++) { c = i; for (j = 0; j < 8; j++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; T[i] = c >>> 0; }
+    function crc(b) { var x = 0xFFFFFFFF; for (var q = 0; q < b.length; q++) x = T[(x ^ b[q]) & 255] ^ (x >>> 8); return (x ^ 0xFFFFFFFF) >>> 0; }
+    var n = new Date(), dt = ((n.getFullYear() - 1980) << 9) | ((n.getMonth() + 1) << 5) | n.getDate(), tm = (n.getHours() << 11) | (n.getMinutes() << 5) | (n.getSeconds() >> 1);
+    var parts = [], cen = [], off = 0;
+    function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+    function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+    files.forEach(function (f) {
+      var nb = enc.encode(f[0]), db = enc.encode(f[1]), cr = crc(db);
+      var common = [].concat(u16(20), u16(0x0800), u16(0), u16(tm), u16(dt), u32(cr), u32(db.length), u32(db.length), u16(nb.length), u16(0));
+      parts.push(new Uint8Array([0x50, 0x4B, 3, 4].concat(common)), nb, db);
+      cen.push(new Uint8Array([0x50, 0x4B, 1, 2].concat(u16(20), common, u16(0), u16(0), u16(0), u32(0), u32(off))), nb);
+      off += 30 + nb.length + db.length;
+    });
+    var cl = 0; cen.forEach(function (p) { cl += p.length; });
+    return new Blob(parts.concat(cen, [new Uint8Array([0x50, 0x4B, 5, 6, 0, 0, 0, 0].concat(u16(files.length), u16(files.length), u32(cl), u32(off), u16(0)))]), { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  $("admXlsx").addEventListener("click", function () {
+    admOut("admXlsxOut", "");
+    admAct(this, "adminExport", [], function (r) {
+      var blob = admXlsx(r), a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "직원 취식 목록 " + String(r.at).replace(/:/g, "") + ".xlsx";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+      admOut("admXlsxOut", "받았어요 (시트 " + r.sheets.length + "개). 안 받아지면 인터넷 브라우저에서 열어 주세요.");
+    }, function (t) { admOut("admXlsxOut", t, true); });
+  });
 
   /* ---------- data ---------- */
   var MONTHS = {};   // months seen in this session (this store): going back to one draws at once, then checks its version
@@ -2616,6 +2949,7 @@ body.gated { overflow: hidden; }
     else if (!$("moreMenu").hidden) { closeMore(); $("moreBtn").focus(); }
     else if (!$("confirm").hidden) closeConfirm();
     else if (!$("accSheet").hidden) closeAcc();
+    else if (!$("admSheet").hidden) closeAdm();
     else if (!$("storeSheet").hidden) closeStores();
     else if (!$("pwSheet").hidden) closePw();
     else if (!$("shiftEd").hidden) closeEditor();

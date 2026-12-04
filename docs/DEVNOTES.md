@@ -1,6 +1,6 @@
 # Dev notes — 직원 취식 목록
 
-Last updated: 2026-12-04 (leaving Apps Script: the move switches in Code.gs; before that: 취식 금액 기준 [원가 | 매가] in the header on every tab, sets every 취식 금액; before that: moved from 더보기 onto 월별 합계; before that: 취식 매가로 보기 per name, 월별 마감 J 취식 매가; before that: 원가 tab between 취식 and 폐기; 월별 합계 취식 + 원가 view; before that: 원가: a third tag for 관리자 / 매니저; the owner's 이름 기준으로 보기 switch; before that: a refresh on a past month opens this month; 내가 근무했어요 follows the worker's usual shift)
+Last updated: 2026-12-04 (관리 in the app: the spreadsheet menu and the owner's hand edits in 더보기 → 관리; before that: leaving Apps Script: the move switches in Code.gs; before that: 취식 금액 기준 [원가 | 매가] in the header on every tab, sets every 취식 금액; before that: moved from 더보기 onto 월별 합계; before that: 취식 매가로 보기 per name, 월별 마감 J 취식 매가; before that: 원가 tab between 취식 and 폐기; 월별 합계 취식 + 원가 view; before that: 원가: a third tag for 관리자 / 매니저; the owner's 이름 기준으로 보기 switch; before that: a refresh on a past month opens this month; 내가 근무했어요 follows the worker's usual shift)
 
 Read this first if you are a person or an AI agent about to change the code. Related docs:
 
@@ -168,7 +168,7 @@ Created on the first 출근 / save if missing (or by `setup()`).
 | H | 등록시각 | `MM/dd HH:mm`, last write |
 | I | 월 | `yyyy-MM` of 날짜 |
 
-Rules (server-side): from the page a worker can only edit or delete their own rows (the system itself may change another's 퇴근: 자동 퇴근, 교대 맞춤); one worker's shifts may not overlap; an open shift counts as "근무 중" for 16 h at most (after that the page shows "퇴근 기록 없음" until someone fixes it); no future times (+60 min slack). The owner can edit the sheet directly.
+Rules (server-side): from the page a worker can only edit or delete their own rows (the owner's Google account can edit or delete any worker's row, which keeps its own worker; the system itself may change another's 퇴근: 자동 퇴근, 교대 맞춤); one worker's shifts may not overlap; an open shift counts as "근무 중" for 16 h at most (after that the page shows "퇴근 기록 없음" until someone fixes it); no future times (+60 min slack). The owner can edit the sheet directly.
 
 **Times are entered by hand only** (`saveShift`). The [출근] / [퇴근] buttons (`clockIn` / `clockOut`) were removed on 2026-11-15 (owner: "we don't [count] minutes as 근무시간 … we'll only use manual recording"). Worker's own row = a button that opens the editor; a 근무 중 row is closed by opening it and filling in 퇴근.
 - **Editor defaults (new entry):** 날짜 = today (or the 1st of a past month), 출근 = the worker's usual 출근 (`usual`), **퇴근 blank** (since 2026-11-15; it used to be the usual 퇴근). `내가 근무했어요` on an empty-time gap fills the gap shaped by the worker's own usual shift (`gapFill`, since 2026-12-03; owner: a night worker got `00:00` as 퇴근 on the 1st and as 출근 on the 2nd): the usual shift starting that day or the day before that covers most of the gap (only that day for a whole empty day), cut to the free time around the gap, which is joined across midnight with the next / previous day's empty stretch. So a missing night (5/1 22:00 – 24:00 + 5/2 00:00 – 08:00) is one entry `5/1 22:00 – 08:00` from either gap. An end within an hour (`HANDOVER_MIN`) of the usual one goes to the free time's edge (the neighbour's 출근 / 퇴근); a 퇴근 still to come stays empty (근무 중). No usual shift of their own, or none in the gap: the gap's ends as before. The editor says `자주 하던 근무 시간에 맞췄어요`. A fixed grey note under the times (`#sfNote`) says to set 퇴근 to the next worker's 출근 (`예: 다음 사람이 14:00 출근이면 퇴근도 14:00`).
@@ -378,6 +378,27 @@ google account. one the account is allowed, always allow the account".
 - **백업에서 되살리기**: lists the backups (newest first), asks which one and which sheets (empty = all, or names with commas), confirms, then restores (`menuRestore` → `restoreFrom_`). See *Backups*.
 - **개발자 비밀번호 설정**, **직원 비밀번호 지우기** (all stores by full name): see *Staff passwords across stores*.
 - **접근 계정 (허용 · 끊기)**, **모든 폰 다시 로그인하게 하기**: see *Access (Google 계정)*.
+- Since 2026-12-04 the app's **더보기 → 관리** does the same (below). The menu functions stay unchanged; after the move to the VM the spreadsheet is an archive and its menu is one note (`menuMoved`).
+
+## 관리 (the owner's tools in the app, since 2026-12-04)
+
+Why: the server leaves Apps Script for the VM; the Google spreadsheet is then not live, so its 취식 관리 menu (`SpreadsheetApp.getUi()` prompts) and the owner's hand edits in the sheet need a home in the app. Same rule as 접근 계정: **only a phone signed in with the owner's Google account** (`getInit` answers `admin` → the page shows 더보기 → 관리; every `admin*` call starts with `ownerOnly_()`, so any other key gets `[관리자] …`). Server: Code.gs section `사장님 관리`; page: `#admSheet` (opens like `#accSheet`). Every action button is disabled and says `잠시만요…` while its call runs; the results show under the button.
+
+| 관리 item | Server function | Same as menu item |
+|---|---|---|
+| 전산 연결: per store status (`연결됨 · 업데이트 HH:mm` / `비밀번호가 아직 없어요` / `오류: …`) and [비밀번호 넣기] | `adminInfo()`, `adminSetBgfPw(storeId, pw)` | `menuSetPasswordFor_` (password saved, kept session dropped, `check()` run; answers `{ok, text}`; the password is never returned or logged) |
+| 가져오기: store choice, [오늘 지금 가져오기] / [어제 다시 가져오기] / 기간 / [저회전 지난 날짜 모두 (둘리점)] | `adminImport(kind, storeId, from, to)` (`'today'`, `'yesterday'`, `'range'`, `'jeo'`) | `menuLiveNow`, `nightly` (without the backup and `closeAll_`), `menuImportRange` (≤ 62 days), `menuJeoBackfill` |
+| 실시간 가져오기 switch | `adminLive(on)` | `menuLiveOn` / `menuLiveOff` |
+| 월 마감 다시 하기 (store, past month, behind a confirm) | `adminReclose(storeId, month)` | `menuReclose` |
+| 백업: [지금 백업하기], the list, [되살리기] (behind a confirm; then the page reloads the month) | `adminBackup()`, `adminRestore(slot, only)` | `menuBackupNow`, `menuRestore` (only = null = every sheet; the live data goes to `되살리기 직전` first) |
+| 비밀번호: 개발자 비밀번호 [바꾸기 / 없애기], 직원 비밀번호 지우기 | `adminDevPw(pw)`, `adminClearPw(full)` | `menuSetDevPw`, `menuClearMemberPw` |
+| 엑셀로 받기 | `adminExport()` → the page builds a `.xlsx` (`admXlsx`, no library) | (new) every sheet but the 월별 합계 ones, display values |
+| 모든 폰 다시 로그인 (behind a confirm) | `adminRevokeAll()` | `menuAccessRevokeAll` |
+| 가져오기 기록 (last 15 lines, newest first) | in `adminInfo().log` | the 가져오기 기록 sheet |
+
+`adminInfo` and `adminExport` are in `VM_READ_FNS_` (answered while the server is frozen for the move). `adminInfo()` = `{host: 'vm' / 'apps-script', liveOff, devPw, stores: [{id, name, short, chain, wait, system, liveOk, liveErr, closed}], backups: [{slot, name, when}], log: [[…5 display values…]]}`; `adminLive` and `adminDevPw` answer it again. The .xlsx is a ZIP with STORE (no compression, CRC-32 in JS), cells as `inlineStr` (a plain number of up to 11 characters without a leading zero is a numeric cell), sheet names cut to 31 characters with `[]:*?/` and backslash replaced by a space.
+
+**Owner powers that replace hand edits in the sheet** (the owner's account only, `ownerCaller_()`; nobody else gets them): `setTag` may clear or change a row another worker tagged (the new tag is the picked name's); `saveShift` / `deleteShift` may edit / delete any worker's row (the row keeps its own worker whatever name the owner picked; overlap, format, future times, 교대 맞춤 / 자동 퇴근 behave as before). On the page the 취식 / 폐기 buttons of another worker's line are not greyed out, and other workers' rows in 출근일지 open the shift editor. The undo in the snack is not offered after changing someone else's tag.
 
 ## Backups (since 2026-11-20)
 
@@ -443,10 +464,10 @@ The page calls the server with `run(fn, …args)`, always for its store. On the 
 | `api(store, fn, args)` | the `/exec` page's entry: sets the store, runs one of the functions below |
 | `getInit(me, token)` | members (`{full, short, hasPw, grade}`), months (items + shifts), data version, live-import info (`{label, off, error, added, wait}`; `wait` = `'pw'` no 전산 password yet, `'adapter'` no import for this chain, else `''`), `meOk` (false = this phone must enter the password again), `store` (id), `stores` (`[{id, name, short, chain, jeo}]`, the stores that are on), `admin` (`{wait, view: 'account' / 'name'}`, only when the caller's key is the owner's account) |
 | `getMonth(month, knownVersion, fresh, me, token)` | rows + cancels + shifts + `usual` + `others` + `closed` for `yyyy-MM`, with `store` and `version`; `null` if `knownVersion` is current (cheap polling). Kept in the cache per (store, month, version); `fresh = true` (pull to refresh, sync button) reads the sheets anyway. `me` / `token` = the phone's name: a 직원 gets the 직원 view (등급) with `own` set and `version` ending `|o:<name>`. |
-| `setTag(rowHint, key, type, memberFull, month, note, me, token)` | type `취식` / `원가` / `폐기` / `''` (clear); `원가` only for a 관리자 / 매니저 name. `note='근무외'` kept only for 폐기. Refuses rows another worker tagged. Returns the fresh month. |
+| `setTag(rowHint, key, type, memberFull, month, note, me, token)` | type `취식` / `원가` / `폐기` / `''` (clear); `원가` only for a 관리자 / 매니저 name. `note='근무외'` kept only for 폐기. Refuses rows another worker tagged (the owner's account may clear or change them). Returns the fresh month. |
 | `addMember(full)` | adds to 직원 |
-| `saveShift(key, date, memberFull, start, end, memo, month, token)` | create (`key=''`) or edit own shift; checks format, overlap, future times; may trim another worker's 퇴근 (교대 겹침 정리), listed in `res.trimmed: [[member, end]]` |
-| `deleteShift(key, memberFull, month, token)` | delete own shift |
+| `saveShift(key, date, memberFull, start, end, memo, month, token)` | create (`key=''`) or edit own shift (the owner's account: any worker's, the row keeps its worker); checks format, overlap, future times; may trim another worker's 퇴근 (교대 겹침 정리), listed in `res.trimmed: [[member, end]]` |
+| `deleteShift(key, memberFull, month, token)` | delete own shift (the owner's account: any worker's) |
 | `login(full, pw)` | returns `{token}`; accepts the developer password too |
 | `setPassword(full, token, newPw)` | `newPw=''` removes it; returns `{token, members}` |
 | `refreshNow()` | live import if the last one was ≥ 50 s ago; returns `{label, error, off, added}` |
@@ -455,6 +476,7 @@ The page calls the server with `run(fn, …args)`, always for its store. On the 
 | `setAccess(email, s)` | owner key only: `s` = `'ok'` (allow; an unknown email = allowed ahead of time, note `미리 허용`; a waiting one gets `앱에서 허용`), `'no'` (cut), `'del'` (remove from the list); refuses the owner's own email and a bad address; returns `getAccounts()` |
 | `setAccName(email, name)` | owner key only: the name shown for an account (the owner's own too), up to 20 letters; `''` = follow the most-used name again; returns `getAccounts()` |
 | `setEatPrice(me, token, mode)` | `'m'` (취식 금액 = 매가) / `'w'` (원가); the name's token when it has a password (the owner's account skips it). Writes `EAT_MAGA\|<full>`, bumps the shared version; returns `{members, mp}` (`members[].mp = true` for 매가 names). |
+| `adminInfo()` … `adminExport()` | owner key only, the 관리 sheet (see *관리*): `adminInfo()`, `adminSetBgfPw(storeId, pw)` → `{ok, text}`, `adminImport(kind, storeId, from, to)` → text, `adminReclose(storeId, month)` → text, `adminLive(on)` → info, `adminBackup()` → `{when, sheets}`, `adminRestore(slot, only)` → `{done}`, `adminDevPw(pw)` → info, `adminClearPw(full)` → text, `adminRevokeAll()` → `true`, `adminExport()` → `{at, sheets: [{name, rows}]}` |
 | `setOwnerView(mode)` | owner key only: `'name'` / `'account'` (보기 기준, Script Property `OWNER_VIEW`); returns `{view}` |
 
 Shapes sent to the page:
@@ -475,7 +497,7 @@ Auth failures throw a message containing `[비밀번호]`; the page then opens t
 
 **Anything public is callable.** Every top-level function in Code.gs whose name does not end in `_` can be called by anyone with the /exec link (`google.script.run` from the browser console), running as the owner. Keep helpers private with a trailing `_`. Menu / editor / trigger functions guard themselves: menu items call `SpreadsheetApp.getUi()` first (throws outside the spreadsheet); `setup`, `installNightlyTrigger`, `importThisMonth` call `adminOnly_()`; `nightly(e)` / `liveTick(e)` accept their own trigger's `triggerUid` or else `adminOnly_()`.
 
-`setTag` writes only the acting worker's own name and refuses to change or clear a row another worker tagged (the page greys those buttons out). Wrong tags are fixed by the owner in the sheet (clear columns M–P of that row).
+`setTag` writes only the acting worker's own name and refuses to change or clear a row another worker tagged (the page greys those buttons out), except for the owner's Google account (since 2026-12-04: it clears or changes them in the app, no more hand edit in columns M–P).
 
 The page polls `getMonth` every 5 s while visible; the version changes on every write or import (and with another store's shift), so unchanged polls return `null` without opening the spreadsheet.
 

@@ -750,4 +750,131 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   delete props.NEW_ON_VM; delete S.__vmAnswer;
 }
 
+// ----- W. 사장님 관리 (2026-12-04): the spreadsheet menu and the owner's hand edits, in the app (owner's key only) -----
+{
+  const A = '25377', B = '31949';
+  exec("setAccount_('staff@gmail.com', 'ok')");
+  const own = exec("accDev_('o@x')"), stf = exec("accDev_('staff@gmail.com')");
+  const call = (fn, args, dev, store) => post({ fn, args, store: store || A, dev });
+  const dlNow = () => items.data, dwNow = () => doc.getSheetByName('두왕점 폐기목록').data;
+  const refused = /^\[(관리자|접근)\]/;
+  // every admin call refuses a staff key (and no key), and changes nothing
+  const before = JSON.stringify([props.DEV_PW_HASH, props.ACCESS_KEY, props.LIVE_OFF, props.BGF_PW_31949, props.BAK_H]);
+  const calls = [['adminInfo', []], ['adminSetBgfPw', [B, 'x-pw']], ['adminImport', ['today', '', '', '']], ['adminReclose', [A, '2020-01']], ['adminLive', [false]], ['adminBackup', []],
+    ['adminRestore', ['H', null]], ['adminDevPw', ['abcd']], ['adminClearPw', ['김성휘']], ['adminRevokeAll', []], ['adminExport', []]];
+  const bad = calls.filter(([f, a]) => [stf, undefined].some(d => { const o = call(f, a, d); return o.ok !== false || !refused.test(o.err); }));
+  ok('W every admin call refuses a staff key and no key', bad.length === 0, bad);
+  ok('W ... and changed nothing', before === JSON.stringify([props.DEV_PW_HASH, props.ACCESS_KEY, props.LIVE_OFF, props.BGF_PW_31949, props.BAK_H]));
+  ok('W the admin calls are in the API list, adminInfo / adminExport still answer while frozen', calls.every(([f]) => exec("Object.prototype.hasOwnProperty.call(apiFns_(), '" + f + "')")) && exec("VM_READ_FNS_.indexOf('adminInfo') >= 0 && VM_READ_FNS_.indexOf('adminExport') >= 0"));
+  // adminInfo
+  out = call('adminInfo', [], own);
+  const info = out.r || {};
+  ok('W adminInfo: shape', out.ok && info.host === 'apps-script' && info.liveOff === false && info.devPw === false && info.stores.length === 2 && info.stores[0].id === A && info.stores[1].id === B &&
+    info.stores.every(s => ['name', 'short', 'chain', 'wait', 'system', 'liveOk', 'liveErr', 'closed'].every(k => k in s)) && info.stores[0].wait === '' && info.stores[0].system === 'BGF 점포시스템' &&
+    typeof info.stores[0].liveOk === 'number' && Array.isArray(info.backups) && Array.isArray(info.log) && info.log.length <= 15, out.err || info);
+  // 전산 password: like the menu, checked at once, never echoed
+  BGF.pw[B] = 'w-pw';
+  out = call('adminSetBgfPw', [B, ' w-pw '], own);
+  ok('W adminSetBgfPw: stored, login checked, the password not in the answer', out.ok && out.r.ok === true && /^로그인 확인 완료 \(울산두왕점\)/.test(out.r.text) && props.BGF_PW_31949 === 'w-pw' && !JSON.stringify(out).includes('w-pw'), out);
+  out = call('adminSetBgfPw', [B, 'wrong-pw'], own);
+  ok('W adminSetBgfPw: a wrong one is saved but reported', out.ok && out.r.ok === false && /^비밀번호는 저장했지만 로그인 확인에 실패했어요: /.test(out.r.text) && props.BGF_PW_31949 === 'wrong-pw' && !JSON.stringify(out).includes('wrong-pw'), out);
+  out = call('adminSetBgfPw', [B, 'w-pw'], own);
+  ok('W adminSetBgfPw: and fixed again', out.r.ok === true);
+  ok('W adminSetBgfPw: empty / unknown store refused', ['  ', 'x'.repeat(65)].every(p => call('adminSetBgfPw', [B, p], own).ok === false) && call('adminSetBgfPw', ['nope', 'a'], own).ok === false && call('adminSetBgfPw', ['gs-sinjeong', 'a'], own).ok === false);
+  // import: today (one store / all), yesterday (no backup), range, jeo
+  BGF.slips[A].push(slip('W100', '04', 0, ['둘리 W오늘'])); BGF.slips[B].push(slip('W200', '04', 0, ['두왕 W오늘']));
+  out = call('adminImport', ['today', A, '', ''], own);
+  ok('W adminImport today: one store', out.ok && /^CU 울산둘리점: 새 품목 1건 추가/.test(out.r) && dlNow().some(x => x[3] === '둘리 W오늘') && !dwNow().some(x => x[3] === '두왕 W오늘'), out);
+  out = call('adminImport', ['today', '', '', ''], own);
+  ok('W adminImport today: every store', out.ok && /CU 울산둘리점: 새 품목 0건/.test(out.r) && /CU 울산두왕점: 새 품목 1건/.test(out.r) && dwNow().some(x => x[3] === '두왕 W오늘'), out);
+  BGF.slips[A].push(slip('W101', '04', 1, ['둘리 W어제'])); BGF.slips[B].push(slip('W201', '04', 1, ['두왕 W어제']));
+  const nBak = exec('backupList_().length'), mails = log.mail.length;
+  out = call('adminImport', ['yesterday', '', '', ''], own);
+  ok('W adminImport yesterday: both stores, no backup', out.ok && out.r.includes(ymd(2) + '~' + ymd(1)) && dlNow().some(x => x[3] === '둘리 W어제') && dwNow().some(x => x[3] === '두왕 W어제') && exec('backupList_().length') === nBak && !/백업/.test(out.r), out);
+  BGF.slips[A].push(slip('W102', '04', 4, ['둘리 W나흘전'])); BGF.slips[B].push(slip('W202', '04', 4, ['두왕 W나흘전']));
+  out = call('adminImport', ['range', A, ymd(5), ymd(3)], own);
+  ok('W adminImport range: one store', out.ok && out.r.includes(ymd(5) + '~' + ymd(3)) && dlNow().some(x => x[3] === '둘리 W나흘전') && !dwNow().some(x => x[3] === '두왕 W나흘전'), out);
+  out = call('adminImport', ['range', '', ymd(5), ''], own);
+  ok('W adminImport range: no end = that day, every store', out.ok && out.r.includes(ymd(5) + '~' + ymd(5)) && /CU 울산두왕점/.test(out.r), out);
+  const badImp = [['range', A, '2026-1-1', ''], ['range', A, ymd(2), ymd(5)], ['range', A, '20200101', '20201231'], ['range', 'nope', ymd(3), ymd(3)], ['range', 'gs-sinjeong', ymd(3), ymd(3)], ['x', '', '', '']];
+  ok('W adminImport: bad dates / a store that cannot import / unknown kind refused', badImp.every(a => call('adminImport', a, own).ok === false), badImp.map(a => call('adminImport', a, own).err));
+  out = call('adminImport', ['jeo', '', '', ''], own);
+  ok('W adminImport jeo: first store', out.ok && /저회전/.test(out.r), out);
+  // 월 마감 다시 하기
+  const tgt = exec('closeTarget_()');
+  out = call('adminReclose', [B, tgt], own);
+  ok('W adminReclose: the closed month is written again', out.ok && out.r.startsWith(tgt + ' 마감') && doc.getSheetByName('두왕점 월별 마감').data.some(r => r[0] === tgt), out);
+  ok('W adminReclose: this month / a bad month / an unknown store refused', [[A, exec("Utilities.formatDate(new Date(), TZ, 'yyyy-MM')")], [A, '2026-1'], ['nope', tgt]].every(a => call('adminReclose', a, own).ok === false));
+  // 실시간 가져오기
+  out = call('adminLive', [false], own);
+  ok('W adminLive off', out.ok && out.r.liveOff === true && props.LIVE_OFF === '1', out);
+  out = call('adminLive', [true], own);
+  ok('W adminLive on', out.ok && out.r.liveOff === false && !('LIVE_OFF' in props) && exec("gget_('LIVE_TRIGGER')") !== undefined, out);
+  // developer password
+  out = call('adminDevPw', ['abc'], own);
+  ok('W adminDevPw: too short refused', out.ok === false);
+  out = call('adminDevPw', ['dev-pw-1'], own);
+  ok('W adminDevPw: set', out.ok && out.r.devPw === true && props.DEV_PW_HASH === exec("devHash_('dev-pw-1')") && !JSON.stringify(out).includes('dev-pw-1'), out);
+  out = call('adminDevPw', ['', ], own);
+  ok('W adminDevPw: removed', out.ok && out.r.devPw === false && !('DEV_PW_HASH' in props), out);
+  // 직원 비밀번호 지우기
+  staffApi(A, 'addMember', ['W직원']); staffApi(A, 'addMember', ['W타인']);   // W타인: a name without a password for the non-owner's calls
+  staffApi(A, 'setPassword', ['W직원', '', 'w-pass1']);
+  ok('W the member has a password now', staffApi(A, 'getInit', ['', '']).members.find(m => m.full === 'W직원').hasPw === true);
+  out = call('adminClearPw', ['W직원'], own);
+  ok('W adminClearPw: the same text as the menu, password gone', out.ok && out.r === 'W직원 님 비밀번호를 모든 점포에서 지웠어요.' && staffApi(A, 'getInit', ['', '']).members.find(m => m.full === 'W직원').hasPw === false, out);
+  ok('W adminClearPw: empty / unknown name refused', call('adminClearPw', [''], own).ok === false && call('adminClearPw', ['없는사람'], own).ok === false);
+  // the owner's hand edits: tags and shifts of other workers
+  const wline = (k, type, who, member) => ['w-' + k, day(1), day(1) + ' 12:0' + k + ':00', '품목W' + k, 'w' + k, '간편식', 1, 500, 500, 900, 900, '70' + k, type, who, member, '', mon, '', ''];
+  dlNow().push(wline(1, '취식', '이직원', '이직원'), wline(2, '폐기', '직원', '박직원'));
+  const tagOf = k => { const r = dlNow().find(x => x[0] === k); return [r[12], r[14]]; };
+  out = call('setTag', [0, 'w-1', '', 'W타인', mon, '', 'W타인', ''], stf);
+  ok('W a non-owner cannot clear another worker\'s tag', out.ok === false && /이직원 님이 등록한 항목/.test(out.err) && tagOf('w-1')[0] === '취식', out);
+  out = call('setTag', [0, 'w-1', '', '김성휘', mon, '', '김성휘', ''], own);
+  ok('W the owner clears another worker\'s tag', out.ok && tagOf('w-1')[0] === '' && tagOf('w-1')[1] === '', out.err);
+  out = call('setTag', [0, 'w-2', '취식', 'W타인', mon, '', 'W타인', ''], stf);
+  ok('W a non-owner cannot change another worker\'s tag', out.ok === false && tagOf('w-2')[0] === '폐기', out);
+  out = call('setTag', [0, 'w-2', '취식', '김성휘', mon, '', '김성휘', ''], own);
+  ok('W the owner changes another worker\'s tag (it is then the picked name\'s)', out.ok && tagOf('w-2')[0] === '취식' && tagOf('w-2')[1] === '김성휘', out.err || tagOf('w-2'));
+  staffApi(A, 'saveShift', ['', day(6), '이직원', '09:00', '12:00', '', '', '']);
+  staffApi(A, 'saveShift', ['', day(6), '이직원', '15:00', '16:00', '', '', '']);
+  const shiftOf = (d, st) => exec('readShifts_()').find(s => s.member === '이직원' && s.date === d && s.start === st);
+  const sk = shiftOf(day(6), '09:00').key;
+  out = call('saveShift', [sk, day(6), 'W타인', '09:00', '13:00', '', '', ''], stf);
+  ok('W a non-owner cannot edit another worker\'s shift', out.ok === false && /다른 직원의 기록은 고칠 수 없어요/.test(out.err) && shiftOf(day(6), '09:00').end === '12:00', out);
+  out = call('deleteShift', [sk, 'W타인', '', ''], stf);
+  ok('W a non-owner cannot delete it', out.ok === false && /지울 수 없어요/.test(out.err) && !!shiftOf(day(6), '09:00'), out);
+  out = call('saveShift', [sk, day(6), '이직원', '09:00', '13:00', '', '', ''], own);
+  ok('W the owner edits it', out.ok && shiftOf(day(6), '09:00').end === '13:00', out.err);
+  out = call('saveShift', [sk, day(6), '김성휘', '09:00', '14:00', '', '', ''], own);
+  ok('W ... the row keeps its own worker whatever name the owner has picked', out.ok && shiftOf(day(6), '09:00').end === '14:00' && !exec('readShifts_()').some(s => s.member === '김성휘' && s.date === day(6)), out.err);
+  out = call('saveShift', [sk, day(6), '이직원', '09:00', '16:00', '', '', ''], own);
+  ok('W ... the other rules still hold (overlap)', out.ok === false && /겹쳐요/.test(out.err), out);
+  out = call('saveShift', [sk, day(6), '이직원', '09:00', '25:00', '', '', ''], own);
+  ok('W ... and the format', out.ok === false && /퇴근 시간/.test(out.err), out);
+  out = call('deleteShift', [sk, '김성휘', '', ''], own);
+  ok('W the owner deletes it', out.ok && !shiftOf(day(6), '09:00') && !!shiftOf(day(6), '15:00'), out.err);
+  // 엑셀로 받기
+  out = call('adminExport', [], own);
+  const names = (out.r && out.r.sheets || []).map(s => s.name);
+  ok('W adminExport: every sheet but the 월별 합계 ones, display values', out.ok && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(out.r.at) && names.includes('폐기목록') && names.includes('두왕점 직원') && names.includes('출근일지') && !names.some(x => /월별 합계/.test(x)) &&
+    !!doc.getSheetByName('월별 합계') && out.r.sheets.find(s => s.name === '폐기목록').rows[0][0] === '키' && out.r.sheets.find(s => s.name === '폐기목록').rows.every(r => r.every(v => typeof v === 'string')), names);
+  // 백업: now, and bring it back (the live rows after it go)
+  out = call('adminBackup', [], own);
+  ok('W adminBackup', out.ok && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(out.r.when) && out.r.sheets > 3 && !!props.BAK_H, out);
+  out = call('adminInfo', [], own);
+  ok('W adminInfo lists it (name without the prefix)', out.r.backups.some(b => b.slot === 'H' && b.name === '직접' && b.when) && out.r.log.length > 0 && out.r.log.length <= 15, out.r.backups);
+  dlNow().push(wline(3, '', '', ''));
+  ok('W ... a row made after the backup', dlNow().some(x => x[0] === 'w-3'));
+  ok('W adminRestore: an unknown slot / a bad sheet list refused', call('adminRestore', ['ZZ', null], own).ok === false && call('adminRestore', ['H', 'x'], own).ok === false && call('adminRestore', ['H', ['없는 시트']], own).ok === false);
+  out = call('adminRestore', ['H', null], own);
+  ok('W adminRestore: the sheets come back, the live ones are kept in 되살리기 직전', out.ok && out.r.done.includes('폐기목록') && !dlNow().some(x => x[0] === 'w-3') && !!props.BAK_R, out);
+  out = call('adminRestore', ['H', ['직원']], own);
+  ok('W adminRestore: only the sheets asked for', out.ok && out.r.done.length === 1 && out.r.done[0] === '직원', out);
+  // 모든 폰 다시 로그인: last, the old keys stop
+  const key0 = props.ACCESS_KEY;
+  out = call('adminRevokeAll', [], own);
+  ok('W adminRevokeAll: a new key, the owner\'s old key stops', out.ok && out.r === true && props.ACCESS_KEY !== key0 && call('adminInfo', [], own).ok === false, out);
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

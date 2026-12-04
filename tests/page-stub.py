@@ -13,7 +13,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
-?auto=1: 새 요청 자동 허용 is on, 47 h left).
+?auto=1: 새 요청 자동 허용 is on, 47 h left); 더보기 > 관리 answers with made-up data (?admfail=1: its actions refuse, ?liveerr=1: 두왕점 shows an error).
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
 Some lines are 원가 (김성휘); [원가] shows for 김성휘 (관리자). With ?admin=1 the owner's 더보기 has 이름 기준으로 보기:
 off = the account sees everything even with ?own=1, on = ?own=1 applies to the picked name (?view=name starts on).
@@ -101,6 +101,7 @@ stub = r'''
     o.others = out.others.map(function (x) { return Object.assign({}, x, { eat: { rows: eat(x.eat.rows), todo: x.eat.todo } }); });
     return o;
   }
+  var ADM = { liveOff: false, devPw: true, pw2: false, backups: [{ slot: "D4", name: "목요일", when: "2026-12-04 00:01" }, { slot: "D3", name: "수요일", when: "2026-12-03 00:01" }] };
   var F = {
     getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined }, month: month(st, mon, me) }; },
     getAccounts: function () { if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요."); return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO }; },
@@ -130,6 +131,28 @@ stub = r'''
       return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO };
     },
     setOwnerView: function (st, v) { if (!Q.get("admin")) throw new Error("[관리자] (stub)"); if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)"); VIEW = v; return { view: v }; },
+    // 관리 (더보기 > 관리, ?admin=1): fake answers of the adminXxx calls (?admfail=1: every action refuses)
+    adminInfo: function () {
+      if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요.");
+      return { host: "vm", liveOff: ADM.liveOff, devPw: ADM.devPw,
+        stores: [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", wait: "", system: "BGF 점포시스템", liveOk: Date.now() - 120000, liveErr: "", closed: prevMon },
+                 { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", wait: ADM.pw2 ? "" : "pw", system: "BGF 점포시스템", liveOk: ADM.pw2 ? Date.now() : 0, liveErr: Q.get("liveerr") ? "로그인에 실패했어요" : "", closed: "" }],
+        backups: ADM.backups, log: [["2026-12-04 00:01:12", "20261202~20261203", "12", "3", "OK"], ["2026-12-03 00:01:09", "[두왕점] 20261201~20261202", "4", "0", "OK"]] };
+    },
+    adminSetBgfPw: function (st, id, pw) {
+      if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)");
+      if (pw === "bad") return { ok: false, text: "비밀번호는 저장했지만 로그인 확인에 실패했어요: 비밀번호가 맞지 않아요" };
+      ADM.pw2 = true; return { ok: true, text: "로그인 확인 완료 (울산두왕점)" };
+    },
+    adminImport: function (st, kind, id, a, b) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); return (id ? "CU 울산두왕점" : "CU 울산둘리점") + (kind === "today" ? ": 새 품목 2건 추가 (1.4초)" : "\n" + (a || "어제") + "~" + (b || "") + ": 전표 5장 (저회전 1장), 새 품목 0건 추가") + "\n\n(stub)"; },
+    adminReclose: function (st, id, m) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); return m + " 마감 (2026-12-04 10:00): 3명 · 취식 원가 12,000원 · 폐기 원가 34,000원 · 미등록 0원"; },
+    adminLive: function (st, on) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); ADM.liveOff = !on; return F.adminInfo(st); },
+    adminBackup: function () { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); ADM.backups.unshift({ slot: "H", name: "직접", when: "2026-12-04 10:00" }); return { when: "2026-12-04 10:00", sheets: 8 }; },
+    adminRestore: function (st, slot, only) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); return { done: ["폐기목록", "직원", "출근일지"] }; },
+    adminDevPw: function (st, pw) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); ADM.devPw = !!pw; return F.adminInfo(st); },
+    adminClearPw: function (st, n) { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); return n + " 님 비밀번호를 모든 점포에서 지웠어요."; },
+    adminRevokeAll: function () { if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)"); return true; },
+    adminExport: function () { return { at: "2026-12-04 10:00", sheets: [{ name: "폐기목록", rows: [["키", "품명", "수량"], ["1-1", "삼각김밥 & <참치>", "2"]] }, { name: "직원", rows: [["이름(전체)"], ["김성휘"]] }] }; },
     // 취식 원가 / 매가로 보기: one choice per full name, in every store's roster (?pricefail=1: refused)
     setEatPrice: function (st, me, tok, mode) {
       if (Q.get("pricefail")) throw new Error("저장하지 못했어요 (stub)");

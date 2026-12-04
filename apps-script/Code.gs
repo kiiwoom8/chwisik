@@ -1277,6 +1277,151 @@ function setAutoAllow(hours) {
   return getAccounts();
 }
 
+/* ======================= 사장님 관리 (the spreadsheet menu in the app) =======================
+ * The 취식 관리 menu of the spreadsheet, as app calls for 더보기 → 관리 (owner's Google account only, like 접근 계정; the
+ * page shows it when getInit answered `admin`). After the move to the VM the sheet is not live, so everything the menu did
+ * is done here, through the same internals (menu* functions stay as they were). Nothing here returns or logs a password. */
+function adminStore_(storeId, list) {
+  var st = list.filter(function (s) { return s.id === String(storeId || ''); })[0];
+  if (!st) throw new Error('점포를 골라 주세요.');
+  return st;
+}
+function adminInfo() {
+  ownerOnly_();
+  var stores = onStores_().map(function (st) {
+    return { id: st.id, name: st.name, short: st.short, chain: st.chain, wait: importWait_(st), system: CHAINS[st.chain].system,
+      liveOk: Number(pget_('LIVE_OK_AT', st) || 0), liveErr: pget_('LIVE_ERR', st), closed: pget_('CLOSED', st) };
+  });
+  var lg = doc_().getSheetByName(SH_LOG), log = [];
+  if (lg && lg.getLastRow() > 1) {
+    var n = Math.min(15, lg.getLastRow() - 1);
+    log = lg.getRange(lg.getLastRow() - n + 1, 1, n, Math.max(5, lg.getLastColumn())).getDisplayValues().reverse();
+  }
+  return {
+    host: onVm_() ? 'vm' : 'apps-script', liveOff: gget_('LIVE_OFF') === '1', devPw: !!gget_('DEV_PW_HASH'), stores: stores,
+    backups: backupList_().map(function (b) { return { slot: b.slot, name: b.name.replace(BAK_PREFIX, ''), when: b.when }; }),
+    log: log
+  };
+}
+/** 전산 password of one store (like menuSetPasswordFor_). Answers { ok, text }; the password is never echoed. */
+function adminSetBgfPw(storeId, pw) {
+  ownerOnly_();
+  var st = adminStore_(storeId, onStores_()), ch = CHAINS[st.chain];
+  if (!ch || !ch.check) throw new Error('이 점포는 아직 전산 연결이 준비되지 않았어요.');
+  pw = String(pw === undefined || pw === null ? '' : pw).trim();
+  if (!pw || pw.length > 64) throw new Error('비밀번호를 1~64자로 적어 주세요.');
+  pset_(ch.pwKey, pw, st);
+  try {
+    var who = inStore_(st, function () { CacheService.getScriptCache().remove(ck_('bgf_session')); return ch.check(); });
+    return { ok: true, text: '로그인 확인 완료 (' + who + ')' };
+  } catch (e) {
+    return { ok: false, text: '비밀번호는 저장했지만 로그인 확인에 실패했어요: ' + e.message };
+  }
+}
+/** kind: 'today' (like 오늘 폐기·저회전 지금 가져오기), 'yesterday' (the nightly import, no backup / no 마감), 'range' (from, to as yyyyMMdd),
+ * 'jeo' (저회전 지난 날짜 모두, first store). storeId '' = every store that can import. One text. */
+function adminImport(kind, storeId, from, to) {
+  ownerOnly_();
+  var sts = importStores_();
+  if (!sts.length) throw new Error('전산 비밀번호가 들어 있는 점포가 없어요. 먼저 비밀번호를 넣어 주세요.');
+  if (storeId) sts = [adminStore_(storeId, sts)];
+  if (kind === 'today') {
+    return sts.map(function (st) {
+      try {
+        var r = inStore_(st, liveImport_);
+        return st.name + ': ' + (r.error ? '가져오지 못했어요 (' + r.error + ')' : '새 품목 ' + r.added + '건 추가 (' + (r.ms / 1000).toFixed(1) + '초)');
+      } catch (e) { return st.name + ': 가져오지 못했어요 (' + e.message + ')'; }
+    }).join('\n');
+  }
+  var a, b;
+  if (kind === 'yesterday') {
+    var now = new Date();
+    b = ymd_(new Date(now.getTime() - 24 * 3600 * 1000));
+    a = ymd_(new Date(now.getTime() - 2 * 24 * 3600 * 1000));
+  } else if (kind === 'range') {
+    a = String(from || '').replace(/\D/g, ''); b = String(to || '').replace(/\D/g, '') || a;
+    if (!/^\d{8}$/.test(a) || !/^\d{8}$/.test(b)) throw new Error('날짜를 골라 주세요.');
+    if (a > b) throw new Error('시작일이 끝나는 날보다 늦어요.');
+    var ms = function (s) { return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8))); };
+    if ((ms(b) - ms(a)) / 86400000 + 1 > 62) throw new Error('한 번에 62일까지만 가져와요.');
+  } else if (kind === 'jeo') {
+    pdel_('JEO_BACKFILL', STORES[0]);
+    var jr = inStore_(STORES[0], function () { return jeoBackfill_(null, true); });
+    return jr.error ? JEO + ' 가져오지 못했어요:\n' + jr.error : JEO + ' ' + jr.range + ': 전표 ' + jr.chits + '장, 새 품목 ' + jr.added + '건 추가';
+  } else throw new Error('알 수 없는 요청이에요.');
+  return sts.map(function (st) {
+    try { return st.name + '\n' + inStore_(st, function () { return importRange_(a, b); }); }
+    catch (e) { return st.name + '\n가져오지 못했어요: ' + e.message; }
+  }).join('\n\n');
+}
+function adminReclose(storeId, month) {
+  ownerOnly_();
+  var st = adminStore_(storeId, onStores_());
+  month = String(month || '').replace(/\s/g, '');
+  if (!/^\d{4}-\d\d$/.test(month) || month > closeTarget_()) throw new Error('지난 달을 골라 주세요. (이번 달은 마감 전이에요)');
+  return inStore_(st, function () { return closeMonth_(month); });
+}
+/** 실시간 가져오기 on / off (like menuLiveOn / menuLiveOff). Answers adminInfo(). */
+function adminLive(on) {
+  ownerOnly_();
+  if (on) { gdel_('LIVE_OFF'); installLiveTrigger_(); }
+  else { gset_('LIVE_OFF', '1'); removeLiveTrigger_(); }
+  return adminInfo();
+}
+function adminBackup() {
+  ownerOnly_();
+  var r = backupTo_('H');
+  return { when: r.when, sheets: r.sheets };
+}
+/** only: null = every sheet, or a list of sheet names. */
+function adminRestore(slot, only) {
+  ownerOnly_();
+  slot = String(slot || '');
+  if (!backupList_().some(function (b) { return b.slot === slot; })) throw new Error('그 백업을 찾지 못했어요. 새로고침해 주세요.');
+  if (only !== null && only !== undefined) {
+    if (!Array.isArray(only)) throw new Error('알 수 없는 요청이에요.');
+    only = only.map(String);
+  } else only = null;
+  var done = restoreFrom_(slot, only);
+  if (!done.length) throw new Error('그 이름의 시트가 백업에 없어요.');
+  return { done: done };
+}
+/** '' = remove the developer password. Answers adminInfo(). */
+function adminDevPw(pw) {
+  ownerOnly_();
+  pw = String(pw === undefined || pw === null ? '' : pw).trim();
+  if (!pw) gdel_('DEV_PW_HASH');
+  else {
+    if (pw.length < 4 || pw.length > 30) throw new Error('개발자 비밀번호는 4~30자로 적어 주세요.');
+    gset_('DEV_PW_HASH', devHash_(pw));
+  }
+  return adminInfo();
+}
+function adminClearPw(full) {
+  ownerOnly_();
+  var name = String(full || '').trim();
+  if (!name) throw new Error('직원을 골라 주세요.');
+  withLock_(function () { writeMemberPassword_(name, ''); });
+  return name + ' 님 비밀번호를 모든 점포에서 지웠어요.' + (seesAll_(gradeOf_(name)) ? ' ' + gradeOf_(name) + '라서 이제 기본 비밀번호 ' + GRADE_DEFAULT_PW + '로 들어가요.' : '');
+}
+function adminRevokeAll() {
+  ownerOnly_();
+  gset_('ACCESS_KEY', Utilities.getUuid() + Utilities.getUuid());
+  return true;
+}
+/** Every sheet's display values (the 월별 합계 sheets are formulas: left out) for the page to make an .xlsx from. */
+function adminExport() {
+  ownerOnly_();
+  var out = [];
+  doc_().getSheets().forEach(function (s) {
+    var name = s.getName();
+    if (isSummarySheet_(name)) return;
+    var r = s.getLastRow(), c = s.getLastColumn();
+    out.push({ name: name, rows: r > 0 && c > 0 ? s.getRange(1, 1, r, c).getDisplayValues() : [] });
+  });
+  return { at: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), sheets: out };
+}
+
 /* Names on the 접근 계정 screen: Script Property ACCNAMES = {email: {c: {전체 이름: [count, last ms]}, nm: owner's name}}.
  * Every 취식/폐기 tag and 출근 save or delete counts the name it was made with for the caller's account; the screen
  * shows the owner's name for the account, else the name it used most (accName_). */
@@ -1381,7 +1526,10 @@ function apiFns_() {
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
-    setOwnerView: setOwnerView, setEatPrice: setEatPrice
+    setOwnerView: setOwnerView, setEatPrice: setEatPrice,
+    adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
+    adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
+    adminExport: adminExport
   };
 }
 function doPost(e) {
@@ -1440,7 +1588,7 @@ function api(store, fn, args, dev) {
  */
 var VM_KEY_HASH = 'oLFk1IkJGdITkNo65e09QLdJODnPVEsZ4LxXcLxZIiU';
 var VM_FROZEN_MSG = '잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.';
-var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'refreshNow'];   // answered while frozen
+var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow'];   // answered while frozen
 var DOC_TITLE = '직원 취식 목록';
 function onVm_() { return typeof CHWISIK_VM === 'object' && !!CHWISIK_VM; }
 function frozen_() { return gget_('FROZEN') === '1'; }
@@ -2272,7 +2420,7 @@ function setTag(rowHint, key, type, memberFull, month, note, me, token) {
       row = f.getRow();
     }
     var curMember = sh.getRange(row, C.MEMBER).getDisplayValue();
-    if (curMember && curMember !== actor.full) throw new Error(curMember + ' 님이 등록한 항목이라 바꿀 수 없어요.');
+    if (curMember && curMember !== actor.full && !ownerCaller_()) throw new Error(curMember + ' 님이 등록한 항목이라 바꿀 수 없어요.');
     var rng = sh.getRange(row, C.TYPE, 1, 4);
     // 마감된 달의 줄이면 월별 마감 숫자도 같이 옮김 (늦게 한 등록·취소가 취식 탭과 월별 합계를 어긋나게 하지 않게)
     var mo = sh.getRange(row, C.MONTH).getDisplayValue(), was = rng.getDisplayValues()[0];
@@ -2600,7 +2748,10 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
     if (key) {
       all.forEach(function (s) { if (s.key === key) cur = s; });
       if (!cur) throw new Error('기록을 찾지 못했어요. 새로고침해 주세요.');
-      if (cur.member !== mem.full) throw new Error('다른 직원의 기록은 고칠 수 없어요.');
+      if (cur.member !== mem.full) {   // the owner's account edits any worker's row; the row keeps its worker
+        if (!ownerCaller_()) throw new Error('다른 직원의 기록은 고칠 수 없어요.');
+        mem = authMember_(cur.member, token);
+      }
     }
     var hit = overlapOf_(all, mem.full, a, b, key, nowM);
     if (hit) throw new Error(hit.date.slice(5).replace('-', '/') + ' ' + hit.start + (hit.end ? '–' + hit.end : '') + ' 기록과 겹쳐요.');
@@ -2638,7 +2789,7 @@ function deleteShift(key, memberFull, month, token) {
     var cur = null;
     readShifts_().forEach(function (s) { if (s.key === key) cur = s; });
     if (!cur) throw new Error('기록을 찾지 못했어요. 새로고침해 주세요.');
-    if (cur.member !== mem.full) throw new Error('다른 직원의 기록은 지울 수 없어요.');
+    if (cur.member !== mem.full && !ownerCaller_()) throw new Error('다른 직원의 기록은 지울 수 없어요.');
     sh.deleteRow(cur.row);
     bumpVersion_(true);
   });
