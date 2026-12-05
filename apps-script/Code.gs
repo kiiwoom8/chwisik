@@ -131,6 +131,7 @@ var SH_LOG = '가져오기 기록';
 var SH_SHIFTS = '출근일지';
 var SH_CLOSE = '월별 마감';
 var SH_HANDOVER = '인수인계';   // who did each 인수인계 receipt (내가 했어요): 영수증 (yyyy-MM-dd|POS|NO), 직원, 등록시각
+var SH_HONOTE = '인수인계 메모';   // workers' notes on 인수인계 receipts: 영수증, 메모번호, 직원, 시각, 내용, 정정 과부족
 
 // 폐기목록 columns (1-based)
 var C = { KEY: 1, DATE: 2, TIME: 3, NAME: 4, CODE: 5, CAT: 6, QTY: 7, WPRICE: 8, WAMT: 9, MPRICE: 10, MAMT: 11, CHIT: 12, TYPE: 13, WHO: 14, MEMBER: 15, AT: 16, MONTH: 17, NOTE: 18, SRC: 19 };
@@ -427,7 +428,7 @@ function onEdit(e) {
     if (movedTo_()) return;   // the archive copy: nothing reads it any more
     var name = e.range.getSheet().getName();
     onStores_().forEach(function (st) {
-      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER].some(function (b) { return sheetName_(b, st) === name; })) return;
+      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER, SH_HONOTE].some(function (b) { return sheetName_(b, st) === name; })) return;
       var v = nextVer_(st);
       pset_('VER', v, st);
       if (name !== sheetName_(SH_MEMBERS, st)) pset_('SVER', v, st);
@@ -1622,7 +1623,7 @@ function apiFns_() {
     saveShift: saveShift, deleteShift: deleteShift,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
-    setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy,
+    setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -2300,15 +2301,23 @@ function handoverClaims_() {
   sh.getRange(2, 1, n, 2).getDisplayValues().forEach(function (r, i) { if (r[0] && r[1]) out[r[0]] = { full: r[1], row: i + 2 }; });
   return out;
 }
-/** A getHandover answer with by (who marked it) on each receipt, todo (unmarked count) and all (the viewer's grade). */
+/**
+ * A getHandover answer with by (who marked it) on each receipt, todo (unmarked count) and all (the viewer's grade);
+ * a receipt with 메모 also gets notes (oldest first) and fix (the newest 정정 과부족, or null).
+ */
 function handoverFor_(out, vw) {
-  var by = handoverClaims_(), o = {};
+  var by = handoverClaims_(), notes = handoverNotes_(), o = {};
   Object.keys(out).forEach(function (k) { o[k] = out[k]; });
   o.all = vw.all;
   o.list = (out.list || []).map(function (h) {
-    var x = {};
+    var x = {}, ns = notes[hoKey_(h)];
     Object.keys(h).forEach(function (k) { x[k] = h[k]; });
     x.by = by[hoKey_(h)] ? by[hoKey_(h)].full : '';
+    if (ns) {
+      x.notes = ns.map(function (n) { return { id: n.id, by: n.by, at: n.at, text: n.text, fix: n.fix }; });
+      x.fix = null;
+      ns.forEach(function (n) { if (n.fix !== null) x.fix = n.fix; });
+    }
     return x;
   });
   o.todo = o.list.filter(function (x) { return !x.by; }).length;
@@ -2334,6 +2343,73 @@ function setHandoverBy(month, key, memberFull, on, me, token) {
       if (cur.full !== mem.full && !ownerCaller_()) throw new Error(cur.full + ' 님이 등록한 영수증이에요.');
       handoverSheet_().deleteRow(cur.row);
     }
+  });
+  noteActor_(memberFull);
+  return getHandover(month, false, me || memberFull, token);
+}
+
+/*
+ * 인수인계 메모 (owner, 2026-12-05: "let workers comment on each 인수인계 receipt. it is possible to miscalculate the
+ * cash so later have to fix something or comment"): any name writes notes on any receipt, each with an optional
+ * 정정 과부족 (what the count really came to); the receipt shows the newest one in place of BGF's 과부족. The receipt
+ * itself (BGF) is never changed. Own notes can be changed or deleted; the owner's account deletes anyone's.
+ */
+var HONOTE_MAX = 200, HONOTE_FIX_MAX = 10000000;
+/** The 인수인계 메모 sheet of this store, made on first use. */
+function handoverNoteSheet_() {
+  var name = sheetName_(SH_HONOTE), sh = doc_().getSheetByName(name);
+  if (sh) return sh;
+  sh = doc_().insertSheet(name, doc_().getNumSheets());
+  sh.getRange(1, 1, 1, 6).setValues([['영수증', '메모번호', '직원', '시각', '내용', '정정 과부족']]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange('A:F').setNumberFormat('@');
+  return sh;
+}
+/** { 'yyyy-MM-dd|POS|NO': [{ id, by, at, text, fix (number or null), row }] } of this store, oldest first. */
+function handoverNotes_() {
+  var sh = doc_().getSheetByName(sheetName_(SH_HONOTE)), n = sh ? sh.getLastRow() - 1 : 0, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, 6).getDisplayValues().forEach(function (r, i) {
+    if (!r[0] || !r[1] || !r[2]) return;
+    var f = String(r[5]).replace(/[,\s원]/g, '').replace('−', '-');
+    (out[r[0]] = out[r[0]] || []).push({ id: r[1], by: r[2], at: r[3], text: r[4], fix: /^-?\d+$/.test(f) ? Number(f) : null, row: i + 2 });
+  });
+  Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.row - b.row; }); });
+  return out;
+}
+/**
+ * id '' = a new note by memberFull on receipt key; else that note: changed (own only), or deleted when text and fix
+ * are both empty (own; the owner's account anyone's). fix: the 정정 과부족 in won (0 = 맞음), '' / null = none.
+ * Returns the month again (getHandover shape).
+ */
+function setHandoverNote(month, key, id, memberFull, text, fix, me, token) {
+  access_();
+  key = String(key || ''); id = String(id || '');
+  if (!/^\d{4}-\d\d-\d\d\|\d+\|\d+$/.test(key)) throw new Error('영수증을 찾지 못했어요. 새로고침해 주세요.');
+  text = String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim().replace(/^[=+@]+/, '').replace(/^-/, '−').slice(0, HONOTE_MAX);
+  if (fix === '' || fix === null || fix === undefined) fix = null;
+  else {
+    fix = Number(String(fix).replace(/[,\s원]/g, '').replace('−', '-'));
+    if (!isFinite(fix) || Math.floor(fix) !== fix || Math.abs(fix) > HONOTE_FIX_MAX) throw new Error('정정 과부족은 원 단위 숫자로 적어 주세요.');
+  }
+  withLock_(function () {
+    var mem = authMember_(memberFull, token), when = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    var cur = null;
+    if (id) (handoverNotes_()[key] || []).forEach(function (n) { if (n.id === id) cur = n; });
+    if (!id) {
+      if (!text && fix === null) throw new Error('메모나 정정 과부족을 적어 주세요.');
+      var sh = handoverNoteSheet_();
+      sh.getRange(sh.getLastRow() + 1, 1, 1, 6).setValues([[key, Utilities.getUuid().slice(0, 8), mem.full, when, text, fix === null ? '' : String(fix)]]);
+      return;
+    }
+    if (!cur) throw new Error('그 메모를 찾지 못했어요. 새로고침해 주세요.');
+    if (!text && fix === null) {
+      if (cur.by !== mem.full && !ownerCaller_()) throw new Error(cur.by + ' 님이 쓴 메모예요.');
+      handoverNoteSheet_().deleteRow(cur.row);
+      return;
+    }
+    if (cur.by !== mem.full) throw new Error(cur.by + ' 님이 쓴 메모는 고칠 수 없어요.');
+    handoverNoteSheet_().getRange(cur.row, 4, 1, 3).setValues([[when, text, fix === null ? '' : String(fix)]]);
   });
   noteActor_(memberFull);
   return getHandover(month, false, me || memberFull, token);

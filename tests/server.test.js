@@ -994,6 +994,41 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('X a 관리자 name without its password, and no name, are refused', !bad.ok && /이름을 고르면/.test(bad.err) && !none.ok, [bad, none]);
   ok('X no key: refused', call('getHandover', [thisMon, false, '김성휘', ''], undefined).ok === false);
   ok('X listed for the page and answered while frozen', exec("Object.prototype.hasOwnProperty.call(apiFns_(), 'getHandover') && VM_READ_FNS_.indexOf('getHandover') >= 0"));
+  // 인수인계 메모: any name writes notes on a receipt, each with an optional 정정 과부족; the newest 정정 is the receipt's fix
+  const note = (who, id, text, fix, dev, token) => call('setHandoverNote', [thisMon, k0, id, who, text, fix, who, token || ''], dev);
+  const rc = r => (r && r.ok ? r.r.list.find(x => x.no === '8426') : null) || {};
+  ok('X no notes yet: a receipt carries no notes and no fix', h.ok && h.r.list.every(x => x.notes === undefined && x.fix === undefined), h.r);
+  let nr = note('이직원', '', '  5만원권 1장을   빼고 셌어요  ', '0', stf);
+  let x0 = rc(nr);
+  ok('X 이직원 writes a note with 정정 0: by, time, text (spaces folded), fix 0; BGF diff kept', nr.ok && x0.notes && x0.notes.length === 1 && x0.notes[0].by === '이직원' &&
+    x0.notes[0].text === '5만원권 1장을 빼고 셌어요' && x0.notes[0].fix === 0 && x0.fix === 0 && x0.diff === 50 && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(x0.notes[0].at) && !!x0.notes[0].id, nr);
+  ok('X ... kept in the 인수인계 메모 sheet; other receipts untouched', exec("handoverNotes_()['" + k0 + "'].length") === 1 && nr.r.list.filter(x => x.notes).length === 1);
+  const id1 = x0.notes ? x0.notes[0].id : '';
+  ok('X an empty note, a bad 정정 and a bad receipt key are refused', !note('이직원', '', ' ', '', stf).ok && !note('이직원', '', 'x', '1.5', stf).ok && !note('이직원', '', 'x', 'abc', stf).ok &&
+    !call('setHandoverNote', [thisMon, 'x|1|2', '', '이직원', 'x', '', '이직원', ''], stf).ok);
+  nr = note('김성휘', '', '=SUM(A1) 확인함', '', own);
+  x0 = rc(nr);
+  ok('X a second note (text only, a leading = dropped) keeps the fix of the first', nr.ok && x0.notes.length === 2 && x0.notes[1].text === 'SUM(A1) 확인함' && x0.notes[1].fix === null && x0.fix === 0, x0);
+  nr = note('김성휘', '', '-3,000 다시 셈', '−3,000', own);
+  x0 = rc(nr);
+  ok("X the newest 정정 wins ('−3,000' read as -3000; a leading - kept as −)", nr.ok && x0.notes.length === 3 && x0.fix === -3000 && x0.notes[2].text === '−3,000 다시 셈', x0);
+  const id3 = x0.notes ? x0.notes[2].id : '';
+  const other = note('이직원', id3, '내가 고침', '', stf);
+  ok("X a 직원 cannot change or delete someone else's note", !other.ok && /님이 쓴 메모/.test(other.err) && !note('이직원', id3, '', '', stf).ok, other);
+  nr = note('이직원', id1, '다시 세니 맞아요', '', stf);
+  x0 = rc(nr);
+  ok('X 이직원 changes their own note: new text, no 정정 any more -> fix from the newest left', nr.ok && x0.notes.length === 3 && x0.fix === -3000 &&
+    x0.notes.some(n => n.id === id1 && n.text === '다시 세니 맞아요' && n.fix === null), x0);
+  nr = note('이직원', id1, '', '', stf);
+  x0 = rc(nr);
+  ok('X ... and deletes it', nr.ok && x0.notes.length === 2 && !x0.notes.some(n => n.id === id1), x0);
+  ok("X the owner's account cannot change another's note", !note('김성휘', id1, 'x', '', own).ok);
+  note('이직원', '', '이직원 메모', '', stf);
+  const idS = (rc(call('getHandover', [thisMon, false, '김성휘', ''], own)).notes || []).find(n => n.by === '이직원').id;
+  ok("X the owner's account deletes anyone's note", note('김성휘', idS, '', '', own).ok && rc(call('getHandover', [thisMon, false, '김성휘', ''], own)).notes.length === 2);
+  ok('X a note without the name\'s password is refused', !note('김성휘', '', 'x', '', stf, 'old-token').ok);
+  ok('X a missing note id is refused', !note('이직원', 'nope', 'x', '', stf).ok);
+  ok('X setHandoverNote is listed for the page, not answered while frozen', exec("Object.prototype.hasOwnProperty.call(apiFns_(), 'setHandoverNote') && VM_READ_FNS_.indexOf('setHandoverNote') < 0"));
   exec("GRADES = {}");
 }
 

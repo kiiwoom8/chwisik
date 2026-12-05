@@ -13,7 +13,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
 인수인계 tab (any picked name): four made-up final 인수인계 receipts in 둘리점 this month, 전*훈 marked one (내가 했어요; setHandoverBy marks / takes back,
-?claimfail=1 refuses); every name sees every amount; the 담당 shown is only who marked it; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
+?claimfail=1 refuses); yesterday 07:22 has two 메모 (이국환's with 정정 과부족 +1,000; setHandoverNote writes / changes / deletes, ?notefail=1 refuses); every name sees every amount; the 담당 shown is only who marked it; 두왕점 says 전산 연결 전; ?hofail=1 = getHandover refuses.
 ?admin=1 = this phone is the owner's: 더보기 > 접근 계정 with 2 waiting, 3 allowed, 1 cut (names: owner-set / most-used; ?accfail=1: setAccess / setAccName / setAutoAllow refuse;
 ?auto=1: 새 요청 자동 허용 is on, 47 h left); 더보기 > 관리 answers with made-up data (?admfail=1: its actions refuse, ?liveerr=1: 두왕점 shows an error).
 ?own=1 = 등급 on: 김성휘 is 관리자 (sees all), anyone else sees only their own 취식 / 원가 (월별 합계: others' 취식 '–', no 취식 합계).
@@ -105,6 +105,9 @@ stub = r'''
   }
   var ADM = { liveOff: false, devPw: true, pw2: false, backups: [{ slot: "D4", name: "목요일", when: "2026-12-04 00:01" }, { slot: "D3", name: "수요일", when: "2026-12-03 00:01" }] };
   var HOBY = {};   // 인수인계 receipt (d|pos|no) -> who marked it (yesterday 07:22: 전병훈)
+  var HONOTE = {};   // 인수인계 receipt (d|pos|no) -> its 메모 [{id, by, at, text, fix}] (yesterday 07:22: 이국환 with 정정 +1,000, 전병훈 text only)
+  HONOTE[d(1) + "|01|2640"] = [{ id: "n1", by: "이국환", at: d(1) + " 09:10", text: "계산대 밑에서 5천원권 1장 찾았어요. 다시 세니 1,000원 남아요.", fix: 1000 }, { id: "n2", by: "전병훈", at: d(1) + " 13:02", text: "확인했어요.", fix: null }];
+  var HN_SEQ = 3;
   HOBY[d(1) + "|01|2640"] = "전병훈";
   var F = {
     getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined }, month: month(st, mon, me) }; },
@@ -180,6 +183,7 @@ stub = r'''
       var all = me === "김성휘" || !!Q.get("admin");
       list = list.map(function (x) {
         var k = x.d + "|" + x.pos + "|" + x.no; x.by = HOBY[k] || "";
+        var ns = HONOTE[k]; if (ns && ns.length) { x.notes = ns.slice(); x.fix = null; ns.forEach(function (n) { if (n.fix !== null) x.fix = n.fix; }); }
         return x;
       });
       return { month: m, store: st, list: list, at: "02:30", wait: "", err: "", ms: Date.now(), all: all, todo: list.filter(function (x) { return !x.by; }).length };
@@ -187,6 +191,20 @@ stub = r'''
     setHandoverBy: function (st, m, key, member, on, me) {
       if (Q.get("claimfail")) throw new Error("이미 이국환 님이 등록했어요.");
       if (on) HOBY[key] = member; else delete HOBY[key];
+      return F.getHandover(st, m, false, me);
+    },
+    // 인수인계 메모: id "" = new, both empty = delete; own only (the owner's account deletes anyone's). ?notefail=1 refuses.
+    setHandoverNote: function (st, m, key, id, member, text, fix, me) {
+      if (Q.get("notefail")) throw new Error("저장하지 못했어요 (stub)");
+      var ns = HONOTE[key] = HONOTE[key] || [], at = new Date(Date.now() + 540 * 60000).toISOString().slice(0, 16).replace("T", " ");
+      fix = fix === "" || fix === null || fix === undefined ? null : Number(fix);
+      if (!id) { if (!text && fix === null) throw new Error("메모나 정정 과부족을 적어 주세요."); ns.push({ id: "n" + HN_SEQ++, by: member, at: at, text: text, fix: fix }); }
+      else {
+        var i = ns.findIndex(function (n) { return n.id === id; });
+        if (i < 0) throw new Error("그 메모를 찾지 못했어요. 새로고침해 주세요.");
+        if (!text && fix === null) { if (ns[i].by !== member && !Q.get("admin")) throw new Error(ns[i].by + " 님이 쓴 메모예요."); ns.splice(i, 1); }
+        else { if (ns[i].by !== member) throw new Error(ns[i].by + " 님이 쓴 메모는 고칠 수 없어요."); ns[i] = { id: id, by: member, at: at, text: text, fix: fix }; ns.sort(function (a, b) { return a.at < b.at ? -1 : 1; }); }
+      }
       return F.getHandover(st, m, false, me);
     },
     refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : "pw" }; },

@@ -228,7 +228,7 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.02em; flex
 .search { width: 100%; height: 42px; padding: 0 12px 0 38px; border-radius: 8px; border: 1px solid transparent; font-size: 16px;
   background: var(--band) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b95a1' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='M16 16l4 4'/%3E%3C/svg%3E") no-repeat 12px 50% / 18px 18px;
   transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
-input::placeholder { color: var(--ph); opacity: 1; }
+input::placeholder, textarea::placeholder { color: var(--ph); opacity: 1; }
 .search:focus { outline: none; background-color: var(--sheet); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 main .wrap { padding-block: 8px calc(110px + env(safe-area-inset-bottom, 0px)); }
@@ -288,13 +288,36 @@ button.row.ho[aria-expanded="true"] { background: var(--band); }
 .hd.plus b { color: var(--cost); }
 .hd.minus b { color: var(--void); }
 .hd.zero b { color: var(--muted); font-weight: 500; }
-/* 내가 했어요 bar under a receipt: who did it, and the button */
-.hoby { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px 10px; font-size: 12.5px; color: var(--muted); }
+/* 내가 했어요 bar under a receipt: who did it, and the buttons (메모, 내가 했어요 / 취소); wraps under big phone text */
+.hoby { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding: 0 12px 10px; font-size: 12.5px; color: var(--muted); }
+.hoby > span { min-width: 0; }
 .hoby.open { background: var(--band); }
 .hoby b { color: var(--ink); font-weight: 600; }
 .hoby .todo { color: var(--ov3); font-weight: 600; }
+.hoby .hobtns { display: flex; gap: 6px; margin-left: auto; }
 .hoby .stamp { height: 34px; font-size: 13px; background: var(--accent-soft); color: var(--accent); }
-.hoby .stamp.undo { color: var(--muted); font-weight: 600; }
+.hoby .stamp.undo, .hoby .stamp.memo { color: var(--muted); font-weight: 600; }
+.hoby .stamp.memo { background: var(--band); }
+.hoby.open .stamp.memo { background: var(--sheet); }
+/* 정정 과부족 (from a 메모) on the receipt's right, BGF's 과부족 struck through under it */
+.ho .hd .was { display: block; font-size: 11px; color: var(--muted); }
+/* 인수인계 메모: always under the receipt's bar */
+.honotes { display: grid; gap: 6px; padding: 0 12px 10px; }
+.honotes.open { background: var(--band); }
+.honote { display: block; width: 100%; min-width: 0; border: 0; border-left: 3px solid var(--rule); border-radius: 0 6px 6px 0; background: var(--band); padding: 7px 10px; text-align: left; font: inherit; color: var(--ink); font-size: 13.5px; line-height: 1.45; }
+.honotes.open .honote { background: var(--sheet); }
+button.honote { cursor: pointer; }
+button.honote:focus-visible { outline-offset: -2px; }
+.honote .nh { font-size: 12px; color: var(--muted); }
+.honote .nh b { color: var(--ink); font-weight: 600; }
+.honote .nh .ed { margin-left: 6px; color: var(--accent); font-weight: 600; }
+.honote .nf { font-weight: 600; }
+.honote .nt { overflow-wrap: anywhere; }
+.hnfix { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.hnfix .seg::before { top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); }
+.hnfix .seg { padding: 3px; }
+.hnfix .seg button { height: 38px; padding: 0 10px; font-size: 13.5px; }
+.seg button:disabled { cursor: default; }
 button.row.ho, div.row.ho { border-bottom: 0; }
 .hodet { padding: 6px 12px 12px; background: var(--band); }
 .hodet table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -437,8 +460,8 @@ td .bystore .bs1 { white-space: nowrap; }
 .names button:focus-visible { outline-offset: -2px; }
 .addrow { display: flex; gap: 8px; }
 /* text fields: filled gray, white with a green ring while typing */
-.addrow input, .fld input, .accadd input { border: 1px solid transparent; background: var(--band); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
-.addrow input:focus, .fld input:focus, .accadd input:focus { outline: none; background: var(--sheet); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.addrow input, .fld input, .fld textarea, .accadd input { border: 1px solid transparent; background: var(--band); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.addrow input:focus, .fld input:focus, .fld textarea:focus, .accadd input:focus { outline: none; background: var(--sheet); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .addrow input { flex: 1; min-width: 0; padding: 11px 12px; border-radius: 8px; font-size: 16px; color: var(--ink); }
 .primary { border: 0; border-radius: 8px; padding: 12px 16px; min-height: 48px; cursor: pointer; background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 15px; }
 .primary.danger { background: var(--void); color: #fff; }
@@ -450,6 +473,8 @@ td .bystore .bs1 { white-space: nowrap; }
 .card .warn { color: var(--ink); font-size: 14.5px; }
 .fld { display: grid; gap: 6px; font-size: 13px; font-weight: 500; color: var(--muted); min-width: 0; }
 .fld input { width: 100%; min-width: 0; padding: 11px 12px; border-radius: 8px; font-size: 16px; color: var(--ink); }
+.fld textarea { width: 100%; min-width: 0; padding: 11px 12px; border-radius: 8px; font: inherit; font-size: 16px; line-height: 1.45; color: var(--ink); resize: vertical; }
+.fld input:disabled, .fld textarea:disabled { opacity: 1; color: var(--ink); -webkit-text-fill-color: var(--ink); }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .card .hint { font-size: 13px; }
 .card .hint.bad { color: var(--void); }
@@ -620,6 +645,24 @@ body.gated { overflow: hidden; }
     <p class="hint" id="sfHint"></p>
     <label class="fld">메모 (선택)<input type="text" id="sfMemo" maxlength="40" placeholder="예: 대타, 늦게 찍음" autocomplete="off"></label>
     <div class="btnrow"><button type="button" class="ghost danger" id="sfDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="sfCancel">취소</button><button type="submit" class="primary" id="sfSave">저장</button></div>
+  </form>
+</div>
+
+<div class="sheet" id="hoNoteEd" hidden>
+  <form class="card" id="hnForm" role="dialog" aria-modal="true" aria-labelledby="hnTitle" novalidate>
+    <h2 id="hnTitle">인수인계 메모</h2>
+    <p id="hnWhat"></p>
+    <label class="fld">메모<textarea id="hnText" rows="3" maxlength="200" placeholder="예: 5만원권 1장을 빼고 셌어요. 다시 세니 맞아요."></textarea></label>
+    <div class="fld" role="group" aria-labelledby="hnFixL"><span id="hnFixL">정정 과부족 (다시 세 보니 달랐을 때만)</span>
+      <div class="hnfix">
+        <div class="seg" id="hnSign" role="radiogroup" aria-label="모자람 또는 남음">
+          <button type="button" role="radio" data-s="-1" aria-checked="true">모자람 −</button><button type="button" role="radio" data-s="1" aria-checked="false">남음 +</button>
+        </div>
+        <input type="text" id="hnFix" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="금액 (0 = 맞음)" aria-label="정정 과부족 금액">
+      </div>
+    </div>
+    <p class="note" id="hnNote">비워 두면 영수증 과부족 그대로예요. 영수증은 바뀌지 않고, 정정한 금액이 영수증 옆에 보여요.</p>
+    <div class="btnrow"><button type="button" class="ghost danger" id="hnDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="hnCancel">취소</button><button type="submit" class="primary" id="hnSave">저장</button></div>
   </form>
 </div>
 
@@ -946,7 +989,7 @@ body.gated { overflow: hidden; }
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(st, fn, args, dev);
     });
     p = p.then(null, function (e) { if (isAccessErr(e)) gate(); throw e; });
-    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy)$/.test(fn);
+    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote)$/.test(fn);
     if (write) writesInFlight++;
     // Page code is shared by all stores. Other replies for a store we left are dropped.
     return new Promise(function (resolve, reject) {
@@ -1463,25 +1506,34 @@ body.gated { overflow: hidden; }
     info.appendChild(mk("div", "meta num", "현금 " + fmt(x.cash) + " · 재고 " + fmt(x.stock)));
     info.appendChild(mk("div", "meta num", "POS " + x.pos + (x.nw ? " · 신규 " + x.nw : "") + " · No." + x.no));
     b.appendChild(info);
-    var hd = mk("div", "hd " + diffCls(x.diff));
-    hd.appendChild(mk("b", "num", x.diff ? signed(x.diff) : "0"));
-    hd.appendChild(mk("small", "", x.diff ? "과부족" : "맞음"));
+    var fx = typeof x.fix === "number", dv = fx ? x.fix : x.diff;   // a 정정 과부족 from a 메모 stands in for BGF's, which stays struck through
+    var hd = mk("div", "hd " + diffCls(dv));
+    hd.appendChild(mk("b", "num", dv ? signed(dv) : "0"));
+    hd.appendChild(mk("small", "", fx ? "정정" : x.diff ? "과부족" : "맞음"));
+    if (fx) hd.appendChild(mk("s", "was num", x.diff ? signed(x.diff) : "0"));
     b.appendChild(hd);
     b.addEventListener("click", function () { if (HO_OPEN[key]) delete HO_OPEN[key]; else HO_OPEN[key] = 1; render(); });
     var bar = mk("div", "hoby" + (open ? " open" : ""));
     if (x.by) { var who = mk("span", ""); who.appendChild(mk("b", "", x.by)); who.appendChild(document.createTextNode(" 님이 했어요")); bar.appendChild(who); }
     else bar.appendChild(mk("span", "todo", "누가 했는지 아직 없어요"));
-    var me = memberOf(S.me);
+    var me = memberOf(S.me), btns = mk("div", "hobtns");
+    if (me) {
+      var nb = mk("button", "stamp memo", "메모"); nb.type = "button";
+      nb.addEventListener("click", function () { openHoNote(x, null); });
+      btns.appendChild(nb);
+    }
     if (!x.by && me) {
       var c = mk("button", "stamp", "내가 했어요"); c.type = "button";
       c.addEventListener("click", function () { hoClaim(x, true); });
-      bar.appendChild(c);
+      btns.appendChild(c);
     } else if (x.by && me && (x.by === S.me || S.admin)) {   // own mark (the owner's account: anyone's) can be taken back
       var u = mk("button", "stamp undo", "취소"); u.type = "button";
       u.addEventListener("click", function () { hoClaim(x, false); });
-      bar.appendChild(u);
+      btns.appendChild(u);
     }
-    if (!open) return [b, bar];
+    bar.appendChild(btns);
+    var notes = hoNotes(x, open);
+    if (!open) return notes ? [b, bar, notes] : [b, bar];
     var det = mk("div", "hodet"), t = mk("table", "num"), hr = mk("tr");
     ["권종", "매수", "금액"].forEach(function (s) { hr.appendChild(mk("th", "", s)); });
     t.appendChild(hr);
@@ -1490,11 +1542,99 @@ body.gated { overflow: hidden; }
     tr(["현금 합계", "", fmt(x.cash)], "sep b");
     tr(["현금 재고", "", fmt(x.stock)], "b");
     tr(["과부족", "", signed(x.diff)], "b");
+    if (fx) tr(["정정 과부족", "", x.fix ? signed(x.fix) : "0 (맞음)"], "b");
     (x.vouchers || []).forEach(function (r, i) { tr([r[0].replace(/^상품권/, "상품권 "), fmt(r[1]) + "장", ""], i ? "" : "sep"); });
     (x.gifts || []).forEach(function (r, i) { tr(["문화상품권 " + r[0], "결제 " + fmt(r[1]), "회입 " + fmt(r[2])], i || (x.vouchers || []).length ? "" : "sep"); });
     det.appendChild(t);
-    return [b, det, bar];
+    return notes ? [b, det, bar, notes] : [b, det, bar];
   }
+  /* 인수인계 메모 (owner, 2026-12-05: "let workers comment on each 인수인계 receipt. it is possible to miscalculate the cash
+     so later have to fix something or comment"): every name writes notes on any receipt, each with an optional 정정 과부족
+     (x.fix = the newest one, shown in place of BGF's). Notes always show under the receipt's bar; tapping one's own opens
+     it to change or delete (the owner's account: anyone's, delete only). */
+  /** "2026-12-05 08:10" → "12/5 08:10" */
+  function noteAt(at) { var m = /^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(at || ""); return m ? +m[1] + "/" + +m[2] + " " + m[3] : at || ""; }
+  function hoNotes(x, open) {
+    if (!x.notes || !x.notes.length) return null;
+    var box = mk("div", "honotes" + (open ? " open" : ""));
+    x.notes.forEach(function (n) {
+      var mine = n.by === S.me && !!memberOf(S.me), can = mine || !!S.admin;
+      var el = mk(can ? "button" : "div", "honote");
+      if (can) { el.type = "button"; el.addEventListener("click", function () { openHoNote(x, n); }); }
+      var h = mk("div", "nh");
+      h.appendChild(mk("b", "", n.by)); h.appendChild(document.createTextNode(" · " + noteAt(n.at)));
+      if (can) h.appendChild(mk("span", "ed", mine ? "고치기" : "지우기"));
+      el.appendChild(h);
+      if (typeof n.fix === "number") el.appendChild(mk("div", "nf num", "정정 과부족 " + (n.fix ? signed(n.fix) : "0 (맞음)")));
+      if (n.text) el.appendChild(mk("div", "nt", n.text));
+      box.appendChild(el);
+    });
+    return box;
+  }
+  var HN = null;   // the open 메모 editor: { m, key, n (null = new), ro (someone else's: delete only), sign }
+  function hnSign(s) {
+    if (HN) HN.sign = s;
+    $("hnSign").classList.toggle("m", s > 0);
+    Array.prototype.forEach.call($("hnSign").children, function (b) { b.setAttribute("aria-checked", +b.getAttribute("data-s") === s ? "true" : "false"); });
+  }
+  function openHoNote(x, n) {
+    var me = memberOf(S.me);
+    if (!me) { openPicker(); return; }
+    if (needPw(me)) { openPw("login", me.full); return; }
+    var ro = !!n && n.by !== S.me;
+    HN = { m: S.month, key: x.d + "|" + x.pos + "|" + x.no, n: n, ro: ro, sign: -1 };
+    $("hnTitle").textContent = !n ? "인수인계 메모" : ro ? n.by + " 님의 메모" : "메모 고치기";
+    $("hnWhat").textContent = dayLabel(x.d) + " " + x.t + " 영수증 · 과부족 " + (x.diff ? signed(x.diff) : "0 (맞음)") + (n ? "" : " · " + S.me + " 님 이름으로 남겨요");
+    $("hnText").value = n ? n.text : "";
+    var f = n && typeof n.fix === "number" ? n.fix : null;
+    $("hnFix").value = f === null ? "" : fmt(Math.abs(f));
+    hnSign(f ? (f > 0 ? 1 : -1) : x.diff > 0 ? 1 : -1);
+    $("hnText").disabled = $("hnFix").disabled = ro;
+    Array.prototype.forEach.call($("hnSign").children, function (b) { b.disabled = ro; });
+    $("hnNote").hidden = ro;
+    $("hnDel").hidden = !n; $("hnSave").hidden = ro;
+    $("hnSave").disabled = $("hnDel").disabled = false;
+    $("hoNoteEd").hidden = false;
+    if (!ro) setTimeout(function () { $("hnText").focus(); }, 50);
+  }
+  function closeHoNote() { $("hoNoteEd").hidden = true; HN = null; }
+  /** The typed 정정 과부족 in won with its sign (0 = 맞음), or null when left empty. */
+  function hnFixVal() { var v = $("hnFix").value.replace(/\D/g, ""); return v === "" ? null : HN.sign * Number(v) || 0; }
+  /** Saves (text / fix) or deletes (both empty) through setHandoverNote; the editor stays open on a refusal so nothing typed is lost. */
+  function hnSend(text, fix, done) {
+    var h = HN, cur = HO[h.m];
+    $("hnSave").disabled = $("hnDel").disabled = true;
+    busy(1); HO_W++;
+    run("setHandoverNote", h.m, h.key, h.n ? h.n.id : "", S.me, text, fix, S.me, tok()).then(function (res) {
+      busy(-1); HO_W--;
+      if (res && !HO_W && HO[h.m] === cur) { HO[h.m] = res; HO_AT[h.m] = Date.now(); }
+      else if (!HO_W) hoLoad(h.m, false, true);
+      if (HN === h) closeHoNote();
+      snack(done); render();
+    }, function (e) {
+      busy(-1); HO_W--;
+      if (HN === h) $("hnSave").disabled = $("hnDel").disabled = false;
+      if (isAuthErr(e)) { openPw("login", S.me); snack(errMsg(e)); return; }
+      snack("저장하지 못했어요: " + errMsg(e));
+    });
+  }
+  Array.prototype.forEach.call($("hnSign").children, function (b) { b.addEventListener("click", function () { hnSign(+b.getAttribute("data-s")); }); });
+  $("hnFix").addEventListener("input", function () { var d = this.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 7); this.value = d ? fmt(+d) : ""; });
+  $("hnForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!HN || HN.ro) return;
+    var text = $("hnText").value.replace(/\s+/g, " ").trim(), fix = hnFixVal();
+    if (!text && fix === null) { snack(HN.n ? "지우려면 [삭제]를 눌러 주세요." : "메모나 정정 과부족을 적어 주세요."); return; }
+    hnSend(text, fix, HN.n ? "메모를 고쳤어요" : "메모를 남겼어요");
+  });
+  $("hnDel").addEventListener("click", function () {
+    if (!HN) return;
+    if (!HN.ro) { hnSend("", null, "메모를 지웠어요"); return; }
+    var h = HN;   // someone else's note (the owner's account): ask first
+    confirmBox("메모 지우기", h.n.by + " 님이 쓴 메모를 지울까요?", "지우기", true, function () { if (HN === h) hnSend("", null, "메모를 지웠어요"); });
+  });
+  $("hnCancel").addEventListener("click", closeHoNote);
+  $("hoNoteEd").addEventListener("click", function (e) { if (e.target === this) closeHoNote(); });
   /** 내가 했어요 (on) / 취소: shows at once; the server's answer replaces the month once no other mark is on its way
       (an older answer would undo a newer tap); a refusal puts it back and reads the month again (someone else may have marked it). */
   var HO_W = 0;
@@ -2936,7 +3076,8 @@ body.gated { overflow: hidden; }
     S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.members = [];
     S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {};
-    ["picker", "pwSheet", "shiftEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
+    ["picker", "pwSheet", "shiftEd", "hoNoteEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
+    HN = null;
     $("snack").hidden = true;
     status("");
     if (!loadCache()) render();
@@ -3190,6 +3331,7 @@ body.gated { overflow: hidden; }
     else if (!$("storeSheet").hidden) closeStores();
     else if (!$("pwSheet").hidden) closePw();
     else if (!$("shiftEd").hidden) closeEditor();
+    else if (!$("hoNoteEd").hidden) closeHoNote();
     else if (!$("picker").hidden && memberOf(S.me)) $("picker").hidden = true;
   });
   var hiddenAt = 0;
