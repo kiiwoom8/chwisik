@@ -945,6 +945,12 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('X a negative 과부족; the count started again and the one without the count left out', L[0].diff === -4000 && L[0].cash === 127900 && L[1].no === '8500' && L[1].diff === 0 && !L.some(x => x.no === '8401' || x.diff === null), L);
   const blankP = exec("parseHandover_(" + JSON.stringify(blank) + ")");
   ok('X ... (a receipt printed without the count parses with cash / diff null)', blankP && blankP.cash === null && blankP.diff === null && blankP.who === '박*원', blankP);
+  const LO = h.ok ? h.r.left || [] : [];
+  ok("X the owner's account also gets the receipts left out: why, what replaced a redone one, the print of one without the count",
+    LO.length === 2 && LO[0].why === 'nocount' && LO[0].t === '07:30' && (LO[0].raw || []).some(l => /POS 인수인계/.test(l)) &&
+    LO[1].why === 'redone' && LO[1].no === '8401' && LO[1].redoneBy === today + '|01|8426' && !LO[1].raw, LO);
+  const lw = call('getHandover', [thisMon, false, '이직원', ''], stf);
+  ok('X ... nobody else does', lw.ok && lw.r.list.length === 3 && lw.r.left === undefined, lw);
   ok('X finalHandovers_: 60 min apart still counted again, 61 not; another POS is apart', exec(`(function () {
     var r = function (t, pos, nw) { return { d: '2026-12-01', t: t, pos: pos, no: t, nw: nw, diff: 0 }; };
     var a = finalHandovers_([r('10:00', '01', '01'), r('11:00', '01', '01'), r('11:00', '02', '01')]).map(function (h) { return h.t + h.pos; }).join();

@@ -1012,8 +1012,13 @@ function fetchHandover_(s, fromYmd, toYmd) {
     if (!by[k]) { by[k] = []; order.push(k); }
     by[k].push(String(x.JNL_CONT || '').replace(/\s+$/, ''));
   });
-  return order.map(function (k) { return parseHandover_(by[k]); }).filter(function (h) { return h; })
-    .sort(function (a, b) { var x = a.d + a.t + a.no, y = b.d + b.t + b.no; return x < y ? 1 : x > y ? -1 : 0; });
+  // A receipt without the count, or one parseHandover_ can't read (bad), keeps its printed lines (raw): finalHandovers_
+  // leaves both out of the list and the owner's account sees them in getHandover's left.
+  return order.map(function (k) {
+    var h = parseHandover_(by[k]) || { d: '', t: '', pos: '', no: k, who: '', nw: '', cash: null, stock: null, diff: null, bad: true };
+    if (h.diff === null) h.raw = by[k].slice(0, 80);
+    return h;
+  }).sort(function (a, b) { var x = a.d + a.t + a.no, y = b.d + b.t + b.no; return x < y ? 1 : x > y ? -1 : 0; });
 }
 
 /**
@@ -1053,17 +1058,29 @@ function parseHandover_(lines) {
  * handovers 62 min or more. list: parseHandover_ receipts, any order; returns them newest first.
  */
 var HANDOVER_REDO_MIN = 60;
-function finalHandovers_(list) {
+function finalHandovers_(list, left) {
   var at = function (h) { return Date.UTC(+h.d.slice(0, 4), +h.d.slice(5, 7) - 1, +h.d.slice(8, 10), +h.t.slice(0, 2), +h.t.slice(3, 5)) / 60000; };
   var key = function (h) { return h.d + h.t + h.no; };
+  var drop = function (h, why, by) {   // left (optional array): every receipt left out, with why and the receipt that replaced it
+    if (!left) return;
+    var x = {};
+    Object.keys(h).forEach(function (k) { x[k] = h[k]; });
+    x.why = why;
+    if (by) x.redoneBy = hoKey_(by);
+    left.push(x);
+  };
   var next = {};
-  return list.filter(function (h) { return h.diff !== null; })
+  var out = list.filter(function (h) { if (h.diff !== null) return true; drop(h, h.bad ? 'unread' : 'nocount'); return false; })
     .sort(function (a, b) { return key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0; })
     .filter(function (h) {
       var n = next[h.pos];
       next[h.pos] = h;
-      return !(n && n.nw === h.nw && at(n) - at(h) <= HANDOVER_REDO_MIN);
+      var redone = n && n.nw === h.nw && at(n) - at(h) <= HANDOVER_REDO_MIN;
+      if (redone) drop(h, 'redone', n);
+      return !redone;
     });
+  if (left) left.sort(function (a, b) { return key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0; });
+  return out;
 }
 
 /**
@@ -2254,7 +2271,7 @@ function handoverRaw_(month, fresh) {
   var now = new Date(), cur = Utilities.formatDate(now, TZ, 'yyyy-MM');
   month = /^\d{4}-\d\d$/.test(String(month || '')) ? String(month) : cur;
   var st = store_(), ch = CHAINS[st.chain];
-  var out = { month: month, store: st.id, list: [], at: '', wait: '', err: '' };
+  var out = { month: month, store: st.id, list: [], left: [], at: '', wait: '', err: '' };
   if (!ch || !ch.handover) { out.wait = 'adapter'; return out; }
   if (!pget_(ch.pwKey, st)) { out.wait = 'pw'; return out; }
   if (month > cur) return out;
@@ -2264,7 +2281,7 @@ function handoverRaw_(month, fresh) {
   var from = month.replace('-', '') + '01';
   var to = month === cur ? ymd_(now) : month.replace('-', '') + String(new Date(Date.UTC(y, mo, 0)).getUTCDate());
   try {
-    out.list = finalHandovers_(ch.handover(from, to));
+    out.list = finalHandovers_(ch.handover(from, to), out.left);
   } catch (e) {
     var msg = '전산에서 인수인계를 가져오지 못했어요: ' + String(e && e.message || e).slice(0, 160);
     if (kept) { kept.err = msg; return kept; }   // the last good list stays on screen, with the reason
@@ -2309,6 +2326,7 @@ function handoverFor_(out, vw) {
   var by = handoverClaims_(), notes = handoverNotes_(), o = {};
   Object.keys(out).forEach(function (k) { o[k] = out[k]; });
   o.all = vw.all;
+  if (!ownerCaller_()) delete o.left;   // the receipts left out (no count, counted again, unread), with their print: the owner's account only
   o.list = (out.list || []).map(function (h) {
     var x = {}, ns = notes[hoKey_(h)];
     Object.keys(h).forEach(function (k) { x[k] = h[k]; });
