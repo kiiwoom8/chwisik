@@ -1014,11 +1014,22 @@ function fetchHandover_(s, fromYmd, toYmd) {
   });
   // A receipt without the count, or one parseHandover_ can't read (bad), keeps its printed lines (raw): finalHandovers_
   // leaves both out of the list and the owner's account sees them in getHandover's left.
-  return order.map(function (k) {
+  return order.map(function (k, i) {
     var h = parseHandover_(by[k]) || { d: '', t: '', pos: '', no: k, who: '', nw: '', cash: null, stock: null, diff: null, bad: true };
+    h.seq = i + 1;   // BGF's journal order: the printed order within a minute (hoNewer_)
     if (h.diff === null) h.raw = by[k].slice(0, 80);
     return h;
-  }).sort(function (a, b) { var x = a.d + a.t + a.no, y = b.d + b.t + b.no; return x < y ? 1 : x > y ? -1 : 0; });
+  }).sort(hoNewer_);
+}
+
+/**
+ * Newest first: the printed date and time, then, within the same minute, BGF's journal order (seq: later in the answer
+ * = printed later). Not the receipt number: it is not in printed order (2026-12-07 04:54 at 둘리점: No.6294 −8,100,
+ * then the count again No.5888 0; the same number comes back on other days).
+ */
+function hoNewer_(a, b) {
+  var x = a.d + a.t, y = b.d + b.t;
+  return x < y ? 1 : x > y ? -1 : (b.seq || 0) - (a.seq || 0);
 }
 
 /**
@@ -1060,7 +1071,6 @@ function parseHandover_(lines) {
 var HANDOVER_REDO_MIN = 60;
 function finalHandovers_(list, left) {
   var at = function (h) { return Date.UTC(+h.d.slice(0, 4), +h.d.slice(5, 7) - 1, +h.d.slice(8, 10), +h.t.slice(0, 2), +h.t.slice(3, 5)) / 60000; };
-  var key = function (h) { return h.d + h.t + h.no; };
   var drop = function (h, why, by) {   // left (optional array): every receipt left out, with why and the receipt that replaced it
     if (!left) return;
     var x = {};
@@ -1071,7 +1081,7 @@ function finalHandovers_(list, left) {
   };
   var next = {};
   var out = list.filter(function (h) { if (h.diff !== null) return true; drop(h, h.bad ? 'unread' : 'nocount'); return false; })
-    .sort(function (a, b) { return key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0; })
+    .sort(hoNewer_)
     .filter(function (h) {
       var n = next[h.pos];
       next[h.pos] = h;
@@ -1079,7 +1089,7 @@ function finalHandovers_(list, left) {
       if (redone) drop(h, 'redone', n);
       return !redone;
     });
-  if (left) left.sort(function (a, b) { return key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0; });
+  if (left) left.sort(hoNewer_);
   return out;
 }
 
@@ -2275,7 +2285,7 @@ function handoverRaw_(month, fresh) {
   if (!ch || !ch.handover) { out.wait = 'adapter'; return out; }
   if (!pget_(ch.pwKey, st)) { out.wait = 'pw'; return out; }
   if (month > cur) return out;
-  var key = 'ho2|' + st.id + '|' + month, kept = bigGet_(key);   // ho2: final receipts only (ho kept them all)
+  var key = 'ho3|' + st.id + '|' + month, kept = bigGet_(key);   // ho3: same-minute receipts in BGF's order (ho2 by number, ho all)
   if (kept && (!fresh || Date.now() - Number(kept.ms || 0) < HANDOVER_FRESH_S * 1000)) return kept;
   var y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7));
   var from = month.replace('-', '') + '01';

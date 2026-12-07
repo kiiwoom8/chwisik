@@ -958,6 +958,11 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
     var c = finalHandovers_([{ d: '2026-11-30', t: '23:50', pos: '01', no: '1', nw: '01', diff: 0 }, { d: '2026-12-01', t: '00:10', pos: '01', no: '2', nw: '01', diff: 0 }]).length;
     return a === '11:0001,11:0002' && b === 2 && c === 1;
   })()`));
+  ok('X finalHandovers_: two receipts in the same minute: the one BGF printed later (seq) is final, whatever the receipt number', exec(`(function () {
+    var r = function (seq, no, diff) { return { d: '2026-12-07', t: '04:54', pos: '01', no: no, nw: '01', diff: diff, seq: seq }; };
+    var a = finalHandovers_([r(1, '6294', -8100), r(2, '5888', 0)]), b = finalHandovers_([r(2, '5888', 0), r(1, '6294', -8100)]);
+    return a.length === 1 && a[0].no === '5888' && a[0].diff === 0 && b.length === 1 && b[0].no === '5888';
+  })()`));
   const n1 = log.fetch.length;
   h = call('getHandover', [thisMon, true, '김성휘', ''], own);
   ok('X kept: a second call (also a refresh right after) does not ask BGF', h.ok && h.r.list.length === 3 && log.fetch.length === n1);
