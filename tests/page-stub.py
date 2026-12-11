@@ -52,6 +52,8 @@ stub = r'''
   // yesterday 00:00 – 08:00 empty), and 김성휘's usual shift is 22:00 – 08:00: 내가 근무했어요 on either fills that night
   if (Q.get("night")) DB["25377"].shifts.push([10, "n1", d(2), "전병훈", "08:00", "13:00", ""], [11, "n2", d(2), "이국환", "13:00", "22:00", ""]);
   var USUAL = Q.get("night") ? { "*": ["08:00", "13:00"], "김성휘": ["22:00", "08:00"] } : { "*": ["08:00", "13:00"] };
+  // 퇴근 per 출근 (what the page fills in 근무 직접 입력 when 출근 is set): 김성휘 has 14:00 – 22:00 and 22:00 – 08:00, everyone 08:00 – 13:00 and 14:00 – 22:00
+  var USUAL_END = { "*": { "08:00": "13:00", "14:00": "22:00" }, "김성휘": { "14:00": "22:00", "22:00": "08:00" } };
   var H = 3600000, T0 = Date.now();
   var AUTO = Q.get("auto") ? { u: T0 + 47 * H + 12 * 60000, h: 48 } : null;   // ?auto=1: 새 요청 자동 허용 is on
   var ACC = [
@@ -90,7 +92,7 @@ stub = r'''
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100, 10000], ["전병훈", 1, 1200, 2, 2400, 0, 0, 4000]], todo: [4, 4800] } : null;
-    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: USUAL, members: o.members, others: others };
+    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
     return Q.get("own") && (!Q.get("admin") || VIEW === "name") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */

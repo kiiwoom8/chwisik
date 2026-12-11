@@ -2257,7 +2257,7 @@ function monthData_(month, v, ckey) {
   var lines = monthLines_(month);
   var closed = month && month <= pget_('CLOSED') ? readClose_(month) : null;
   var all = readShifts_();
-  var out = { version: v, store: st.id, month: month, rows: lines.rows, cancels: lines.cancels, closed: closed, shifts: shiftsFor_(month, all), usual: usualShifts_(all), members: members_(), others: otherShifts_(month) };
+  var out = { version: v, store: st.id, month: month, rows: lines.rows, cancels: lines.cancels, closed: closed, shifts: shiftsFor_(month, all), usual: usualShifts_(all), usualEnd: usualEnds_(all), members: members_(), others: otherShifts_(month) };
   bigPut_(ckey, out, MONTH_CACHE_S);
   return out;
 }
@@ -2845,8 +2845,39 @@ function shiftsFor_(month, all) {
  * 22:00 – 08:00 shift, so a night worker's pattern is the whole night either way (the page fills 내가 근무했어요 with it).
  */
 function usualShifts_(all) {
+  var cnt = usualCounts_(all), out = {};
+  Object.keys(cnt).forEach(function (who) {
+    var best = null, bk = '';
+    Object.keys(cnt[who]).forEach(function (k) {
+      var o = cnt[who][k];
+      if (!best || o.n > best.n || (o.n === best.n && o.last > best.last)) { best = o; bk = k; }
+    });
+    out[who] = bk.split('|');
+  });
+  return out;
+}
+
+/**
+ * The 퇴근 each worker usually has for a given 출근, over the last 90 days: { fullName: { '14:00': '22:00', ... }, '*': {...} }.
+ * Per 출근 time the most frequent 퇴근 (ties → most recent), nights merged like usualShifts_. The page fills 퇴근 from it
+ * the moment 출근 is set in 근무 직접 입력 (owner, 2026-12-11).
+ */
+function usualEnds_(all) {
+  var cnt = usualCounts_(all), out = {};
+  Object.keys(cnt).forEach(function (who) {
+    var best = {}, o = out[who] = {};
+    Object.keys(cnt[who]).forEach(function (k) {
+      var c = cnt[who][k], p = k.split('|'), bs = best[p[0]];
+      if (!bs || c.n > bs.n || (c.n === bs.n && c.last > bs.last)) { best[p[0]] = c; o[p[0]] = p[1]; }
+    });
+  });
+  return out;
+}
+
+/** { who|'*': { 'start|end': {n, last} } } over closed shifts of the last 90 days (a night in two rows counts as one). */
+function usualCounts_(all) {
   var since = Utilities.formatDate(new Date(Date.now() - 90 * 24 * 3600 * 1000), TZ, 'yyyy-MM-dd');
-  var cnt = {}, out = {}, eve = {}, morning = {};
+  var cnt = {}, eve = {}, morning = {};
   var next = function (d) { return Utilities.formatDate(new Date((toMin_(d, '00:00') + 1440) * 60000), 'UTC', 'yyyy-MM-dd'); };
   all.forEach(function (s) { if (s.end === '00:00' && s.start !== '00:00') eve[s.member + '|' + next(s.date)] = 1; });
   all.forEach(function (s) { if (s.start === '00:00' && s.end && s.end !== '00:00' && eve[s.member + '|' + s.date]) morning[s.member + '|' + s.date] = s.end; });
@@ -2861,15 +2892,7 @@ function usualShifts_(all) {
       o.n++; if (s.date > o.last) o.last = s.date;
     });
   });
-  Object.keys(cnt).forEach(function (who) {
-    var best = null, bk = '';
-    Object.keys(cnt[who]).forEach(function (k) {
-      var o = cnt[who][k];
-      if (!best || o.n > best.n || (o.n === best.n && o.last > best.last)) { best = o; bk = k; }
-    });
-    out[who] = bk.split('|');
-  });
-  return out;
+  return cnt;
 }
 
 /** An open shift counts as "근무 중" from 15 min before its start (a rounded-up 출근) for 16 h. */

@@ -580,6 +580,19 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('Q two-row nights are one shift; a lone 00:00 row stays itself', u['이제일'].join('-') === '22:00-08:00' && u['김성휘'].join('-') === '22:00-08:00' && u['전병훈'].join('-') === '00:00-08:00' && u['*'].join('-') === '22:00-08:00', u);
 }
 
+// ----- Q2. usualEnds_: the 퇴근 a worker usually has for a 출근 (owner, 2026-12-11: 퇴근 follows 출근) -----
+{
+  const q = (k, dt, m, a, b) => ({ key: k, date: dt, member: m, start: a, end: b });
+  const e = exec('usualEnds_(' + JSON.stringify([
+    q('e1', day(2), '이제일', '14:00', '22:00'), q('e2', day(3), '이제일', '14:00', '22:00'), q('e3', day(4), '이제일', '14:00', '21:00'),
+    q('e4', day(5), '이제일', '06:00', '14:00'), q('e5', day(6), '이제일', '22:00', '00:00'), q('e6', day(5), '이제일', '00:00', '08:00'),
+    q('e7', day(1), '이제일', '17:00', ''),   // still open: no pattern
+    q('e8', day(2), '김성휘', '14:00', '20:00'), q('e9', day(120), '김성휘', '09:00', '15:00')]) + ')');
+  ok('Q2 the most frequent 퇴근 per 출근', e['이제일']['14:00'] === '22:00' && e['이제일']['06:00'] === '14:00', e);
+  ok('Q2 a night in two rows ends in the morning; an open shift and an old one give nothing', e['이제일']['22:00'] === '08:00' && !e['이제일']['17:00'] && !e['김성휘']['09:00'], e);
+  ok('Q2 everyone\'s pattern under *, a worker keeps their own', e['*']['14:00'] === '22:00' && e['김성휘']['14:00'] === '20:00', e);
+}
+
 // ----- R. 원가 (owner, 2026-12-03): a third tag only 관리자 / 매니저 give; private like 취식. 보기 기준 for the owner's account -----
 {
   exec("GRADES = { '김성휘': '관리자', '전병훈': '매니저' }");

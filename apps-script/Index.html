@@ -641,7 +641,7 @@ body.gated { overflow: hidden; }
       <label class="fld">출근<input type="time" id="sfStart" step="1800" required></label>
       <label class="fld">퇴근<input type="time" id="sfEnd" step="1800"></label>
     </div>
-    <p class="note" id="sfNote">퇴근은 다음 근무자의 출근 시간에 맞춰 적어 주세요. 예: 다음 사람이 14:00 출근이면 퇴근도 14:00.</p>
+    <p class="note" id="sfNote">퇴근은 이 사람이 자주 하던 시간으로 채워져요. 오늘과 다르면 고쳐 주세요. 다음 사람이 14:00 출근이면 퇴근도 14:00에 맞추면 돼요.</p>
     <p class="hint" id="sfHint"></p>
     <label class="fld">메모 (선택)<input type="text" id="sfMemo" maxlength="40" placeholder="예: 대타, 늦게 찍음" autocomplete="off"></label>
     <div class="btnrow"><button type="button" class="ghost danger" id="sfDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="sfCancel">취소</button><button type="submit" class="primary" id="sfSave">저장</button></div>
@@ -764,7 +764,7 @@ body.gated { overflow: hidden; }
      "chwisik.me.<id>"; the first store (LEGACY_STORE) keeps the old keys without a store part ("chwisik.me"),
      so phones from before stores existed carry on as that store. "" = no store chosen on this phone yet. */
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
-  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
+  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
   var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
   var HO_POLL_MS = 120000;   // this month's 인수인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
@@ -2247,11 +2247,13 @@ body.gated { overflow: hidden; }
     $("sfDate").value = s ? s[2] : preset.date || (S.month && S.month < curMonth() ? S.month + "-01" : todayStr());
     $("sfDate").max = todayStr();
     $("sfStart").value = s ? s[4] : preset.start || (usual ? usual[0] : "");
-    $("sfEnd").value = s ? s[5] : preset.end || "";  // 새 기록은 퇴근을 비워 둠 (빈 시간 채움만 끝 시간을 넣음)
+    $("sfEnd").value = s ? s[5] : preset.end || "";  // 새 기록: 퇴근은 출근에 맞춰 자주 하던 시간으로 채움 (edAutoEnd); 빈 시간 채움은 자기 끝 시간
     $("sfMemo").value = s ? s[6] : preset.memo || "";
     $("sfDel").hidden = !s;
     $("sfSave").disabled = false;
     edAuto = false; edHand = !!s;   // an existing record keeps its date
+    edWho = who; edEndHand = !!(s || preset.start);   // an existing record or a gap fill keeps its 퇴근 as given
+    if (!edEndHand) { edAutoEnd(); if (edEndAuto && useUsual) $("sfWho").textContent = who + " 님의 기록 · 자주 하던 출근 · 퇴근 시간으로 채웠어요"; }
     edHint();
     $("shiftEd").hidden = false;
     setTimeout(function () { (s ? $("sfEnd") : $("sfStart")).focus(); }, 50);
@@ -2276,6 +2278,34 @@ body.gated { overflow: hidden; }
     else if (edAuto && d === yest && !ahead) { $("sfDate").value = today; edAuto = false; }
     return edAuto && $("sfDate").value === yest;
   }
+  /* 퇴근 follows 출근 (owner, 2026-12-11: "set 퇴근시간 automatically when 출근시간 is set based on the worker's common pattern").
+     The worker's most frequent 퇴근 for that 출근 over the last 90 days (S.usualEnd); a 출근 not in the table borrows the
+     nearest one within an hour with the same length, and a worker without a pattern borrows everyone's. A 퇴근 that hasn't
+     come yet stays empty (근무 중; the next 출근 closes it). Typing in 퇴근 stops it (edEndHand), also to leave it empty. */
+  var edWho = "", edEndHand = false, edEndAuto = false;
+  function usualEndFor(who, a) {
+    var out = null;
+    [who, "*"].some(function (w) {
+      var t = S.usualEnd[w];
+      if (!t || !/^\d\d:\d\d$/.test(a)) return false;
+      if (t[a]) { out = t[a]; return true; }
+      var best = null, bd = HANDOVER_MIN + 1, am = toMin("2000-01-01", a);
+      Object.keys(t).forEach(function (k) { var dm = Math.abs(toMin("2000-01-01", k) - am); if (dm < bd) { bd = dm; best = k; } });
+      if (!best) return false;
+      var len = ((toMin("2000-01-01", t[best]) - toMin("2000-01-01", best)) % 1440 + 1440) % 1440;
+      out = hm(am + len);
+      return true;
+    });
+    return out;
+  }
+  function edAutoEnd() {
+    if (edEndHand) return;
+    var d = $("sfDate").value, a = slotHm($("sfStart").value, false), e = d && a ? usualEndFor(edWho, a) : null;
+    edEndAuto = false;
+    if (e && toMin(d, e) + (e <= a ? 1440 : 0) <= nowMin()) { $("sfEnd").value = e; edEndAuto = true; }
+    else $("sfEnd").value = "";   // no pattern, or the 퇴근 hasn't come yet
+  }
+  function edStartInput() { edDate(slotHm($("sfStart").value, false)); edAutoEnd(); edHint(); }
   function edHint() {
     var yest = edDate(slotHm($("sfStart").value, false));
     var d = $("sfDate").value, a = slotHm($("sfStart").value, false), b = slotHm($("sfEnd").value, true), h = $("sfHint");
@@ -2287,13 +2317,15 @@ body.gated { overflow: hidden; }
     if (a && b && a === b) { h.textContent = "출근과 퇴근 시간이 같아요."; h.className = "hint bad"; return; }
     if (d && a && b) {
       var m = toMin(d, b) - toMin(d, a); if (m < 0) m += 1440;
-      h.textContent = moved + (b < a ? "다음 날 " + b + " 퇴근 · " : "") + dur(m);
+      h.textContent = moved + (edEndAuto ? "자주 하던 퇴근 시간으로 채웠어요 · " : "") + (b < a ? "다음 날 " + b + " 퇴근 · " : "") + dur(m);
       return;
     }
     h.textContent = moved + "아직 근무 중이면 퇴근은 비워 두세요. 다음 사람이 출근을 적으면 자동 퇴근돼요. 퇴근이 출근보다 이르면 다음 날 퇴근으로 기록해요.";
   }
   $("sfDate").addEventListener("input", function () { edAuto = false; edHand = true; });   // a date picked by hand stays (before edHint)
-  ["sfDate", "sfStart", "sfEnd"].forEach(function (id) { $(id).addEventListener("input", edHint); $(id).addEventListener("change", edHint); });
+  ["sfDate", "sfStart"].forEach(function (id) { $(id).addEventListener("input", edStartInput); $(id).addEventListener("change", edStartInput); });
+  $("sfEnd").addEventListener("input", function () { edEndHand = true; edEndAuto = false; edHint(); });
+  $("sfEnd").addEventListener("change", function () { edEndHand = true; edEndAuto = false; edHint(); });
   function closeEditor() { $("shiftEd").hidden = true; ED = null; }
   $("sfCancel").addEventListener("click", closeEditor);
   $("shiftEd").addEventListener("click", function (e) { if (e.target === this) closeEditor(); });
@@ -2325,6 +2357,7 @@ body.gated { overflow: hidden; }
       if (newMonth && S.months.indexOf(month) >= 0) S.months.splice(S.months.indexOf(month), 1);
       // the editor again, with what was typed
       openEditor(old, typed);
+      edEndHand = true; edEndAuto = false;
       $("sfDate").value = typed.date; $("sfStart").value = typed.start; $("sfEnd").value = typed.end; $("sfMemo").value = typed.memo;
       edHint();
       snack("저장하지 못했어요: " + errMsg(err));
@@ -2968,7 +3001,7 @@ body.gated { overflow: hidden; }
     if (!force && S.busy) return;
     var first = !S.ready;
     S.ready = true; S.failed = false;
-    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; if (res.members) S.members = res.members;
+    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
     MONTHS[res.month] = res;
     render();
     if (first) arrive();
@@ -3073,7 +3106,7 @@ body.gated { overflow: hidden; }
     S.store = id;
     loadIdentity();
     S.busy = 0; PEND = {}; S.refreshing = false; pend(-S.pend);
-    S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.members = [];
+    S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
     S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {};
     ["picker", "pwSheet", "shiftEd", "hoNoteEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
