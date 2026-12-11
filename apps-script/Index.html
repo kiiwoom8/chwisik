@@ -2253,7 +2253,7 @@ body.gated { overflow: hidden; }
     $("sfSave").disabled = false;
     edAuto = false; edHand = !!s;   // an existing record keeps its date
     edWho = who; edEndHand = !!(s || preset.start);   // an existing record or a gap fill keeps its 퇴근 as given
-    if (!edEndHand) { edAutoEnd(); if (edEndAuto && useUsual) $("sfWho").textContent = who + " 님의 기록 · 자주 하던 출근 · 퇴근 시간으로 채웠어요"; }
+    if (!edEndHand) { edDate(slotHm($("sfStart").value, false)); edAutoEnd(); if (edEndAuto && useUsual) $("sfWho").textContent = who + " 님의 기록 · 자주 하던 출근 · 퇴근 시간으로 채웠어요"; }
     edHint();
     $("shiftEd").hidden = false;
     setTimeout(function () { (s ? $("sfEnd") : $("sfStart")).focus(); }, 50);
@@ -2280,12 +2280,12 @@ body.gated { overflow: hidden; }
   }
   /* 퇴근 follows 출근 (owner, 2026-12-11: "set 퇴근시간 automatically when 출근시간 is set based on the worker's common pattern").
      The worker's most frequent 퇴근 for that 출근 over the last 90 days (S.usualEnd); a 출근 not in the table borrows the
-     nearest one within an hour with the same length, and a worker without a pattern borrows everyone's. A 퇴근 that hasn't
+     nearest one within an hour with the same length, and a worker without a pattern of their own gets no 퇴근. A 퇴근 that hasn't
      come yet stays empty (근무 중; the next 출근 closes it). Typing in 퇴근 stops it (edEndHand), also to leave it empty. */
   var edWho = "", edEndHand = false, edEndAuto = false;
   function usualEndFor(who, a) {
     var out = null;
-    [who, "*"].some(function (w) {
+    [who].some(function (w) {   // only the worker's own habit: everyone's would record hours this person never worked
       var t = S.usualEnd[w];
       if (!t || !/^\d\d:\d\d$/.test(a)) return false;
       if (t[a]) { out = t[a]; return true; }
