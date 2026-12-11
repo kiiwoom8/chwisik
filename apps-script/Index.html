@@ -2283,20 +2283,16 @@ body.gated { overflow: hidden; }
      nearest one within an hour with the same length, and a worker without a pattern of their own gets no 퇴근. A 퇴근 that hasn't
      come yet is filled too: it counts as 근무 중 until then and the next worker's 출근 trims it (교대 맞춤). Typing in 퇴근 stops it (edEndHand), also to leave it empty. */
   var edWho = "", edEndHand = false, edEndAuto = false;
-  function usualEndFor(who, a) {
-    var out = null;
-    [who].some(function (w) {   // only the worker's own habit: everyone's would record hours this person never worked
-      var t = S.usualEnd[w];
-      if (!t || !/^\d\d:\d\d$/.test(a)) return false;
-      if (t[a]) { out = t[a]; return true; }
-      var best = null, bd = HANDOVER_MIN + 1, am = toMin("2000-01-01", a);
-      Object.keys(t).forEach(function (k) { var dm = Math.abs(toMin("2000-01-01", k) - am); if (dm < bd) { bd = dm; best = k; } });
-      if (!best) return false;
-      var len = ((toMin("2000-01-01", t[best]) - toMin("2000-01-01", best)) % 1440 + 1440) % 1440;
-      out = hm(am + len);
-      return true;
+  function usualEndFor(who, a) {   // only the worker's own habit: everyone's would record hours this person never worked
+    var t = S.usualEnd[who];
+    if (!t || !/^\d\d:\d\d$/.test(a)) return null;
+    if (t[a]) return t[a];
+    var at = function (x) { return toMin("2000-01-01", x); }, best = null, bd = HANDOVER_MIN + 1, am = at(a);
+    Object.keys(t).forEach(function (k) {   // on the clock face: 23:30 is half an hour from 00:00
+      var d = Math.abs(at(k) - am); d = Math.min(d, 1440 - d);
+      if (d < bd) { bd = d; best = k; }
     });
-    return out;
+    return best ? hm(am + at(t[best]) - at(best)) : null;
   }
   function edAutoEnd() {
     if (edEndHand) return;

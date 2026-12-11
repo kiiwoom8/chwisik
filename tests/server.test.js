@@ -92,6 +92,17 @@ exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15
   ok('Q3 a 14:00 – 22:00 row is trimmed to the next worker\'s 21:30 출근', mine && mine[5] === '21:30' && /교대 맞춤/.test(mine[6]), [res, sh]);
 }
 
+// ----- Q4. usualEndFor (the page): the 퇴근 filled for a 출근 that is not in the worker's table -----
+{
+  const page = require('fs').readFileSync(require('path').join(__dirname, '../apps-script/Index.html'), 'utf8');
+  const fn = (from, to) => page.slice(page.indexOf('  function ' + from + '('), page.indexOf('  function ' + to + '('));
+  const end = new Function('S', 'var HANDOVER_MIN = 60;' + /function toMin\(.*/.exec(page)[0] + /function hm\(.*/.exec(page)[0] + fn('usualEndFor', 'edAutoEnd') + 'return usualEndFor;')(
+    { usualEnd: { 밤: { '00:00': '08:00' }, 저녁: { '23:30': '07:30', '14:00': '22:00' }, '*': { '09:00': '18:00' } } });
+  ok('Q4 exact, within the hour (same length), past it', end('저녁', '14:00') === '22:00' && end('저녁', '14:30') === '22:30' && end('저녁', '16:00') === null);
+  ok('Q4 across midnight, both ways', end('밤', '23:30') === '07:30' && end('밤', '23:00') === '07:00' && end('밤', '22:30') === null && end('저녁', '00:00') === '08:00');
+  ok("Q4 no history of their own: blank", end('새직원', '09:00') === null);
+}
+
 // ----- F. JSON API (the app) -----
 let out = JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''], store: '31949' }) } })").text);
 ok('F doPost with store', out.ok && out.r.store === '31949' && out.r.rows.length === 1, out);
