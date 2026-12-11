@@ -83,6 +83,15 @@ r = exec("api('31949', 'getMonth', ['" + mon + "', '', true])");
 ok('E deleted sheet remade', !!doc.getSheetByName('두왕점 출근일지') && !!doc.getSheetByName('두왕점 월별 합계') && r.shifts.length === 0, sheets.map(s => s.name));
 exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15:00', '', '" + mon + "', ''])");
 
+// ----- Q3. a 퇴근 filled in by the page from the usual one is a normal 퇴근: the next worker's earlier 출근 trims it (교대 맞춤) -----
+{
+  exec("api('31949', 'saveShift', ['', '" + day(9) + "', '김성휘', '14:00', '22:00', '', '" + mon + "', ''])");
+  const res = JSON.parse(JSON.stringify(exec("api('31949', 'saveShift', ['', '" + day(9) + "', '박두왕', '21:30', '23:30', '', '" + mon + "', ''])")));
+  const sh = res.shifts.filter(x => x[2] === day(9));
+  const mine = sh.find(x => x[3] === '김성휘');
+  ok('Q3 a 14:00 – 22:00 row is trimmed to the next worker\'s 21:30 출근', mine && mine[5] === '21:30' && /교대 맞춤/.test(mine[6]), [res, sh]);
+}
+
 // ----- F. JSON API (the app) -----
 let out = JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''], store: '31949' }) } })").text);
 ok('F doPost with store', out.ok && out.r.store === '31949' && out.r.rows.length === 1, out);

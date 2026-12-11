@@ -54,6 +54,8 @@ stub = r'''
   var USUAL = Q.get("night") ? { "*": ["08:00", "13:00"], "김성휘": ["22:00", "08:00"] } : { "*": ["08:00", "13:00"] };
   // 퇴근 per 출근 (what the page fills in 근무 직접 입력 when 출근 is set): 김성휘 has 14:00 – 22:00 and 22:00 – 08:00, everyone 08:00 – 13:00 and 14:00 – 22:00
   var USUAL_END = { "*": { "08:00": "13:00", "14:00": "22:00" }, "김성휘": { "14:00": "22:00", "22:00": "08:00" } };
+  // 김성휘 arriving at the current half hour usually stays 8 h: opening the editor at any time of day shows a 퇴근 still ahead (it counts as 근무 중)
+  (function () { var m = Math.floor((Date.now() / 60000 + 540) % 1440 / 30) * 30, h = function (x) { x = (x + 1440) % 1440; return ("0" + Math.floor(x / 60)).slice(-2) + ":" + ("0" + x % 60).slice(-2); }; USUAL_END["김성휘"][h(m)] = h(m + 480); })();
   var H = 3600000, T0 = Date.now();
   var AUTO = Q.get("auto") ? { u: T0 + 47 * H + 12 * 60000, h: 48 } : null;   // ?auto=1: 새 요청 자동 허용 is on
   var ACC = [

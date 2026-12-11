@@ -641,7 +641,7 @@ body.gated { overflow: hidden; }
       <label class="fld">출근<input type="time" id="sfStart" step="1800" required></label>
       <label class="fld">퇴근<input type="time" id="sfEnd" step="1800"></label>
     </div>
-    <p class="note" id="sfNote">퇴근은 이 사람이 자주 하던 시간으로 채워져요. 오늘과 다르면 고쳐 주세요. 다음 사람이 14:00 출근이면 퇴근도 14:00에 맞추면 돼요.</p>
+    <p class="note" id="sfNote">퇴근은 이 사람이 자주 하던 시간으로 채워져요. 오늘과 다르면 고쳐 주세요. 다음 사람이 먼저 출근하면 그 시간으로 자동으로 맞춰져요.</p>
     <p class="hint" id="sfHint"></p>
     <label class="fld">메모 (선택)<input type="text" id="sfMemo" maxlength="40" placeholder="예: 대타, 늦게 찍음" autocomplete="off"></label>
     <div class="btnrow"><button type="button" class="ghost danger" id="sfDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="sfCancel">취소</button><button type="submit" class="primary" id="sfSave">저장</button></div>
@@ -2281,7 +2281,7 @@ body.gated { overflow: hidden; }
   /* 퇴근 follows 출근 (owner, 2026-12-11: "set 퇴근시간 automatically when 출근시간 is set based on the worker's common pattern").
      The worker's most frequent 퇴근 for that 출근 over the last 90 days (S.usualEnd); a 출근 not in the table borrows the
      nearest one within an hour with the same length, and a worker without a pattern of their own gets no 퇴근. A 퇴근 that hasn't
-     come yet stays empty (근무 중; the next 출근 closes it). Typing in 퇴근 stops it (edEndHand), also to leave it empty. */
+     come yet is filled too: it counts as 근무 중 until then and the next worker's 출근 trims it (교대 맞춤). Typing in 퇴근 stops it (edEndHand), also to leave it empty. */
   var edWho = "", edEndHand = false, edEndAuto = false;
   function usualEndFor(who, a) {
     var out = null;
@@ -2302,8 +2302,8 @@ body.gated { overflow: hidden; }
     if (edEndHand) return;
     var d = $("sfDate").value, a = slotHm($("sfStart").value, false), e = d && a ? usualEndFor(edWho, a) : null;
     edEndAuto = false;
-    if (e && toMin(d, e) + (e <= a ? 1440 : 0) <= nowMin()) { $("sfEnd").value = e; edEndAuto = true; }
-    else $("sfEnd").value = "";   // no pattern, or the 퇴근 hasn't come yet
+    $("sfEnd").value = e || "";   // no pattern of their own: blank. A 퇴근 still ahead is kept: it counts as 근무 중 until then and the next 출근 trims it (교대 맞춤)
+    edEndAuto = !!e;
   }
   function edStartInput() { edDate(slotHm($("sfStart").value, false)); edAutoEnd(); edHint(); }
   function edHint() {
@@ -2320,7 +2320,7 @@ body.gated { overflow: hidden; }
       h.textContent = moved + (edEndAuto ? "자주 하던 퇴근 시간으로 채웠어요 · " : "") + (b < a ? "다음 날 " + b + " 퇴근 · " : "") + dur(m);
       return;
     }
-    h.textContent = moved + "아직 근무 중이면 퇴근은 비워 두세요. 다음 사람이 출근을 적으면 자동 퇴근돼요. 퇴근이 출근보다 이르면 다음 날 퇴근으로 기록해요.";
+    h.textContent = moved + "퇴근을 모르면 비워 두세요 (근무 중). 다음 사람이 출근을 적으면 자동 퇴근돼요. 퇴근이 출근보다 이르면 다음 날 퇴근으로 기록해요.";
   }
   $("sfDate").addEventListener("input", function () { edAuto = false; edHand = true; });   // a date picked by hand stays (before edHint)
   ["sfDate", "sfStart"].forEach(function (id) { $(id).addEventListener("input", edStartInput); $(id).addEventListener("change", edStartInput); });
