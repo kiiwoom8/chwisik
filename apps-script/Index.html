@@ -47,7 +47,7 @@ html, body { margin: 0; overscroll-behavior-y: contain; }
 /* never wider than the screen: phones with big text / screen zoom (e.g. Galaxy Flip 4) had to scroll sideways.
    Grid columns get minmax(0, 1fr) so long text shrinks/wraps instead of widening the page; clip is the last safety net. */
 html, body { overflow-x: clip; max-width: 100%; }
-.hdr .wrap, .top .wrap, .stores, .pin, .rows, .tot, .tot .ppl, .loading, .sum, .sheet .card, .mycard, .gapwarn, .failbox { grid-template-columns: minmax(0, 1fr); }
+.hdr .wrap, .top .wrap, .stores, .pin, .rows, .tot, .tot .ppl, .loading, .sum, .sheet .card, .mycard, .failbox { grid-template-columns: minmax(0, 1fr); }
 /* pull to refresh */
 .ptr { position: fixed; left: 50%; top: env(safe-area-inset-top, 0px); z-index: 20; width: 36px; height: 36px; margin-left: -18px; border-radius: 50%; background: var(--sheet); box-shadow: var(--shadow-pop); display: grid; place-items: center; transform: translateY(-44px); opacity: 0; pointer-events: none; }
 .ptr i { display: block; width: 16px; height: 16px; border: 2.5px solid var(--muted); border-top-color: transparent; border-radius: 50%; }
@@ -448,9 +448,6 @@ td .bystore .bs1 { white-space: nowrap; }
 .wchip { flex: none; height: 34px; border: 0; background: var(--sheet); box-shadow: inset 0 0 0 1px var(--rule); border-radius: 8px; padding: 0 12px; font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .wchip[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); box-shadow: none; }
 .gapnote { margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--void-soft); font-size: 13.5px; line-height: 1.55; }
-.gapwarn { margin: 8px 0; padding: 10px 14px; border-radius: var(--r); background: var(--void-soft); font-size: 13px; display: grid; gap: 2px; }
-.gapwarn .gw-t { color: var(--void); font-weight: 600; }
-.gapwarn .gw-l { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .card h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
 .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
@@ -504,6 +501,12 @@ button.srow:focus-visible { outline-offset: -2px; }
 .track i { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 2px; opacity: .75; }
 .track i.ov2 { background: var(--ov2); opacity: 1; border-radius: 0; }
 .track i.ov3 { background: var(--ov3); opacity: 1; border-radius: 0; }
+.track i.gap { background: var(--void); }
+/* 아무도 기록하지 않은 시간: a row of its own among the shifts, red where a shift is green */
+.srow.gap { background: var(--void-soft); }
+.srow.gap .who, .srow.gap .tm { color: var(--void); }
+.srow.gap .sub { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.srow.gap .linkbtn { margin: -4px 0 -4px -6px; }
 .srow .ovnote { font-size: 12px; font-weight: 500; }
 .srow .ovnote.ov2 { color: var(--ov2-ink); }
 .srow .ovnote.ov3 { color: var(--ov3); }
@@ -1736,15 +1739,21 @@ body.gated { overflow: hidden; }
       head.appendChild(dayEl(d));
       head.appendChild(mk("span", "num", np ? np + "명" + (total ? " · " + dur(total) : "") : "기록 없음"));
       sec.appendChild(head);
-      if (gapsBy[d]) sec.appendChild(gapEl(d, gapsBy[d]));
-      if (list.length || prevs.length) {
+      var gaps = gapsBy[d] || [];
+      if (list.length || prevs.length || gaps.length) {
         var rows = mk("div", "rows");
-        // 근무 하나에 한 줄. 늦게 시작한 근무가 위로 (날짜 목록처럼 최신이 위):
+        // 근무 하나에 한 줄, 아무도 기록하지 않은 시간도 한 줄 (빨간 줄). 늦게 시작한 줄이 위로 (날짜 목록처럼 최신이 위):
         // 야간(당일 밤 출근) → 오후 → 오전 → 야간(전날 밤에서 이어진 00:00 –)
         var day0 = toMin(d, "00:00");
-        function startKey(s) { return Math.max(day0, span(s, nowM).a); }
-        prevs.concat(list).sort(function (x, y) { return startKey(y) - startKey(x) || span(y, nowM).e - span(x, nowM).e; })
-          .forEach(function (s) { rows.appendChild(shiftEl(s, nowM, d)); });
+        var whole = gaps.length === 1 && gaps[0][1] - gaps[0][0] >= 1440;
+        var items = prevs.concat(list).map(function (s) {
+          var sp = span(s, nowM);
+          return { a: Math.max(day0, sp.a), e: sp.e, el: function () { return shiftEl(s, nowM, d); } };
+        }).concat(gaps.map(function (g) {
+          return { a: Math.max(day0, g[0]), e: g[1], el: function () { return gapRowEl(d, g, whole); } };
+        }));
+        items.sort(function (x, y) { return y.a - x.a || y.e - x.e; })
+          .forEach(function (it) { rows.appendChild(it.el()); });
         sec.appendChild(rows);
       }
       box.appendChild(sec);
@@ -1754,20 +1763,27 @@ body.gated { overflow: hidden; }
     em.textContent = who ? who + " 님의 이 달 근무 기록이 없어요." : S.month < curMonth() ? "이 달의 근무 기록이 없어요. ‘+ 근무 직접 입력’으로 적을 수 있어요." : "이 달의 근무 기록이 아직 없어요. ‘+ 근무 직접 입력’으로 적어 주세요.";
   }
 
-  function gapEl(d, gaps) {
-    var box = mk("div", "gapwarn");
-    var whole = gaps.length === 1 && gaps[0][1] - gaps[0][0] >= 1440;
-    box.appendChild(mk("div", "gw-t", whole ? "⚠ 당일 근무 기록이 하나도 없어요. 누가 근무했나요?" : "⚠ 아무도 기록하지 않은 시간이 있어요. 누가 근무했나요?"));
-    gaps.forEach(function (g) {
-      var line = mk("div", "gw-l");
-      var len = g[1] - g[0];
-      line.appendChild(mk("span", "num", whole ? "하루 종일" : hm(g[0]) + " – " + (g[1] - toMin(d, "00:00") >= 1440 ? "24:00" : hm(g[1])) + " (" + dur(len) + ")"));
-      var b = mk("button", "linkbtn", "내가 근무했어요"); b.type = "button";
-      b.addEventListener("click", function () { openEditor(null, gapFill(d, g, whole)); });
-      line.appendChild(b);
-      box.appendChild(line);
-    });
-    return box;
+  /** 아무도 기록하지 않은 시간 g = [from, to] of day d as a row among the shifts (owner, 2026-12-12): shaped like a shift row,
+   *  red where a shift is green (name, time, bar), with 내가 근무했어요 as before. Replaces the warning box on top of the day. */
+  function gapRowEl(d, g, whole) {
+    var day0 = toMin(d, "00:00"), a = Math.max(day0, g[0]), b = Math.min(day0 + 1440, g[1]);
+    var el = mk("div", "srow gap");
+    var left = mk("div");
+    left.appendChild(mk("div", "who", "기록 없음"));
+    var sub = mk("div", "sub", whole ? "당일 근무 기록이 하나도 없어요." : "누가 근무했나요?");
+    var btn = mk("button", "linkbtn", "내가 근무했어요"); btn.type = "button";
+    btn.addEventListener("click", function () { openEditor(null, gapFill(d, g, whole)); });
+    sub.appendChild(btn);
+    left.appendChild(sub);
+    var right = mk("div");
+    right.appendChild(mk("div", "tm num", hm(a) + " – " + (b - day0 >= 1440 ? "24:00" : hm(b))));
+    right.appendChild(mk("div", "dur num", whole ? "하루 종일" : dur(b - a)));
+    var track = mk("div", "track"), bar = mk("i", "gap");
+    var from = (a - day0) / 1440, to = (b - day0) / 1440;
+    bar.style.left = (from * 100).toFixed(2) + "%"; bar.style.width = Math.max(0.5, (to - from) * 100).toFixed(2) + "%";
+    track.appendChild(bar);
+    el.appendChild(left); el.appendChild(right); el.appendChild(track);
+    return el;
   }
 
   /** What 내가 근무했어요 fills in for the empty stretch g = [from, to] of day d: the stretch shaped by this worker's
