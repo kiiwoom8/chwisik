@@ -1899,16 +1899,18 @@ body.gated { overflow: hidden; }
     var STORE_OPTS = { here: here || "이 점포", all: "모든 점포" };
     // 직원별 폐기 / 취식: 지금 점포 숫자만 (기본). 모든 점포를 고르면 근무 시간처럼 같은 사람(같은 전체 이름)의 모든 점포 숫자를 합침.
     // 각 점포의 마감된 달은 그 점포의 월별 마감 숫자 (서버가 보냄), 아니면 지금 줄을 더한 숫자
-    var by, tot, atot, todo, stOrder, away;
+    var by, tot, atot, todo, stOrder, aOrder, away;
     function sumPeople() {
       var mine = multi && S.eatStore === "here";
-      by = {}; tot = { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0 }; todo = { n: 0, w: 0 }; stOrder = [here]; away = false;
-      atot = { en: 0, ew: 0, em: 0 };   // 취식 합계 of every store: not touched by the 점포 filter (the rows and the other totals follow it)
+      by = {}; tot = { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0 }; todo = { n: 0, w: 0 }; stOrder = [here]; aOrder = [here]; away = false;
+      atot = { en: 0, ew: 0, em: 0, st: {} };   // 취식 합계 of every store, in both 점포 modes (the rows and the other totals follow the filter); st[store] = { e: 원가, m: 매가 } for the line under 합계
+      function aadd(st, e, m) { var q = atot.st[st] = atot.st[st] || { e: 0, m: 0 }; q.e += e; q.m += m; }
       // c = [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가] (없는 칸의 옛 숫자는 0)
       function add(c, st) {
         var k = c[0], o = by[k] = by[k] || { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0, st: {} }, p = o.st[st] = o.st[st] || { e: 0, c: 0, m: 0 };
         ["vn", "vw", "en", "ew", "cn", "cw", "em"].forEach(function (f, i) { var x = Number(c[i + 1]) || 0; o[f] += x; tot[f] += x; if (f in atot) atot[f] += x; });
         p.e += Number(c[4]) || 0; p.c += Number(c[6]) || 0; p.m += Number(c[7]) || 0;
+        aadd(st, Number(c[4]) || 0, Number(c[7]) || 0);
       }
       if (cl) {
         // 마감된 달: 달이 끝날 때 적어 둔 숫자 (그 뒤 취소·등록이 바뀌어도 그대로)
@@ -1922,10 +1924,12 @@ body.gated { overflow: hidden; }
       });
       (S.others || []).forEach(function (o) {
         var e = o.eat; if (!e) return;
+        aOrder.push(o.short);
         if (mine) {   // 지금 점포 보기: rows and other totals stay this store's; only the all-store 취식 합계 takes these
           (e.rows || []).forEach(function (c) {
             if (who && c[0] !== who) return;
             [3, 4, 7].forEach(function (i, j) { atot[["en", "ew", "em"][j]] += Number(c[i]) || 0; });
+            aadd(o.short, Number(c[4]) || 0, Number(c[7]) || 0);
           });
           return;
         }
@@ -1954,12 +1958,21 @@ body.gated { overflow: hidden; }
         if (all || both) return k;
         var st = by[k].st, parts = stOrder.filter(function (x) { return st[x] && st[x][f1]; });
         if (parts.length < 2 && (!parts.length || parts[0] === here)) return k;   // 이 점포 숫자만 있는 사람은 이름만
+        return withLine(k, parts, st);
+      }
+      function withLine(label, parts, st) {
         var f = document.createDocumentFragment();
-        f.appendChild(document.createTextNode(k));
+        f.appendChild(document.createTextNode(label));
         var line = mk("span", "bystore");   // 점포 하나는 한 줄로 (줄이 바뀌면 점포 사이에서)
         parts.forEach(function (x, i) { if (i) line.appendChild(document.createTextNode(" · ")); line.appendChild(mk("span", "bs1", x + " " + fmt(st[x][f1]))); });
         f.appendChild(line);
         return f;
+      }
+      // 취식 합계 아래 점포별 취식 금액 (모든 점포 합계라서 점포를 어떻게 고르든 같음). 3열 취식 표에서만, 취식이 있는 점포가 둘 이상일 때만
+      function sumLabel() {
+        if (all || both || cost || own) return "합계";
+        var parts = aOrder.filter(function (x) { return atot.st[x] && atot.st[x][f1]; });
+        return parts.length < 2 ? "합계" : withLine("합계", parts, atot.st);
       }
       var scope = mine ? " · " + STORE_OPTS.here + " 숫자만 (취식 합계는 모든 점포)" : away ? " · 여러 점포 숫자를 사람별로 합쳤어요" : "";
       var names = Object.keys(by).filter(function (k) { var o = by[k]; return all ? o.vn || o.vw || o.en || o.ew : cost ? o.cn || o.cw : both ? o.en || o.ew || o.cn || o.cw : o.en || o.ew; }).sort(function (a, b) {
@@ -1994,7 +2007,7 @@ body.gated { overflow: hidden; }
             { id: "people", col: -1, dir: "desc" })   // 기본 = 폐기 + 취식 원가 순 (names 순서): 열이 따로 없어서 삼각형은 모두 옅게
         : table(title + (own ? "내 취식" : "직원별 취식"), ["직원", "취식 수량", EL],
             names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.en), fmt(o[EW])], keys: [k, o.en, o[EW]] }; }),
-            own ? null : ["합계", fmt(atot.en), fmt(atot[EW])],
+            own ? null : [sumLabel(), fmt(atot.en), fmt(atot[EW])],
             (mp ? "매가 (판매가) 기준" : "원가 기준") + " · 취식에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: 2, dir: "desc" });
       var hot = t.querySelector("tfoot td:last-child");
@@ -2167,7 +2180,7 @@ body.gated { overflow: hidden; }
     t.appendChild(tb);
     if (foot) {   // null = no 합계 줄 (직원 보기의 직원별 취식)
       var tf = mk("tfoot"), trf = mk("tr");
-      foot.forEach(function (v, i) { trf.appendChild(mk("td", i ? "num" : "", v)); });
+      foot.forEach(function (v, i) { var td = mk("td", i ? "num" : "", v && v.nodeType ? null : v); if (v && v.nodeType) td.appendChild(v); trf.appendChild(td); });
       tf.appendChild(trf); t.appendChild(tf);
     }
     tw.appendChild(t); wrap.appendChild(tw);
