@@ -1900,7 +1900,8 @@ body.gated { overflow: hidden; }
     // 직원별 폐기 / 원가: 지금 점포 숫자만 (기본). 모든 점포를 고르면 근무 시간처럼 같은 사람(같은 전체 이름)의 모든 점포 숫자를 합침.
     // 각 점포의 마감된 달은 그 점포의 월별 마감 숫자 (서버가 보냄), 아니면 지금 줄을 더한 숫자
     // 취식은 사람 몫이라 점포 필터와 상관없이 늘 모든 점포를 사람별로 합침 (owner 2026-12-13: 둘리점 보기에서도 박경현 = 두 점포 합).
-    // 지금 점포 보기에서 다른 점포는 취식 칸만 더하고, 폐기 · 원가 · 미등록은 이 점포 숫자만
+    // 지금 점포 보기: 이 점포 사람만 (이번 달 이 점포에 줄이나 출근 기록이 있는 사람; 직원 목록은 안 봄: 두 점포 목록에 다 있는 사람이 많음),
+    // 그 사람의 다른 점포 취식 칸만 더하고, 폐기 · 원가 · 미등록은 이 점포 숫자만. 합계 = 보이는 줄의 합
     var by, tot, stTot, todo, stOrder, away;
     function sumPeople() {
       var mine = multi && S.eatStore === "here";
@@ -1925,12 +1926,15 @@ body.gated { overflow: hidden; }
         var k = r[9] || "(이름 없음)";
         add(r[8] === T_EAT ? [k, 0, 0, r[4], r[6], 0, 0, r[7]] : r[8] === T_COST ? [k, 0, 0, 0, 0, r[4], r[6]] : [k, r[4], r[6]], here);
       });
+      var ours = {};   // 지금 점포 보기의 이 점포 사람
+      if (mine) { (S.shifts || []).forEach(function (s) { if (s[2].slice(0, 7) === S.month) ours[s[3]] = 1; }); Object.keys(by).forEach(function (k) { ours[k] = 1; }); }
       (S.others || []).forEach(function (o) {
         var e = o.eat; if (!e) return;
         stOrder.push(o.short);
         if (!mine && e.todo) { todo.n += e.todo[0] || 0; todo.w += e.todo[1] || 0; }
         (e.rows || []).forEach(function (c) {
           if (who && c[0] !== who) return;
+          if (mine && !ours[c[0]]) return;   // 다른 점포에만 있는 사람은 지금 점포 보기에 안 나옴 (owner 2026-12-13)
           if (add(c, o.short, mine) || !mine) away = true;   // 지금 점포 보기: away = 다른 점포 취식이 들어감
         });
       });
@@ -1969,7 +1973,7 @@ body.gated { overflow: hidden; }
         return parts.length < 2 ? "합계" : withLine("합계", parts, stTot);
       }
       // 지금 점포 보기: 폐기 · 원가는 이 점포 숫자만, 취식은 그래도 모든 점포 (away = 다른 점포 취식이 있음)
-      var eatAll = away ? "취식은 모든 점포를 사람별로 합쳤어요" : "";
+      var eatAll = away ? "취식은 " + STORE_OPTS.here + " 사람의 모든 점포 취식을 합쳤어요" : "";
       var scope = !mine ? (away ? " · 여러 점포 숫자를 사람별로 합쳤어요" : "")
         : cost ? " · " + STORE_OPTS.here + " 숫자만"
         : all || both ? " · " + (all ? "폐기" : "원가") + "는 " + STORE_OPTS.here + " 숫자만" + (eatAll ? ", " + eatAll : "")
