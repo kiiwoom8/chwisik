@@ -1899,14 +1899,15 @@ body.gated { overflow: hidden; }
     var STORE_OPTS = { here: here || "이 점포", all: "모든 점포" };
     // 직원별 폐기 / 취식: 지금 점포 숫자만 (기본). 모든 점포를 고르면 근무 시간처럼 같은 사람(같은 전체 이름)의 모든 점포 숫자를 합침.
     // 각 점포의 마감된 달은 그 점포의 월별 마감 숫자 (서버가 보냄), 아니면 지금 줄을 더한 숫자
-    var by, tot, todo, stOrder, away;
+    var by, tot, atot, todo, stOrder, away;
     function sumPeople() {
       var mine = multi && S.eatStore === "here";
       by = {}; tot = { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0 }; todo = { n: 0, w: 0 }; stOrder = [here]; away = false;
+      atot = { en: 0, ew: 0, em: 0 };   // 취식 합계 of every store: not touched by the 점포 filter (the rows and the other totals follow it)
       // c = [memberFull, 폐기 수량, 폐기 원가, 취식 수량, 취식 원가, 원가 수량, 원가 금액, 취식 매가] (없는 칸의 옛 숫자는 0)
       function add(c, st) {
         var k = c[0], o = by[k] = by[k] || { en: 0, ew: 0, vn: 0, vw: 0, cn: 0, cw: 0, em: 0, st: {} }, p = o.st[st] = o.st[st] || { e: 0, c: 0, m: 0 };
-        ["vn", "vw", "en", "ew", "cn", "cw", "em"].forEach(function (f, i) { var x = Number(c[i + 1]) || 0; o[f] += x; tot[f] += x; });
+        ["vn", "vw", "en", "ew", "cn", "cw", "em"].forEach(function (f, i) { var x = Number(c[i + 1]) || 0; o[f] += x; tot[f] += x; if (f in atot) atot[f] += x; });
         p.e += Number(c[4]) || 0; p.c += Number(c[6]) || 0; p.m += Number(c[7]) || 0;
       }
       if (cl) {
@@ -1919,8 +1920,15 @@ body.gated { overflow: hidden; }
         var k = r[9] || "(이름 없음)";
         add(r[8] === T_EAT ? [k, 0, 0, r[4], r[6], 0, 0, r[7]] : r[8] === T_COST ? [k, 0, 0, 0, 0, r[4], r[6]] : [k, r[4], r[6]], here);
       });
-      (mine ? [] : S.others || []).forEach(function (o) {
+      (S.others || []).forEach(function (o) {
         var e = o.eat; if (!e) return;
+        if (mine) {   // 지금 점포 보기: rows and other totals stay this store's; only the all-store 취식 합계 takes these
+          (e.rows || []).forEach(function (c) {
+            if (who && c[0] !== who) return;
+            [3, 4, 7].forEach(function (i, j) { atot[["en", "ew", "em"][j]] += Number(c[i]) || 0; });
+          });
+          return;
+        }
         stOrder.push(o.short);
         if (e.todo) { todo.n += e.todo[0] || 0; todo.w += e.todo[1] || 0; }
         (e.rows || []).forEach(function (c) {
@@ -1953,7 +1961,7 @@ body.gated { overflow: hidden; }
         f.appendChild(line);
         return f;
       }
-      var scope = mine ? " · " + STORE_OPTS.here + " 숫자만" : away ? " · 여러 점포 숫자를 사람별로 합쳤어요" : "";
+      var scope = mine ? " · " + STORE_OPTS.here + " 숫자만 (취식 합계는 모든 점포)" : away ? " · 여러 점포 숫자를 사람별로 합쳤어요" : "";
       var names = Object.keys(by).filter(function (k) { var o = by[k]; return all ? o.vn || o.vw || o.en || o.ew : cost ? o.cn || o.cw : both ? o.en || o.ew || o.cn || o.cw : o.en || o.ew; }).sort(function (a, b) {
         var x = by[a], y = by[b];
         return (all ? (y[EW] + y.vw) - (x[EW] + x.vw) || y[EW] - x[EW] : cost ? y.cw - x.cw || y.cn - x.cn : both ? (y[EW] + y.cw) - (x[EW] + x.cw) || y[EW] - x[EW]
@@ -1966,7 +1974,7 @@ body.gated { overflow: hidden; }
       if (both) {
         var tb = table(title + (own ? "내 취식 · 원가" : "직원별 취식 · 원가"), ["직원", "취식 수량", EL, "원가 수량", "원가 금액"],
           names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), ec(k, o.en), ec(k, o[EW]), ec(k, o.cn), ec(k, o.cw)], keys: [k, o.en, o[EW], o.cn, o.cw] }; }),
-          own ? null : ["합계", fmt(tot.en), fmt(tot[EW]), fmt(tot.cn), fmt(tot.cw)],
+          own ? null : ["합계", fmt(atot.en), fmt(atot[EW]), fmt(tot.cn), fmt(tot.cw)],
           (mp ? "취식은 매가, 원가는 원가 기준" : "원가 기준") + " · 원가는 관리자 · 매니저가 등록한 것 · 둘 다 저회전도 들어가요" + scope + closedNote + ownNote,
           { id: "people", col: -1, dir: "desc" });
         var hb = tb.querySelector("tfoot td:nth-child(3)");
@@ -1981,12 +1989,12 @@ body.gated { overflow: hidden; }
       var t = all
         ? table(title + "직원별 폐기 / 취식", ["직원", "폐기 수량", "폐기 원가", "취식 수량", EL],
             names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o[EW])], keys: [k, o.vn, o.vw, o.en, o[EW]] }; }),
-            ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(tot.en), own ? "–" : fmt(tot[EW])],
+            ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(atot.en), own ? "–" : fmt(atot[EW])],
             "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · " + (mp ? "취식은 매가 기준 · " : "") + "취식·폐기에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: -1, dir: "desc" })   // 기본 = 폐기 + 취식 원가 순 (names 순서): 열이 따로 없어서 삼각형은 모두 옅게
         : table(title + (own ? "내 취식" : "직원별 취식"), ["직원", "취식 수량", EL],
             names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.en), fmt(o[EW])], keys: [k, o.en, o[EW]] }; }),
-            own ? null : ["합계", fmt(tot.en), fmt(tot[EW])],
+            own ? null : ["합계", fmt(atot.en), fmt(atot[EW])],
             (mp ? "매가 (판매가) 기준" : "원가 기준") + " · 취식에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: 2, dir: "desc" });
       var hot = t.querySelector("tfoot td:last-child");
