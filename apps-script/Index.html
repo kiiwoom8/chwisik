@@ -1427,6 +1427,8 @@ body.gated { overflow: hidden; }
       var c = JSON.parse(lsGet(K("cache.ho")) || "null");
       if (!c || c.who !== hoWho() || c.m !== m || !c.res || !c.res.list || c.res.wait || c.res.err) return;
       HO[m] = c.res; HO_AT[m] = Number(c.at) || 0; HO_STALE[m] = 1;
+      var sd = new Date(HO_AT[m]), now = new Date();
+      if (HO_AT[m] && (sd.getDate() !== now.getDate() || now - sd > 864e5) && /^\d\d:\d\d$/.test(c.res.at || "")) c.res.at = (sd.getMonth() + 1) + "/" + sd.getDate() + " " + c.res.at;   // a copy from an earlier day says which day
     } catch (e) {}
   }
   function hoSave(m, res) {

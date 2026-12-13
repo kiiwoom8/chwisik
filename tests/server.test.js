@@ -1035,13 +1035,13 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
       // nobody opened the tab for days: the kept answer is from the 1st, so the days between are read too
       exec("CacheService.getScriptCache().remove('ho3|25377|" + thisMon + "')");
       const kept = exec("bigGet_('hr1|25377|" + thisMon + "')");
-      exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: first.replace(/-/g, ''), ms: Date.now(), list: kept.list }) + ", 600)");
+      exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: first.replace(/-/g, ''), full: Date.now(), list: kept.list }) + ", 600)");
       n = log.fetch.length;
       g = call('getHandover', [thisMon, false, '김성휘', ''], own);
       q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
       ok('X ... kept from long ago: read again from 2 days before then (no day left out)', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, '') && g.r.list.length === 4 && new Set(g.r.list.map(x => x.d + '|' + x.pos + '|' + x.no)).size === 4, q);
     }
-    if (dom >= 4) {   // a pull to refresh (fresh) and a kept answer older than an hour read the whole month again
+    if (dom >= 4) {   // a pull to refresh (fresh) and a kept answer whose last whole read is over 6 h old read the whole month again
       exec("HANDOVER_FRESH_S = 0");
       cacheDrop('ho3');
       let n = log.fetch.length;
@@ -1050,15 +1050,27 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
       exec("HANDOVER_FRESH_S = 30");
       cacheDrop('ho3');
       const kept = exec("bigGet_('hr1|25377|" + thisMon + "')");
-      exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: today.replace(/-/g, ''), ms: Date.now() - 3700000, list: kept.list }) + ", 600)");
+      exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: today.replace(/-/g, ''), full: Date.now() - 6 * 3600000 - 60000, list: kept.list }) + ", 600)");
       n = log.fetch.length;
       g = call('getHandover', [thisMon, false, '김성휘', ''], own); q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
-      ok('X ... and so does a kept answer older than an hour', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, ''), q);
+      ok('X ... and so does a kept copy whose last whole read is over 6 h ago', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, ''), q);
     }
-    ok('X hoMerge_: an unread old receipt (no date, a number only meaningful in its own answer) is not kept', exec(`(function () {
-      var m = hoMerge_([{ d: '', pos: '', no: '3', bad: true }, { d: '2026-12-01', pos: '01', no: '1' }], [{ d: '', pos: '', no: '3', bad: true }], '20261204');
-      return m.length === 2 && m.filter(function (h) { return !h.d; }).length === 1;
+    ok('X hoMerge_: an unread kept receipt survives an incremental read; one the new answer has again (same print) is not doubled, whatever its number', exec(`(function () {
+      var u1 = { d: '', pos: '', no: '3', bad: true, diff: null, raw: ['a', 'x'] }, u2 = { d: '', pos: '', no: '3', bad: true, diff: null, raw: ['b'] };
+      var m = hoMerge_([u1, u2, { d: '2026-12-01', pos: '01', no: '1' }], [{ d: '', pos: '', no: '1', bad: true, diff: null, raw: ['b'] }], '20261204');
+      return m.length === 3 && m[0].raw[0] === 'a' && m[1].d === '2026-12-01' && m[2].raw[0] === 'b' && m[2].no === '1';
     })()`));
+    if (dom >= 4) {   // an incremental read does not renew the kept copy's whole-read time (a poll every 2 min cannot postpone it)
+      cacheDrop('ho3'); cacheDrop('hr1');
+      call('getHandover', [thisMon, false, '김성휘', ''], own);
+      const f0 = exec("bigGet_('hr1|25377|" + thisMon + "')").full;
+      exec("HANDOVER_NOW_S = 0");
+      call('getHandover', [thisMon, false, '김성휘', ''], own); cacheDrop('ho3');
+      call('getHandover', [thisMon, false, '김성휘', ''], own);
+      const f1 = exec("bigGet_('hr1|25377|" + thisMon + "')").full;
+      exec("HANDOVER_NOW_S = 120");
+      ok('X ... incremental reads keep the time of the last whole read', f0 > 0 && f1 === f0, [f0, f1]);
+    }
     ok('X hoMerge_: older receipts kept, the new answer wins a duplicate', exec(`(function () {
       var m = hoMerge_([{ d: '2026-12-01', pos: '01', no: '1', v: 'old' }, { d: '2026-12-05', pos: '01', no: '2', v: 'old' }], [{ d: '2026-12-05', pos: '01', no: '2', v: 'new' }, { d: '2026-12-06', pos: '01', no: '3', v: 'new' }], '20261204');
       return m.map(function (h) { return h.no + h.v; }).join() === '1old,2new,3new' && hoDay_('20261201', -2) === '20261129' && hoDay_('20260301', -1) === '20260228';
