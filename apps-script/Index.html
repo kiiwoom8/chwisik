@@ -769,7 +769,7 @@ body.gated { overflow: hidden; }
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
   var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
-  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
+  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_STALE = {}, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
   var HO_POLL_MS = 120000;   // this month's 인수인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
   function isLead(m) { return !!(m && (m.grade === "관리자" || m.grade === "매니저")); }   // 서버 GRADES
   /* 구분: 취식 · 원가 · 폐기. 원가 (owner, 2026-12-03) only a 관리자 / 매니저 name can give (the server checks too);
@@ -1170,8 +1170,11 @@ body.gated { overflow: hidden; }
     var hoOn = (costOn || !!memberOf(S.me)) && (!cs || cs.ho !== false);
     $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
-    if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_WHO = hoWho(); }
-    if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO[curMonth()] && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) hoLoad(curMonth(), false, true);
+    if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_STALE = {}; HO_WHO = hoWho(); }
+    if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) {
+      if (!HO[curMonth()]) hoSeed(curMonth());   // last answer of this phone (stale) so the tab and its count show at once
+      if (!HO[curMonth()] || HO_STALE[curMonth()]) hoLoad(curMonth(), false, true);
+    }
     document.querySelector('.tab[data-view="jeo"]').hidden = !hasJeo;
     $("storeName").textContent = cs ? cs.name : "직원 취식 목록";
     $("storeBtn").disabled = S.stores.length < 2;
@@ -1417,6 +1420,20 @@ body.gated { overflow: hidden; }
   /** The viewer HO belongs to: the picked name and whether this phone has its password (the server's answer differs). */
   function hoWho() { return S.me + "|" + (tok(S.me) ? 1 : 0); }
   /** quiet: no top progress bar (the read when the page comes up, for the tab's count). */
+  /** Loading 인수인계 takes a few seconds (owner, 2026-12-13): this month's last answer for this viewer is kept on the phone and
+      drawn at once; the server's answer replaces it a moment later (HO_STALE: not read yet this time). */
+  function hoSeed(m) {
+    try {
+      var c = JSON.parse(lsGet(K("cache.ho")) || "null");
+      if (!c || c.who !== hoWho() || c.m !== m || !c.res || !c.res.list || c.res.wait) return;
+      HO[m] = c.res; HO_AT[m] = Number(c.at) || 0; HO_STALE[m] = 1;
+    } catch (e) {}
+  }
+  function hoSave(m, res) {
+    if (m !== curMonth() || !res || !res.list || res.wait) return;
+    var c = {}; Object.keys(res).forEach(function (k) { if (k !== "left") c[k] = res[k]; });   // `left` (owner only) is a check, not for the phone
+    lsSet(K("cache.ho"), JSON.stringify({ who: hoWho(), m: m, at: Date.now(), res: c }));
+  }
   function hoLoad(m, fresh, quiet) {
     if (!m || HO_BUSY[m]) return;
     var who = hoWho();
@@ -1424,12 +1441,12 @@ body.gated { overflow: hidden; }
     run("getHandover", m, !!fresh, S.me, tok(S.me)).then(function (res) {
       HO_BUSY[m] = 0; if (!quiet) pend(-1);
       if (who !== hoWho()) return;   // the name changed meanwhile: render() reads again for the new one
-      HO[m] = res || { list: [] }; HO_AT[m] = Date.now(); delete HO_ERR[m];
+      HO[m] = res || { list: [] }; HO_AT[m] = Date.now(); delete HO_ERR[m]; delete HO_STALE[m]; hoSave(m, res);
       render();
     }, function (e) {
       HO_BUSY[m] = 0; if (!quiet) pend(-1);
       if (who !== hoWho()) return;
-      HO_ERR[m] = errMsg(e, "인수인계를 불러오지 못했어요"); HO_AT[m] = Date.now();
+      HO_ERR[m] = errMsg(e, "인수인계를 불러오지 못했어요"); HO_AT[m] = Date.now(); delete HO_STALE[m];
       render();
     });
   }

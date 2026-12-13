@@ -2277,6 +2277,17 @@ function getHandover(month, fresh, me, token) {
   if (!vw.all && !vw.full) throw new Error('인수인계는 이름을 고르면 보여요.');
   return handoverFor_(handoverRaw_(month, fresh), vw);
 }
+var HANDOVER_BACK_D = 2, HANDOVER_RAW_S = 21600;
+/** yyyyMMdd plus n days (yyyyMMdd). */
+function hoDay_(ymd, n) {
+  return Utilities.formatDate(new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + n, 12)), 'UTC', 'yyyyMMdd');
+}
+/** Receipts kept from an earlier read (printed before fromYmd) + the receipts of the read from fromYmd; the new answer wins a duplicate. */
+function hoMerge_(old, fresh, fromYmd) {
+  var f = fromYmd.slice(0, 4) + '-' + fromYmd.slice(4, 6) + '-' + fromYmd.slice(6, 8), seen = {};
+  fresh.forEach(function (h) { seen[hoKey_(h)] = 1; });
+  return old.filter(function (h) { return h.d < f && !seen[hoKey_(h)]; }).concat(fresh);
+}
 function handoverRaw_(month, fresh) {
   var now = new Date(), cur = Utilities.formatDate(now, TZ, 'yyyy-MM');
   month = /^\d{4}-\d\d$/.test(String(month || '')) ? String(month) : cur;
@@ -2290,8 +2301,21 @@ function handoverRaw_(month, fresh) {
   var y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7));
   var from = month.replace('-', '') + '01';
   var to = month === cur ? ymd_(now) : month.replace('-', '') + String(new Date(Date.UTC(y, mo, 0)).getUTCDate());
+  // Only the last days are read again (owner, 2026-12-13: "Loading 인수인계 takes too much time"): a whole month is ~380 KB,
+  // ~6 s of BGF's time, but a receipt of an earlier day never changes. The month's parsed receipts are kept (hr1|..., 6 h,
+  // `asOf` = the day they were read); the next read asks BGF from two days before today (or before `asOf`, when nobody
+  // opened the tab for days), keeps the older receipts as they were and puts the new answer after them.
+  var rkey = 'hr1|' + st.id + '|' + month, prev = month === cur ? bigGet_(rkey) : null, hot = from;
+  if (prev && /^\d{8}$/.test(String(prev.asOf || '')) && prev.list && prev.list.length) {
+    var back = hoDay_(ymd_(now), -HANDOVER_BACK_D), old = hoDay_(prev.asOf, -HANDOVER_BACK_D);
+    hot = back < old ? back : old;
+    if (hot < from) hot = from;
+  } else prev = null;
   try {
-    out.list = finalHandovers_(ch.handover(from, to), out.left);
+    var raw = ch.handover(hot, to);
+    if (prev && hot > from) raw = hoMerge_(prev.list, raw, hot);
+    out.list = finalHandovers_(raw, out.left);
+    if (month === cur) bigPut_(rkey, { asOf: ymd_(now), list: raw }, HANDOVER_RAW_S);
   } catch (e) {
     var msg = '전산에서 인수인계를 가져오지 못했어요: ' + String(e && e.message || e).slice(0, 160);
     if (kept) { kept.err = msg; return kept; }   // the last good list stays on screen, with the reason

@@ -1014,6 +1014,40 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   h = call('getHandover', ['2001-02', false, '김성휘', ''], own);
   ok('X an empty past month', h.ok && h.r.list.length === 0 && h.r.month === '2001-02', h);
   ok('X a future month asks nothing', call('getHandover', ['2999-01', false, '김성휘', ''], own).r.list.length === 0);
+  // loading speed: only the last days are asked again, the older receipts come from the kept ones (hr1|)
+  {
+    const first = thisMon + '-01', dom = +today.slice(8), cacheDrop = k => exec("CacheService.getScriptCache().remove('" + k + "|25377|" + thisMon + "')");
+    const saved = BGF.jnl['25377'];
+    const oldRows = full('박*원', '7001', '21:00', '03', '100,000', '100,000', '0').map(l => l.replace(today, first)).map(l => ({ JNL_NO: '9', JNL_CODE: '[NOR]', JNL_CONT: l }));
+    if (dom >= 4) {
+      BGF.jnl['25377'] = saved.concat(oldRows);
+      cacheDrop('ho3'); cacheDrop('hr1');
+      let n = log.fetch.length;
+      let g = call('getHandover', [thisMon, false, '김성휘', ''], own);
+      let q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
+      ok('X nothing kept: the whole month is read, from the 1st', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, '') && g.ok && g.r.list.length === 4, q);
+      cacheDrop('ho3');
+      n = log.fetch.length;
+      g = call('getHandover', [thisMon, false, '김성휘', ''], own);
+      q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
+      ok('X the receipts kept: only the last 2 days are read again, the old receipt still listed', q.length === 1 && q[0].vars.strSearchYmd === ymd(2) && q[0].vars.strSearchEYmd === ymd(0) &&
+        g.ok && g.r.list.length === 4 && g.r.list.some(x => x.no === '7001' && x.d === first) && g.r.list.filter(x => x.d === today).length === 3, [q, g.r && g.r.list]);
+      // nobody opened the tab for days: the kept answer is from the 1st, so the days between are read too
+      exec("CacheService.getScriptCache().remove('ho3|25377|" + thisMon + "')");
+      const kept = exec("bigGet_('hr1|25377|" + thisMon + "')");
+      exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: first.replace(/-/g, ''), list: kept.list }) + ", 600)");
+      n = log.fetch.length;
+      g = call('getHandover', [thisMon, false, '김성휘', ''], own);
+      q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
+      ok('X ... kept from long ago: read again from 2 days before then (no day left out)', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, '') && g.r.list.length === 4 && new Set(g.r.list.map(x => x.d + '|' + x.pos + '|' + x.no)).size === 4, q);
+    }
+    ok('X hoMerge_: older receipts kept, the new answer wins a duplicate', exec(`(function () {
+      var m = hoMerge_([{ d: '2026-12-01', pos: '01', no: '1', v: 'old' }, { d: '2026-12-05', pos: '01', no: '2', v: 'old' }], [{ d: '2026-12-05', pos: '01', no: '2', v: 'new' }, { d: '2026-12-06', pos: '01', no: '3', v: 'new' }], '20261204');
+      return m.map(function (h) { return h.no + h.v; }).join() === '1old,2new,3new' && hoDay_('20261201', -2) === '20261129' && hoDay_('20260301', -1) === '20260228';
+    })()`));
+    BGF.jnl['25377'] = saved;
+    cacheDrop('ho3'); cacheDrop('hr1');
+  }
   // 내가 했어요: every name marks its receipts; the count is what nobody marked; every name sees every amount
   h = call('getHandover', [thisMon, false, '김성휘', ''], own);
   ok('X nobody marked yet: todo = every receipt, by empty, all', h.ok && h.r.todo === 3 && h.r.all === true && h.r.list.every(x => x.by === '' && !x.hide), h.r);
