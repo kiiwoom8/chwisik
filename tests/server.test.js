@@ -1041,19 +1041,19 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
       q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
       ok('X ... kept from long ago: read again from 2 days before then (no day left out)', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, '') && g.r.list.length === 4 && new Set(g.r.list.map(x => x.d + '|' + x.pos + '|' + x.no)).size === 4, q);
     }
-    if (dom >= 4) {   // a pull to refresh (fresh) and a kept answer whose last whole read is over 6 h old read the whole month again
+    if (dom >= 4) {   // a kept answer whose last whole read is over 6 h old reads the whole month again; a pull to refresh (fresh) skips only the 2-min answer
       exec("HANDOVER_FRESH_S = 0");
       cacheDrop('ho3');
       let n = log.fetch.length;
       let g = call('getHandover', [thisMon, true, '김성휘', ''], own), q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
-      ok('X a pull to refresh reads the whole month again', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, '') && g.r.list.length === 4, q);
+      ok('X a pull to refresh asks BGF again but only for the last 2 days (no whole-month wait)', q.length === 1 && q[0].vars.strSearchYmd === ymd(2) && g.r.list.length === 4, q);
       exec("HANDOVER_FRESH_S = 30");
       cacheDrop('ho3');
       const kept = exec("bigGet_('hr1|25377|" + thisMon + "')");
       exec("bigPut_('hr1|25377|" + thisMon + "', " + JSON.stringify({ asOf: today.replace(/-/g, ''), full: Date.now() - 6 * 3600000 - 60000, list: kept.list }) + ", 600)");
       n = log.fetch.length;
       g = call('getHandover', [thisMon, false, '김성휘', ''], own); q = log.fetch.slice(n).filter(f => f.u === '/stjs070/getJnlData');
-      ok('X ... and so does a kept copy whose last whole read is over 6 h ago', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, ''), q);
+      ok('X a kept copy whose last whole read is over 6 h ago', q.length === 1 && q[0].vars.strSearchYmd === first.replace(/-/g, ''), q);
     }
     ok('X hoMerge_: an unread kept receipt survives an incremental read; one the new answer has again (same print) is not doubled, whatever its number', exec(`(function () {
       var u1 = { d: '', pos: '', no: '3', bad: true, diff: null, raw: ['a', 'x'] }, u2 = { d: '', pos: '', no: '3', bad: true, diff: null, raw: ['b'] };

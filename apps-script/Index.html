@@ -1504,7 +1504,7 @@ body.gated { overflow: hidden; }
       + "." + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
     if (HO_ERR[m] && !HO_BUSY[m]) {   // a read that failed while an older answer is on screen (the phone's kept one, or the last good one): say so, with a retry
-      var ep = mk("p", "cxnote neg", HO_ERR[m] + " (위 목록은 이전에 읽은 거예요) "), eb = mk("button", "ghost", "다시 시도"); eb.type = "button";
+      var ep = mk("p", "cxnote neg", HO_ERR[m] + " (아래 목록은 전에 읽은 거예요) "), eb = mk("button", "ghost", "다시 시도"); eb.type = "button";
       eb.addEventListener("click", function () { delete HO_ERR[m]; hoLoad(m, true); render(); });
       ep.appendChild(eb); list.appendChild(ep);
     }

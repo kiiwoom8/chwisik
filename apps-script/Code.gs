@@ -2309,8 +2309,8 @@ function handoverRaw_(month, fresh) {
   // ~6 s of BGF's time, but a receipt of an earlier day never changes. The month's parsed receipts are kept (hr1|..., 6 h,
   // `asOf` = the day they were read); the next read asks BGF from two days before today (or before `asOf`, when nobody
   // opened the tab for days), keeps the older receipts as they were and puts the new answer after them.
-  var rkey = 'hr1|' + st.id + '|' + month, prev = month === cur && !fresh ? bigGet_(rkey) : null, hot = from;
-  // The whole month is read again when nothing is kept, on a pull to refresh (fresh) and when the kept copy's last whole read
+  var rkey = 'hr1|' + st.id + '|' + month, prev = month === cur ? bigGet_(rkey) : null, hot = from;
+  // The whole month is read again when nothing is kept, and when the kept copy's last whole read
   // is 6 h old (its cache time runs out then: an incremental read does not renew it, see the put below): a back-dated receipt is picked up.
   if (prev && Date.now() - Number(prev.full || 0) > HANDOVER_RAW_S * 1000) prev = null;
   if (prev && /^\d{8}$/.test(String(prev.asOf || '')) && prev.list && prev.list.length) {
