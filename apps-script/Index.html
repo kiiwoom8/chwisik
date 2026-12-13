@@ -1425,12 +1425,12 @@ body.gated { overflow: hidden; }
   function hoSeed(m) {
     try {
       var c = JSON.parse(lsGet(K("cache.ho")) || "null");
-      if (!c || c.who !== hoWho() || c.m !== m || !c.res || !c.res.list || c.res.wait) return;
+      if (!c || c.who !== hoWho() || c.m !== m || !c.res || !c.res.list || c.res.wait || c.res.err) return;
       HO[m] = c.res; HO_AT[m] = Number(c.at) || 0; HO_STALE[m] = 1;
     } catch (e) {}
   }
   function hoSave(m, res) {
-    if (m !== curMonth() || !res || !res.list || res.wait) return;
+    if (m !== curMonth() || !res || !res.list || res.wait || res.err) return;   // a fallback answer (res.err: the read failed, an older list) is not kept
     var c = {}; Object.keys(res).forEach(function (k) { if (k !== "left") c[k] = res[k]; });   // `left` (owner only) is a check, not for the phone
     lsSet(K("cache.ho"), JSON.stringify({ who: hoWho(), m: m, at: Date.now(), res: c }));
   }
@@ -1501,6 +1501,11 @@ body.gated { overflow: hidden; }
     list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
       + "." + (h.at ? " · " + h.at + " 기준" : "")));
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
+    if (HO_ERR[m] && !HO_BUSY[m]) {   // a read that failed while an older answer is on screen (the phone's kept one, or the last good one): say so, with a retry
+      var ep = mk("p", "cxnote neg", HO_ERR[m] + " (위 목록은 이전에 읽은 거예요) "), eb = mk("button", "ghost", "다시 시도"); eb.type = "button";
+      eb.addEventListener("click", function () { delete HO_ERR[m]; hoLoad(m, true); render(); });
+      ep.appendChild(eb); list.appendChild(ep);
+    }
     // No month summary card (owner: not needed); the tab's number already counts unmarked receipts.
     var byDay = [], cur = null;
     L.forEach(function (x) { if (!cur || cur.d !== x.d) { cur = { d: x.d, rows: [] }; byDay.push(cur); } cur.rows.push(x); });
