@@ -133,6 +133,7 @@ class Script {
   pump() {
     if (this.busy || !this.queue.length || !this.ready) return;
     const b = this.busy = this.queue.shift();
+    b.job.started = Date.now();   // /api/stats: how long the call waited in the queue
     b.timer = setTimeout(() => { log('call', b.job.type, b.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
     this.worker.postMessage(b.job);
   }
@@ -169,9 +170,10 @@ class Scheduler {
       if (t.kind === 'daily') st.day = day; else st.last = now;
       this.save();
       this.running.add(t.uid);
-      const t0 = Date.now();
-      this.script.call({ type: 'trigger', fn: t.fn, uid: t.uid }).then((m) => {
+      const t0 = Date.now(), job = { type: 'trigger', fn: t.fn, uid: t.uid };
+      this.script.call(job).then((m) => {
         this.running.delete(t.uid);
+        timeFn('trigger:' + t.fn, t0, job, !m.err);
         log('trigger', t.fn, m.err ? 'FAILED: ' + m.err : 'ok', Date.now() - t0, 'ms');
         if (m.err) this.onFail(t.fn, m.err);
       });
@@ -240,6 +242,30 @@ function pageHtml(o) {
   return '<!DOCTYPE html><html><head>' + head + '</head><body>' + html.replace(/^<!DOCTYPE html>/i, '') + '</body></html>';
 }
 
+/* /api/stats `fns`, since the service started: per API function (a POST /api call's fn) and per trigger ('trigger:<fn>'):
+ * n, avgMs / maxMs from arrival to answer, waitMs = the average part of that spent waiting in the queue behind other
+ * calls (one call runs at a time), slow = calls over 5 s; all of accepted calls only (ok: the answer was {"ok":true…},
+ * so a made-up name or a call without a device key never makes an entry); err = refused or failed calls of a name
+ * that has one. Names only, no arguments. */
+const FN_TIMES = new Map();
+function timeFn(name, ts, job, ok) {
+  name = String(name || '');
+  if (!/^[A-Za-z_][\w:]{0,48}$/.test(name)) return;
+  let t = FN_TIMES.get(name);
+  if (!ok) { if (t) t.err++; return; }
+  if (!t) { if (FN_TIMES.size >= 80) return; FN_TIMES.set(name, t = { n: 0, ms: 0, max: 0, wait: 0, slow: 0, err: 0 }); }
+  const now = Date.now(), ms = now - ts;
+  t.n++; t.ms += ms; t.wait += Math.max(0, Math.min(ms, (job && job.started || now) - ts));
+  if (ms > t.max) t.max = ms;
+  if (ms > 5000) t.slow++;
+}
+function fnTimes() {
+  const o = {};
+  for (const [k, t] of FN_TIMES) o[k] = { n: t.n, avgMs: Math.round(t.ms / t.n), maxMs: t.max, waitMs: Math.round(t.wait / t.n), slow: t.slow, err: t.err };
+  return o;
+}
+function fnOf(body) { try { return JSON.parse(body).fn; } catch (e) { return ''; } }
+
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' };
 function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
   res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store' }, CORS, extra));
@@ -303,7 +329,7 @@ export async function main() {
         return;
       }
       if (p === '/api/stats' && req.method === 'GET') {
-        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed } }));
+        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed }, fns: fnTimes() }));
         return;
       }
       if ((p === '/api' || p === '/exec') && req.method === 'POST') {
@@ -317,7 +343,8 @@ export async function main() {
           return;
         }
         const ts = Date.now();
-        const m = await script.call({ type: 'post', body });
+        const job = { type: 'post', body }, m = await script.call(job);
+        timeFn(fnOf(body), ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'));
         if (Date.now() - ts > 5000) stats.slow++;
         if (m.err) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: m.err })); return; }
         send(res, 200, m.text);

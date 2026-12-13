@@ -207,8 +207,13 @@ try {
     JSON.stringify(r.r.sheets.find(x => x.name === '폐기목록').display[1]) === JSON.stringify(lineShown), r.ok ? Object.keys(r.r.props) : r);
   const viaCaddy = await fetch(srv.base + '/api/backup', { headers: { 'X-Forwarded-For': '1.2.3.4' } });
   ok('D backup export refused through Caddy', viaCaddy.status === 404);
+  await post(srv.base, { fn: 'zzMadeUp', args: [], store: '25377' });
   r = await (await fetch(srv.base + '/api/stats')).json();
   ok('D stats', r.ok && r.calls > 10 && r.mode === 'local', r);
+  ok('D stats: a made-up function name is not listed', r.fns && !('zzMadeUp' in r.fns), r.fns);
+  const gm = r.fns && r.fns.getMonth;
+  ok('D stats: time per function (n, avg / max ms, queue wait), no arguments', gm && gm.n >= 2 && gm.maxMs >= gm.avgMs && gm.avgMs >= gm.waitMs && gm.waitMs >= 0 && gm.slow === 0 &&
+    !JSON.stringify(r.fns).includes(thisMon), r.fns);
   // a restart keeps everything (the stores are fsynced before each answer)
   await srv.stop();
   srv = await startServer(DATA, cfg);
