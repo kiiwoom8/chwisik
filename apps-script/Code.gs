@@ -420,6 +420,9 @@ function liveTick(e) {
   var sts = importStores_().sort(function (a, b) { return Number(pget_('LIVE_AT', a) || 0) - Number(pget_('LIVE_AT', b) || 0); });
   if (sts.length) inStore_(sts[0], liveGate_);
   else liveGate_();   // keeps the trigger bookkeeping (LIVE_TRIGGER) right even with nothing to read
+  // 인수인계 (owner, 2026-12-15): every store's list is kept current here, so opening the tab never waits for BGF (a store that
+  // was just read by liveGate_ has a fresh one: hoRefresh_ leaves it)
+  importStores_().forEach(function (st) { try { inStore_(st, hoRefresh_); } catch (x) {} });
 }
 
 /** Hand edits in the spreadsheet (owner): bump that store's data version so open pages and the month cache follow. */
@@ -608,7 +611,9 @@ function liveImport_() {
       if (!r.jeoErr) added += jeoBackfill_(r.session, false).added || 0;
       added += octImport_(r.session).added || 0;
     }
-    return { added: added, ms: Date.now() - t0 };
+    var res = { added: added, ms: Date.now() - t0 };
+    hoRefresh_();   // after the 폐기 import, never changes its result
+    return res;
   } catch (e) {
     var msg = String(e && e.message || e).slice(0, 200);
     if (!pget_('LIVE_ERR')) logImport_(from + '~' + to + ' (실시간)', '', '', '실패: ' + msg);
@@ -2270,12 +2275,30 @@ function monthData_(month, v, ckey) {
  * Kept in the cache per (store, month): this month for HANDOVER_NOW_S, a past month for HANDOVER_PAST_S;
  * fresh (pull to refresh) reads BGF again when the kept answer is older than HANDOVER_FRESH_S.
  */
-var HANDOVER_NOW_S = 120, HANDOVER_PAST_S = 21600, HANDOVER_FRESH_S = 30;
+var HANDOVER_NOW_S = 600, HANDOVER_PAST_S = 21600, HANDOVER_FRESH_S = 30;   // this month's answer outlives the 5-min trigger: a plain read is served from it, the live import / trigger keep it current (hoRefresh_)
+var HANDOVER_BG_S = 90;   // hoRefresh_ reads BGF when this month's kept answer is older than this
 function getHandover(month, fresh, me, token) {
   access_();
   var vw = viewer_(me, token);
   if (!vw.all && !vw.full) throw new Error('인수인계는 이름을 고르면 보여요.');
   return handoverFor_(handoverRaw_(month, fresh), vw);
+}
+/**
+ * Keeps this month's 인수인계 answer of the current store current in the background (owner, 2026-12-15: "i go to 인수인계, then
+ * after a few seconds the list is updated"): when its kept answer (ho3|) is missing or older than HANDOVER_BG_S, read it from
+ * BGF now (the last days only, handoverRaw_). Called at the end of liveImport_ (shares liveGate_'s throttle and BGF login) and
+ * by liveTick for every store. Never throws and does nothing for a store without 인수인계 or 전산 password.
+ */
+function hoRefresh_() {
+  try {
+    if (gget_('LIVE_OFF') === '1') return false;   // the owner's 실시간 끄기 stops every background BGF read
+    var st = store_(), ch = CHAINS[st.chain];
+    if (!ch || !ch.handover || !pget_(ch.pwKey, st)) return false;
+    var cur = Utilities.formatDate(new Date(), TZ, 'yyyy-MM'), kept = bigGet_('ho3|' + st.id + '|' + cur);
+    if (kept && !kept.err && Date.now() - Number(kept.ms || 0) < HANDOVER_BG_S * 1000) return false;
+    handoverRaw_(cur, true);
+    return true;
+  } catch (e) { return false; }
 }
 var HANDOVER_BACK_D = 2, HANDOVER_RAW_S = 21600;
 /** yyyyMMdd plus n days (yyyyMMdd). */

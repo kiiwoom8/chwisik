@@ -125,8 +125,37 @@ exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15
   ok('Q5 no 퇴근 anywhere: not listed, only counted', m.openN === 2 && !m.hb['열린만'] && a.openN === 2);
 }
 
+// ----- Q6. 인수인계 tab (the page): a read that brings the same list changes nothing on screen -----
+{
+  const page = require('fs').readFileSync(require('path').join(__dirname, '../apps-script/Index.html'), 'utf8');
+  const line = (name) => new RegExp('^  function ' + name + '\\(.*$', 'm').exec(page)[0] + '\n';
+  const HO = {}, BUSY = {}, { hoSig, hoTail } = new Function('HO', 'HO_BUSY', line('hoSig') + line('hoTail') + 'return { hoSig, hoTail };')(HO, BUSY);
+  const a = { list: [{ d: '2026-12-14', t: '07:06', pos: '01', no: '5888', diff: 0, by: '' }], todo: 1, at: '09:00' };
+  const same = JSON.parse(JSON.stringify(a)); same.at = '09:02';   // only the answer's time moved
+  const marked = JSON.parse(JSON.stringify(a)); marked.list[0].by = '김성휘'; marked.todo = 0;
+  const added = JSON.parse(JSON.stringify(a)); added.list.push({ d: '2026-12-14', t: '21:10', pos: '01', no: '6001', diff: 0, by: '' });
+  ok('Q6 same receipts, only the time differs: same answer (no redraw)', hoSig(a) === hoSig(same));
+  ok('Q6 a receipt marked / a new receipt / an error: another answer (redraw)', hoSig(a) !== hoSig(marked) && hoSig(a) !== hoSig(added) && hoSig(a) !== hoSig(Object.assign({}, a, { err: 'x' })));
+  HO['2026-12'] = a;
+  const idle = hoTail('2026-12'); BUSY['2026-12'] = 1;
+  ok('Q6 note line tail: the answer time, 새로 읽는 중… while a read is on its way', idle === ' · 09:00 기준' && hoTail('2026-12') === ' · 새로 읽는 중…', [idle, hoTail('2026-12')]);
+  // placeholders: nothing read yet, or this month's answer older than HO_SHOW_MS with a read on its way (never an old list drawn and swapped)
+  const AT = {}, ERR = {}, B2 = {}, H2 = {}, NEWREF = {};
+  const { hoSkelOn, hoMarkNew } = new Function('HO', 'HO_AT', 'HO_ERR', 'HO_BUSY', 'HO_SHOW_MS', 'curMonth', 'document', 'HO_NEW_REF',
+    line('hoSkelOn') + 'var HO_NEW = {}; ' + 'function hoMarkNew(m, prev, res) { ' + /function hoMarkNew\(m, prev, res\) \{([\s\S]*?)\n  \}\n/.exec(page)[1].replace('HO_NEW = {}; HO_NEW[m] = nw;', 'HO_NEW = {}; HO_NEW[m] = nw; HO_NEW_REF.v = nw;') + '\n}' + 'return { hoSkelOn, hoMarkNew };')(H2, AT, ERR, B2, 300000, () => '2026-12', { querySelectorAll: () => [] }, NEWREF);
+  ok('Q6 nothing read yet: placeholders', !!hoSkelOn('2026-12'));
+  H2['2026-12'] = a; AT['2026-12'] = Date.now() - 60000;
+  ok('Q6 a list under 5 min old is drawn, even while it is read again', !hoSkelOn('2026-12') && (B2['2026-12'] = 1) && !hoSkelOn('2026-12'));
+  AT['2026-12'] = Date.now() - 6 * 60000;
+  ok('Q6 over 5 min old: placeholders while the read runs, the old list again once it failed / is idle', !!hoSkelOn('2026-12') && (B2['2026-12'] = 0) === 0 && !hoSkelOn('2026-12') && (B2['2026-12'] = 1) && (ERR['2026-12'] = 'x') && !hoSkelOn('2026-12'));
+  hoMarkNew('2026-12', a, added);
+  const resume = /document\.addEventListener\("visibilitychange", function \(\) \{\s*if \(document\.hidden\) \{ hiddenAt[\s\S]*?\n  \}\);/.exec(page);
+  ok('Q6 coming back to the page reads the 인수인계 list at once and shows placeholders when it is over 5 min old', !!resume && /hoPoll\(\);/.test(resume[0]) && /hoSkelOn\(curMonth\(\)\)\) render\(\)/.test(resume[0]));
+  ok('Q6 only receipts that were not on screen are highlighted', Object.keys(NEWREF.v || {}).join() === '2026-12-14|01|6001', NEWREF);
+}
+
 // ----- F. JSON API (the app) -----
-let out = JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''], store: '31949' }) } })").text);
+let out =JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''], store: '31949' }) } })").text);
 ok('F doPost with store', out.ok && out.r.store === '31949' && out.r.rows.length === 1, out);
 out = JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''] }) } })").text);
 ok('F doPost without store = first store', out.ok && out.r.store === '25377', out);
@@ -986,6 +1015,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
     .forEach((lines, i) => lines.forEach(l => rows.push({ JNL_NO: String(i + 1), JNL_CODE: '[NOR]', JNL_CONT: l })));
   BGF.jnl = { '25377': rows };
   exec("GRADES = { '김성휘': '관리자' }");
+  ['25377', '31949'].forEach(id => ['ho3', 'hr1'].forEach(k => exec("CacheService.getScriptCache().remove('" + k + "|" + id + "|" + thisMon + "')")));   // the earlier liveTick / liveImport_ calls kept a list already (hoRefresh_)
   const n0 = log.fetch.length;
   let h = call('getHandover', [thisMon, false, '김성휘', ''], own);
   const L = h.ok ? h.r.list : [];
@@ -1090,8 +1120,42 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
       call('getHandover', [thisMon, false, '김성휘', ''], own); cacheDrop('ho3');
       call('getHandover', [thisMon, false, '김성휘', ''], own);
       const f1 = exec("bigGet_('hr1|25377|" + thisMon + "')").full;
-      exec("HANDOVER_NOW_S = 120");
+      exec("HANDOVER_NOW_S = 600");
       ok('X ... incremental reads keep the time of the last whole read', f0 > 0 && f1 === f0, [f0, f1]);
+    }
+    {   // the list is kept current in the background (hoRefresh_: liveImport_ + liveTick), so a plain read never waits for BGF
+      const jn = () => log.fetch.filter(f => f.u === '/stjs070/getJnlData').length, ho3 = id => exec("bigGet_('ho3|" + id + "|" + thisMon + "')");
+      cacheDrop('ho3'); cacheDrop('hr1');
+      let n = jn();
+      ok('X hoRefresh_: nothing kept: reads BGF once and keeps the answer', exec("useStore_('25377'), hoRefresh_()") === true && jn() === n + 1 && ho3('25377') && ho3('25377').list.length === 4, [n, jn()]);
+      n = jn();
+      ok('X ... kept under 90 s old: no BGF', exec("hoRefresh_()") === false && jn() === n);
+      const k = ho3('25377');
+      exec("bigPut_('ho3|25377|" + thisMon + "', " + JSON.stringify(Object.assign({}, k, { ms: Date.now() - 100000 })) + ", 600)");
+      ok('X ... kept over 90 s old: reads again', exec("hoRefresh_()") === true && jn() === n + 1 && ho3('25377').ms > Date.now() - 20000, [n, jn()]);
+      exec("bigPut_('ho3|25377|" + thisMon + "', " + JSON.stringify(Object.assign({}, k, { ms: Date.now() - 100000 })) + ", 600)");
+      exec("gset_('LIVE_OFF', '1')");
+      const off = exec("hoRefresh_()"), nOff = jn();
+      exec("gdel_('LIVE_OFF')");
+      ok('X ... 실시간 끄기 (LIVE_OFF): no background BGF read even when the kept list is old', off === false && nOff === n + 1, [off, nOff, n]);
+      exec("bigPut_('ho3|25377|" + thisMon + "', " + JSON.stringify(Object.assign({}, k, { ms: Date.now() - 300000 })) + ", 600)");
+      n = jn();
+      const g5 = call('getHandover', [thisMon, false, '김성휘', ''], own);
+      ok('X getHandover(false) serves the kept list (5 min old) without BGF', g5.ok && g5.r.list.length === 4 && jn() === n && g5.r.ms === ho3('25377').ms, [n, jn()]);
+      // liveImport_ ends with it; a handover failure never changes liveImport_'s result
+      cacheDrop('ho3'); n = jn();
+      const li = exec("useStore_('25377'), liveImport_()");
+      ok('X liveImport_ keeps the 인수인계 list current too', !li.error && jn() >= n + 1 && ho3('25377') && ho3('25377').list.length === 4, [li, n, jn()]);
+      cacheDrop('ho3');
+      exec("var HO_SAVED_ = CHAINS.CU.handover; CHAINS.CU.handover = function () { throw new Error('BGF down'); }");
+      const lf = exec("useStore_('25377'), liveImport_()"), pf = exec("useStore_('25377'), hoRefresh_()");
+      exec("CHAINS.CU.handover = HO_SAVED_");
+      ok('X ... a failing 인수인계 read: liveImport_ still OK (no error, LIVE_ERR empty), hoRefresh_ returns false and throws nothing', !lf.error && pf === false && !exec("pget_('LIVE_ERR')"), [lf, pf]);
+      // liveTick: every store that imports gets its list refreshed (idle stores too)
+      const ids = exec("importStores_().map(function (s) { return s.id; })");
+      ids.forEach(id => exec("CacheService.getScriptCache().remove('ho3|" + id + "|" + thisMon + "')"));
+      exec("liveTick({ triggerUid: 'id-liveTick' })");
+      ok('X liveTick refreshes every importing store (' + ids.join(', ') + ')', ids.length >= 1 && ids.every(id => ho3(id) && ho3(id).store === id), ids);
     }
     ok('X hoMerge_: older receipts kept, the new answer wins a duplicate', exec(`(function () {
       var m = hoMerge_([{ d: '2026-12-01', pos: '01', no: '1', v: 'old' }, { d: '2026-12-05', pos: '01', no: '2', v: 'old' }], [{ d: '2026-12-05', pos: '01', no: '2', v: 'new' }, { d: '2026-12-06', pos: '01', no: '3', v: 'new' }], '20261204');

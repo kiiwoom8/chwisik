@@ -336,7 +336,9 @@ button.row.ho, div.row.ho { border-bottom: 0; }
 .pbar i { position: absolute; top: 0; bottom: 0; left: 0; width: 38%; background: var(--accent); border-radius: 0 3px 3px 0; transform: translateX(-100%); }
 .pbar.on i { animation: pbarrun 1.15s cubic-bezier(.4, 0, .2, 1) infinite; }
 @keyframes pbarrun { to { transform: translateX(265%); } }
-.loading { margin-top: 12px; display: grid; gap: 8px; }
+.loading, .hosk { margin-top: 12px; display: grid; gap: 8px; }
+@keyframes hinew { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
+.row.ho.hinew { animation: hinew 2s ease-out; }
 .loading .lt { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 13px; padding: 2px 0 4px; min-height: 24px; }
 .loading .lt i { width: 14px; height: 14px; border: 2px solid var(--rule); border-top-color: var(--accent); border-radius: 50%; animation: ptrspin .8s linear infinite; }
 .sk { position: relative; overflow: hidden; background: var(--sheet); border-radius: var(--r); padding: 12px; display: flex; align-items: center; gap: 12px; }
@@ -366,7 +368,7 @@ button.row.ho, div.row.ho { border-bottom: 0; }
 /* 데이터가 처음 그려질 때 살짝 떠오름 */
 .arrive { animation: arrive .24s ease-out; }
 @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
-@media (prefers-reduced-motion: reduce) { .sheet, .sheet .card, .snack { animation: none; } .month button, .names button, .search { transition: none; } .sk::after { animation: none; display: none; } .loading .lt i { animation-duration: 2s; } .arrive { animation: none; } .pbar.on i { animation-duration: 2.4s; } .stamp, .tab, .wchip, .primary, .ghost, .clock, .fchip, .fchip .fchev, .sortbtn .tri { transition: none; } .fmenu { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .sheet .card, .snack { animation: none; } .month button, .names button, .search { transition: none; } .sk::after { animation: none; display: none; } .loading .lt i { animation-duration: 2s; } .arrive { animation: none; } .row.ho.hinew { animation: none; } .pbar.on i { animation-duration: 2.4s; } .stamp, .tab, .wchip, .primary, .ghost, .clock, .fchip, .fchip .fchev, .sortbtn .tri { transition: none; } .fmenu { animation: none; } }
 
 .sum { margin-top: 18px; display: grid; gap: 22px; }
 .sum h2 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
@@ -772,8 +774,8 @@ body.gated { overflow: hidden; }
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
   var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
-  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_STALE = {}, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
-  var HO_POLL_MS = 120000;   // this month's 인수인계 list is asked again after this long while the tab is open (the server keeps it 2 min)
+  var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_NEW = {}, HO_AGAIN = "", HO_WN = 0, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
+  var HO_POLL_MS = 60000, HO_SHOW_MS = 5 * 60000;   // this month's 인수인계 list is asked again (quietly) after each refreshLive answer once it is this old; an answer older than HO_SHOW_MS is never drawn while a new one is on its way
   function isLead(m) { return !!(m && (m.grade === "관리자" || m.grade === "매니저")); }   // 서버 GRADES
   /* 구분: 취식 · 원가 · 폐기. 원가 (owner, 2026-12-03) only a 관리자 / 매니저 name can give (the server checks too);
      like 취식 it keeps the full name and a 직원 sees only their own. */
@@ -1195,10 +1197,9 @@ body.gated { overflow: hidden; }
     var hoOn = (costOn || !!memberOf(S.me)) && (!cs || cs.ho !== false);
     $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
-    if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_STALE = {}; HO_WHO = hoWho(); }
+    if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_NEW = {}; HO_WHO = hoWho(); }
     if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) {
-      if (!HO[curMonth()]) hoSeed(curMonth());   // last answer of this phone (stale) so the tab and its count show at once
-      if (!HO[curMonth()] || HO_STALE[curMonth()]) hoLoad(curMonth(), false, true);
+      if (!HO[curMonth()]) hoLoad(curMonth(), false, true);   // the tab's count; the tab itself shows placeholders until this answer is in
     }
     document.querySelector('.tab[data-view="jeo"]').hidden = !hasJeo;
     $("storeName").textContent = cs ? cs.name : "직원 취식 목록";
@@ -1445,37 +1446,61 @@ body.gated { overflow: hidden; }
   /** The viewer HO belongs to: the picked name and whether this phone has its password (the server's answer differs). */
   function hoWho() { return S.me + "|" + (tok(S.me) ? 1 : 0); }
   /** quiet: no top progress bar (the read when the page comes up, for the tab's count). */
-  /** Loading 인수인계 takes a few seconds (owner, 2026-12-13): this month's last answer for this viewer is kept on the phone and
-      drawn at once; the server's answer replaces it a moment later (HO_STALE: not read yet this time). */
-  function hoSeed(m) {
-    try {
-      var c = JSON.parse(lsGet(K("cache.ho")) || "null");
-      if (!c || c.who !== hoWho() || c.m !== m || !c.res || !c.res.list || c.res.wait || c.res.err) return;
-      HO[m] = c.res; HO_AT[m] = Number(c.at) || 0; HO_STALE[m] = 1;
-      var sd = new Date(HO_AT[m]), now = new Date();
-      if (HO_AT[m] && (sd.getDate() !== now.getDate() || now - sd > 864e5) && /^\d\d:\d\d$/.test(c.res.at || "")) c.res.at = (sd.getMonth() + 1) + "/" + sd.getDate() + " " + c.res.at;   // a copy from an earlier day says which day
-    } catch (e) {}
-  }
-  function hoSave(m, res) {
-    if (m !== curMonth() || !res || !res.list || res.wait || res.err) return;   // a fallback answer (res.err: the read failed, an older list) is not kept
-    var c = {}; Object.keys(res).forEach(function (k) { if (k !== "left") c[k] = res[k]; });   // `left` (owner only) is a check, not for the phone
-    lsSet(K("cache.ho"), JSON.stringify({ who: hoWho(), m: m, at: Date.now(), res: c }));
-  }
+  /** Never an old list drawn and then swapped (owner, 2026-12-15): the server keeps the list current (hoRefresh_ after each import), so
+      the first answer is quick; until it is in the tab shows placeholders (hoSkel), not a list kept on the phone. */
   function hoLoad(m, fresh, quiet) {
     if (!m || HO_BUSY[m]) return;
-    var who = hoWho();
+    var who = hoWho(), wn = HO_WN;   // wn: the writes started before this read was sent
     HO_BUSY[m] = 1; if (!quiet) pend(1);
+    hoStat(m);   // a list already on screen says "새로 읽는 중…" in its note line instead of changing without a word
     run("getHandover", m, !!fresh, S.me, tok(S.me)).then(function (res) {
+      var skel = hoSkelOn(m);
       HO_BUSY[m] = 0; if (!quiet) pend(-1);
-      if (who !== hoWho()) return;   // the name changed meanwhile: render() reads again for the new one
-      HO[m] = res || { list: [] }; HO_AT[m] = Date.now(); delete HO_ERR[m]; delete HO_STALE[m]; hoSave(m, res);
+      if (who !== hoWho()) { render(); return; }   // the name changed meanwhile: render() reads again for the new one
+      if (HO_W || wn !== HO_WN) { HO_AGAIN = m; hoStat(m); hoAfterWrite(); return; }   // a mark / memo is on its way, or was saved after this read was sent: this answer is older, read again
+      var prev = HO[m], same = !skel && prev && res && !HO_ERR[m] && hoSig(prev) === hoSig(res);
+      HO[m] = res || { list: [] }; HO_AT[m] = Date.now(); delete HO_ERR[m];
+      if (same) { hoStat(m); return; }   // the same list: nothing on screen moves, only the 기준 time in the note line
+      if (prev && prev.list && !skel && S.view === "handover" && m === S.month) hoMarkNew(m, prev, HO[m]);
       render();
     }, function (e) {
       HO_BUSY[m] = 0; if (!quiet) pend(-1);
-      if (who !== hoWho()) return;
-      HO_ERR[m] = errMsg(e, "인수인계를 불러오지 못했어요"); HO_AT[m] = Date.now(); delete HO_STALE[m];
+      if (who !== hoWho()) { render(); return; }
+      HO_ERR[m] = errMsg(e, "인수인계를 불러오지 못했어요"); HO_AT[m] = Date.now();
       render();
     });
+  }
+  /** After a write ends (HO_W back to 0): the answer dropped meanwhile is read again. */
+  function hoAfterWrite() { if (!HO_W && HO_AGAIN) { var m = HO_AGAIN; HO_AGAIN = ""; hoLoad(m, false, true); } }
+  /** The list is drawn as placeholders: nothing read yet, or a month's answer older than HO_SHOW_MS with a new read on its way. */
+  function hoSkelOn(m) { var h = HO[m]; return !h || (m === curMonth() && HO_BUSY[m] && !HO_ERR[m] && Date.now() - (HO_AT[m] || 0) > HO_SHOW_MS); }
+  /** Receipts that were not in the list on screen get a short highlight (HO_NEW), so a change reads as news, not a flicker. */
+  function hoMarkNew(m, prev, res) {
+    var had = {}; (prev.list || []).forEach(function (x) { had[x.d + "|" + x.pos + "|" + x.no] = 1; });
+    var nw = {}, n = 0; (res.list || []).forEach(function (x) { var k = x.d + "|" + x.pos + "|" + x.no; if (!had[k]) { nw[k] = 1; n++; } });
+    if (!n) return;
+    HO_NEW = {}; HO_NEW[m] = nw;
+    setTimeout(function () { if (HO_NEW[m] === nw) { HO_NEW = {}; Array.prototype.forEach.call(document.querySelectorAll(".row.ho.hinew"), function (e) { e.classList.remove("hinew"); }); } }, 2500);
+  }
+  /** After each refreshLive answer: this month's list is read again, quietly, once it is older than HO_POLL_MS (the server serves its kept copy). */
+  function hoPoll() {
+    var c = curMonth();
+    if (!$("hoTab").hidden && S.ready && !HO_BUSY[c] && !HO_ERR[c] && !needPw(memberOf(S.me)) && Date.now() - (HO_AT[c] || 0) > HO_POLL_MS) hoLoad(c, false, true);
+  }
+  /** What the viewer sees of an answer: a read that brings the same thing changes nothing on screen. */
+  function hoSig(r) { return JSON.stringify([r.list, r.todo, r.err, r.wait, r.at ? 1 : 0]); }
+  /** The note line's tail: "새로 읽는 중…" while a read is on its way, else the time of the answer. Set without drawing the list again. */
+  function hoTail(m) { var h = HO[m]; return HO_BUSY[m] ? " · 새로 읽는 중…" : h && h.at ? " · " + h.at + " 기준" : ""; }
+  function hoStat(m) { var el = S.view === "handover" && m === S.month && $("hoStat"); if (el) el.textContent = hoTail(m); }
+  /** Placeholder days for the first read of a month (nothing kept on the phone): the list's shape, not a line of text. */
+  function hoSkel(list) {
+    function el(cls, kids) { var e = mk("div", cls); (kids || []).forEach(function (k) { e.appendChild(k); }); return e; }
+    var box = mk("div", "hosk"); box.setAttribute("aria-hidden", "true");
+    for (var d = 0; d < 2; d++) {
+      box.appendChild(el("sk h", [el("l"), el("t")]));
+      for (var n = 0; n < 3; n++) box.appendChild(el("sk", [el("b", [el("l"), el("l w2"), el("l w2")]), el("t")]));
+    }
+    list.appendChild(box);
   }
   /** Whose work time the receipt fell in, from the 출근 tab's shifts (owner, 2026-12-05: "in 인수인계, show who's work time
       it was"): [outgoing, incoming] full names. outgoing = the shift whose written 퇴근 is closest to the receipt (within
@@ -1508,15 +1533,21 @@ body.gated { overflow: hidden; }
       em.appendChild(pb);
       return;
     }
-    if (!h && !HO_BUSY[m] && !HO_ERR[m]) hoLoad(m, false);
-    if (!h) {
-      em.hidden = false;
-      if (HO_ERR[m] && !HO_BUSY[m]) {
+    var old = h && m === curMonth() && !HO_ERR[m] && Date.now() - (HO_AT[m] || 0) > HO_SHOW_MS;   // an answer too old to show: read again, placeholders meanwhile
+    if ((!h || old) && !HO_BUSY[m] && !HO_ERR[m]) hoLoad(m, false, true);
+    else hoPoll();   // a list 1-5 min old is read now, so any change lands at once (highlighted), not at some later refreshLive
+    if (!h || (old && HO_BUSY[m])) {
+      if (!h && HO_ERR[m] && !HO_BUSY[m]) {
+        em.hidden = false;
         em.appendChild(mk("div", "", HO_ERR[m]));
         var rb = mk("button", "ghost", "다시 시도"); rb.type = "button";
         rb.addEventListener("click", function () { delete HO_ERR[m]; hoLoad(m, true); render(); });
         em.appendChild(rb);
-      } else em.textContent = "전산에서 인수인계 영수증을 가져오는 중… (몇 초 걸려요)";
+      } else {
+        em.hidden = true;
+        list.appendChild(mk("p", "cxnote", "인수인계 영수증을 가져오는 중…"));
+        hoSkel(list);
+      }
       return;
     }
     if (h.wait) {
@@ -1525,10 +1556,10 @@ body.gated { overflow: hidden; }
       return;
     }
     var L = h.list || [], past = m < curMonth();
-    list.appendChild(mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요"
-      + "." + (h.at ? " · " + h.at + " 기준" : "")));
+    var note = mk("p", "cxnote", "BGF 영수증 조회의 인수인계마다 마지막 영수증이에요 (다시 센 것 · 금액 없는 것은 빼고). 내가 한 인수인계면 [내가 했어요]를 눌러 주세요.");
+    var st = mk("span", "", hoTail(m)); st.id = "hoStat"; note.appendChild(st); list.appendChild(note);
     if (h.err) list.appendChild(mk("p", "cxnote neg", h.err));
-    if (HO_ERR[m] && !HO_BUSY[m]) {   // a read that failed while an older answer is on screen (the phone's kept one, or the last good one): say so, with a retry
+    if (HO_ERR[m] && !HO_BUSY[m]) {   // a read that failed while an older answer is on screen (the last good one): say so, with a retry
       var ep = mk("p", "cxnote neg", HO_ERR[m] + " (아래 목록은 전에 읽은 거예요) "), eb = mk("button", "ghost", "다시 시도"); eb.type = "button";
       eb.addEventListener("click", function () { delete HO_ERR[m]; hoLoad(m, true); render(); });
       ep.appendChild(eb); list.appendChild(ep);
@@ -1550,7 +1581,9 @@ body.gated { overflow: hidden; }
   /** One receipt: the row (time, who marked it, 현금 / 재고, 과부족) and, when open, the 권종별 count under it. */
   function hoRow(x) {
     var key = x.d + "|" + x.pos + "|" + x.no, open = !!HO_OPEN[key];
-    var b = mk("button", "row ho" + (open ? " open" : ""));
+    var isNew = HO_NEW[S.month] && HO_NEW[S.month][key];
+    if (isNew) delete HO_NEW[S.month][key];   // flashes once: a redraw within the 2 s does not restart it
+    var b = mk("button", "row ho" + (open ? " open" : "") + (isNew ? " hinew" : ""));
     b.type = "button"; b.setAttribute("aria-expanded", open ? "true" : "false");
     var info = mk("div", "info");
     info.appendChild(mk("div", "n num", x.t + (x.by ? "  " + x.by : "")));   // only who marked it: BGF's 담당 is the shared POS login
@@ -1656,16 +1689,17 @@ body.gated { overflow: hidden; }
   function hnSend(text, fix, done) {
     var h = HN, cur = HO[h.m];
     $("hnSave").disabled = $("hnDel").disabled = true;
-    busy(1); HO_W++;
+    busy(1); HO_W++; HO_WN++;
     run("setHandoverNote", h.m, h.key, h.n ? h.n.id : "", S.me, text, fix, S.me, tok()).then(function (res) {
       busy(-1); HO_W--;
       if (res && !HO_W && HO[h.m] === cur) { HO[h.m] = res; HO_AT[h.m] = Date.now(); }
       else if (!HO_W) hoLoad(h.m, false, true);
       if (HN === h) closeHoNote();
-      snack(done); render();
+      snack(done); render(); hoAfterWrite();
     }, function (e) {
       busy(-1); HO_W--;
       if (HN === h) $("hnSave").disabled = $("hnDel").disabled = false;
+      hoAfterWrite();
       if (isAuthErr(e)) { openPw("login", S.me); snack(errMsg(e)); return; }
       snack("저장하지 못했어요: " + errMsg(e));
     });
@@ -1689,21 +1723,22 @@ body.gated { overflow: hidden; }
   $("hoNoteEd").addEventListener("click", function (e) { if (e.target === this) closeHoNote(); });
   /** 내가 했어요 (on) / 취소: shows at once; the server's answer replaces the month once no other mark is on its way
       (an older answer would undo a newer tap); a refusal puts it back and reads the month again (someone else may have marked it). */
-  var HO_W = 0;
+  var HO_W = 0;   // writes in flight; HO_WN counts every write started (a read sent before one is older than its result)
   function hoClaim(x, on) {
     var m = S.month, h = HO[m], me = memberOf(S.me), prev = x.by;
     if (!h || !me) return;
     if (needPw(me)) { openPw("login", me.full); return; }
     x.by = on ? S.me : ""; h.todo = (h.list || []).filter(function (y) { return !y.by; }).length;
     render();
-    busy(1); HO_W++;
+    busy(1); HO_W++; HO_WN++;
     run("setHandoverBy", m, x.d + "|" + x.pos + "|" + x.no, S.me, !!on, S.me, tok()).then(function (res) {
       busy(-1); HO_W--;
       if (res && !HO_W && HO[m] === h) { HO[m] = res; HO_AT[m] = Date.now(); }
-      render();
+      render(); hoAfterWrite();
     }, function (e) {
       busy(-1); HO_W--;
       x.by = prev; h.todo = (h.list || []).filter(function (y) { return !y.by; }).length; render();
+      hoAfterWrite();
       if (isAuthErr(e)) { openPw("login", S.me); snack(errMsg(e)); return; }
       snack("저장하지 못했어요: " + errMsg(e));
       if (!HO_W) hoLoad(m, false, true);
@@ -3130,6 +3165,7 @@ body.gated { overflow: hidden; }
     run("refreshNow").then(function (info) {
       S.refreshing = false; S.live = info; setOnline(true);
       if (info && info.added) load(false);
+      hoPoll();
     }, function () { S.refreshing = false; renderSync(); });
   }
   function setOnline(ok) { S.online = ok; renderSync(); }
@@ -3194,7 +3230,7 @@ body.gated { overflow: hidden; }
     S.busy = 0; PEND = {}; S.refreshing = false; pend(-S.pend);
     S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
     S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
-    HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {};
+    HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {}; HO_NEW = {}; HO_AGAIN = "";
     ["picker", "pwSheet", "shiftEd", "hoNoteEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
     HN = null;
     $("snack").hidden = true;
@@ -3460,6 +3496,8 @@ body.gated { overflow: hidden; }
     if (S.month !== curMonth() && hiddenAt && Date.now() - hiddenAt >= AWAY_MS) toThisMonth(false);   // 오래 떠나 있었으면 이번 달로
     else load(false);
     refreshLive();
+    hoPoll();   // back on a list that is old: read at once (not after refreshNow's BGF wait); over HO_SHOW_MS the tab shows placeholders right away, not the old list until it is replaced
+    if (S.view === "handover" && hoSkelOn(curMonth())) render();
   });
 
   /* ---------- 캡처방지 ---------- */
@@ -3547,7 +3585,6 @@ body.gated { overflow: hidden; }
       setInterval(function () { if (!document.hidden && S.month) load(false); }, POLL_MS);
       setInterval(function () { if (!document.hidden) refreshLive(); }, LIVE_MS);
       setInterval(function () { if (!document.hidden && !S.busy && S.view === "shift") render(); }, 60000);
-      setInterval(function () { var c = curMonth(); if (!document.hidden && S.view === "handover" && S.month === c && Date.now() - (HO_AT[c] || 0) >= HO_POLL_MS) hoLoad(c, false); }, 30000);
     }, function (e) {
       pend(-1);
       if (seq !== bootSeq) return;

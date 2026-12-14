@@ -174,6 +174,12 @@ const bgf = http.createServer((req, res) => {
           const s = q.ds.dsSearch[0];
           body = s.strStoreCd !== who ? ssv({ 'ErrorCode:string': '-2', 'ErrorMsg:string': '점포 다름' }, {})
             : ssv({ 'ErrorCode:string': '0' }, { dsList: Object.assign((BGF.slips[who] || []).filter(c => s.strChitDiv === '' || (s.strChitDiv === '10' ? c.head.CHIT_ID === '04' : c.head.CHIT_ID === '24')).map(c => c.head), { cols: ['CHIT_NO', 'CHIT_ID', 'CHIT_FLAG', 'CHIT_YMD', 'ITEM_CNT', 'CRE_YMDHMS'] }) });
+        } else if (u === '/stjs070/getJnlData') {   // 영수증 조회 (인수인계): one receipt of today for 둘리 (the kept list hoRefresh_ makes)
+          const day = ymd(0).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3');
+          const lines = ['CU 테스트점', '', '', who + '   ' + day + '(금)  POS-01    ', '----------------------------------', '  POS 인수 인계', '신규 근무자 : 01',
+            ' 1000 원 권           13    13,000', '----------------------------------', '현 금  합 계' + '13,000'.padStart(22), '현 금  재 고' + '13,000'.padStart(22),
+            '과   부   족' + '0'.padStart(22), '----------------------------------', '인계자 서명', '', '', '객층:00 담당:이*원   NO:8426 07:06', ''];
+          body = ssv({ 'ErrorCode:string': '0' }, { dsList: Object.assign(who === '25377' ? lines.map(l => ({ JNL_NO: '1', JNL_CODE: '[NOR]', JNL_CONT: l })) : [], { cols: ['JNL_NO', 'JNL_CODE', 'JNL_CONT'] }) });
         } else if (/searchDetail/.test(u)) {
           const s = q.ds.dsSearch[0], rows = [];
           (BGF.slips[who] || []).forEach(c => { if (s.strChitNoList.indexOf("'" + c.head.CHIT_NO + "'") >= 0) c.lines.forEach(l => rows.push(l)); });
@@ -234,17 +240,22 @@ try {
   // a slow BGF: 두왕's first refreshNow (login + 2 searches + details, 400 ms each) holds the script thread ~2 s on BGF.
   // Reads (getMonth / getBoot, NEST_FNS) asked meanwhile are answered inside it, in the thread's second context; a call that is not
   // one of them (a second refreshNow, of the other store) waits its turn, and /api/stats names refreshNow as what it waited behind
+  const hoTok = (await post(srv.base, { fn: 'login', args: ['김성휘', '0000'], store: '25377' })).r.token;   // 관리자 names have the default password
   BGF.delay = 400;
   const t1 = Date.now();
   const slow = post(srv.base, { fn: 'refreshNow', args: [], store: '31949' });
   await sleep(500);
   const t2 = Date.now();
   const waits = post(srv.base, { fn: 'refreshNow', args: [], store: '25377' });
-  const [gm1, gb1] = await Promise.all([post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' }), post(srv.base, { fn: 'getBoot', args: ['김성휘', ''], store: '25377' })]);
-  const tRead = Date.now() - t2;
+  const jn0 = BGF.calls.filter(c => c === '/stjs070/getJnlData').length;
+  const [gm1, gb1, gh1] = await Promise.all([post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' }), post(srv.base, { fn: 'getBoot', args: ['김성휘', ''], store: '25377' }),
+    post(srv.base, { fn: 'getHandover', args: [thisMon, false, '김성휘', hoTok], store: '25377' })]);
+  const tRead = Date.now() - t2, jn1 = BGF.calls.filter(c => c === '/stjs070/getJnlData').length;
   const sr = await slow, tSlow = Date.now() - t1, aw = await waits;
   BGF.delay = 0;
   ok('D a slow BGF read: refreshNow still imports (and its lines are saved)', sr.ok && BGF.calls.filter(c => c === '/stgj020/search').length >= 4 && tSlow > 1500, [sr, tSlow]);
+  ok('D getHandover (NEST_FNS): the list kept by the import (hoRefresh_) is answered while BGF is slow, without asking BGF',
+    gh1.ok && gh1.r.list.length === 1 && gh1.r.list[0].no === '8426' && jn1 === jn0 && Date.now() - t2 < tSlow, [gh1, jn0, jn1]);
   r = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '31949' });
   ok('D the import that ran while reads were answered saved 두왕\'s line', r.ok && JSON.stringify(r.r.rows).includes('두왕 김밥'), r);
   ok('D a slow BGF read does not hold up getMonth / getBoot (answered while it waits, right data)', tRead < tSlow - 700 &&
