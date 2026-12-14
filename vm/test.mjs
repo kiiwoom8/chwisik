@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatDate, formatCell, createGasEnv } from './gas-env.mjs';
 import { load, check, columnFormats, toStored } from './load.mjs';
-import { Scheduler, Mailer, Script } from './chwisik-api.mjs';
+import { Scheduler, Mailer, Script, CFG } from './chwisik-api.mjs';
 import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +82,47 @@ ok('B a second load needs --force', /--force/.test(threw), threw);
   const r2 = env2.run(ctx => [ctx.SpreadsheetApp.getActive().getSheetByName('직원').getRange(4, 1, 1, 3).getValues()[0].join(), ctx.PropertiesService.getScriptProperties().getProperty('X_TEST')]);
   ok('C a row and a property survive a reopen', r2[0] === '박경현,경현,메모' && r2[1] === 'y', r2);
   env2.run(ctx => { ctx.SpreadsheetApp.getActive().getSheetByName('직원').deleteRow(4); ctx.PropertiesService.getScriptProperties().deleteProperty('X_TEST'); });
+  // ---------------- C2. a nested run: a read beside a call that waits on BGF (gas-env.mjs refuse) ----------------
+  const nestTry = (fn) => { let e = ''; try { env2.run(fn, { nested: true }); } catch (x) { e = x.message; } return [e, env2.refused()]; };
+  const rd = env2.run(ctx => ctx.PropertiesService.getScriptProperties().getProperty('BGF_PW'), { nested: true });
+  ok('C2 nested: a read runs and is not refused', rd === 'pw-a' && !env2.refused(), [rd, env2.refused()]);
+  const state = () => env2.run(ctx => {
+    const d = ctx.SpreadsheetApp.getActive(), m = d.getSheetByName('직원');
+    return JSON.stringify([d.getSheets().map(x => x.getName()), m.getLastRow(), m.getMaxColumns(), d.getSheetByName('폐기목록').getRange(1, 1).getValue(),
+      ctx.ScriptApp.getProjectTriggers().length, ctx.PropertiesService.getScriptProperties().getProperty('X_NEST')]);
+  });
+  const s0 = state();
+  const tried = [
+    ctx => ctx.UrlFetchApp.fetch('https://store.bgfretail.com/x'),
+    ctx => ctx.MailApp.sendEmail('a@x', 's', 'b'),
+    ctx => ctx.PropertiesService.getScriptProperties().setProperty('X_NEST', '1'),
+    ctx => ctx.LockService.getScriptLock().waitLock(1000),
+    ctx => ctx.SpreadsheetApp.getActive().getSheetByName('직원').appendRow(['둘', '둘', '', '']),
+    ctx => ctx.SpreadsheetApp.getActive().getSheetByName('직원').insertColumnsAfter(4, 2),
+    ctx => ctx.SpreadsheetApp.getActive().getSheetByName('폐기목록').getRange(1, 1).setValue('x'),
+    ctx => ctx.SpreadsheetApp.getActive().getSheetByName('폐기목록').getRange('A:A').setNumberFormat('0'),
+    ctx => ctx.SpreadsheetApp.getActive().insertSheet('X_NEST'),
+    ctx => ctx.ScriptApp.newTrigger('nightly').timeBased().everyDays(1).atHour(3).create()
+  ].map(nestTry);
+  let tl; env2.run(ctx => { tl = ctx.LockService.getScriptLock().tryLock(1000); }, { nested: true });
+  const tlRef = env2.refused(), s1 = state();
+  ok('C2 nested: fetch, mail, a property, the script lock and a sheet / cell / column / format / trigger change are refused before anything changes',
+    tried.every(([e, r]) => /beside another call/.test(e) && r) && tl === false && tlRef && s0 === s1, [tried, tl, tlRef, s0, s1]);
+  const cc = env2.run(ctx => { const c = ctx.CacheService.getScriptCache(); c.put('n_ok', '1', 60); return c.get('n_ok'); }, { nested: true });
+  nestTry(ctx => { ctx.CacheService.getScriptCache().put('n_bad', '1', 60); ctx.SpreadsheetApp.getActive().insertSheet('X_NEST'); });
+  nestTry(ctx => { try { ctx.SpreadsheetApp.getActive().insertSheet('X_NEST'); } catch (e) { /* caught, like otherShifts_ */ } ctx.CacheService.getScriptCache().put('n_bad2', '1', 60); });
+  ok('C2 nested: its cache writes are seen inside it and kept, unless it was refused (also when the refusal was caught)',
+    cc === '1' && env2.cache.get('n_ok') === '1' && env2.cache.get('n_bad') === null && env2.cache.get('n_bad2') === null, [cc, env2.cache.get('n_ok'), env2.cache.get('n_bad'), env2.cache.get('n_bad2')]);
+  // the review's path: 둘리's getMonth reaches 두왕's sheet setup (otherShifts_ -> inStore_ -> storeSheets_) when 두왕's SHEETS mark
+  // is gone; Code.gs catches the refusal there, so the month built without 두왕 must not stay in the cache (D below runs on this)
+  const postIn = (ctx, body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body), type: 'text/plain', length: 1 }, parameter: {}, parameters: {}, contentLength: 1 }).getContent());
+  const made = env2.run(ctx => { const x = postIn(ctx, { fn: 'getBoot', args: ['', ''], store: '31949' }); ctx.PropertiesService.getScriptProperties().deleteProperty('SHEETS_31949'); return x.ok; });
+  env2.run(ctx => postIn(ctx, { fn: 'getMonth', args: [thisMon, ''], store: '25377' }), { nested: true });
+  const monRef = env2.refused();
+  const vNow = env2.run(ctx => { ctx.useStore_('25377'); return ctx.version_(); });
+  const kept = env2.run(ctx => ctx.bigGet_('mo|25377|' + thisMon + '|' + vNow));
+  ok("C2 nested: 둘리's getMonth that reaches 두왕's sheet setup is refused, its month not kept, 두왕's mark not written",
+    made && monRef && kept === null && env2.run(ctx => ctx.PropertiesService.getScriptProperties().getProperty('SHEETS_31949')) == null, [made, monRef, kept && Object.keys(kept)]);
   env2.close();
 }
 
@@ -241,7 +282,22 @@ try {
   ok('D stats: recent (last 20 min) per function, and netMs (time on outgoing requests) in both', r.recent && r.recent.getMonth && r.recent.getMonth.n >= 2 && r.recent.getMonth.netMs === 0 && gm.netMs === 0, [r.recent, gm]);
   // a restart keeps everything (the stores are fsynced before each answer)
   await srv.stop();
+  // while it is stopped: 두왕's SHEETS mark removed (as before its sheets were made) and 둘리's live gate opened (LIVE_AT)
+  { const e3 = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });
+    e3.run(ctx => { const p = ctx.PropertiesService.getScriptProperties(); p.deleteProperty('SHEETS_31949'); p.deleteProperty('LIVE_AT'); });
+    e3.close(); }
   srv = await startServer(DATA, cfg);
+  // 둘리's refreshNow holds the thread on a slow BGF (500 ms a request); 두왕's getBoot asked meanwhile is handed over as a read,
+  // reaches store setup (storeSheets_: no SHEETS mark), is refused before it changes anything and goes back in line
+  BGF.delay = 500;
+  const imp = post(srv.base, { fn: 'refreshNow', args: [], store: '25377' }).then(x => Object.assign(x, { at: Date.now() }));
+  await sleep(250);
+  r = await post(srv.base, { fn: 'getBoot', args: ['', ''], store: '31949' });
+  const tBoot = Date.now(), ri = await imp;
+  BGF.delay = 0;
+  await sleep(100);
+  ok('D a read that would set up a store, asked during a BGF read, is sent back and answered right after it',
+    ri.ok && r.ok && r.r.init.store === '31949' && tBoot >= ri.at - 50 && /read getBoot sent back to the queue/.test(srv.log()), [ri.ok, r.ok, tBoot - ri.at, srv.log().slice(-600)]);
   r = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' });
   ok('D after a restart the imported lines are still there', r.ok && JSON.stringify(r.r.rows).includes('둘리 김밥'), r);
 } finally { await srv.stop(); }
@@ -259,6 +315,23 @@ if (bad) console.log(srv.log().slice(-3000));
   ok('D2 queue: a background read that waited over 20 s goes first', q.next().job.name === 'refresh1');
   q.queue = [e('a', true), e('b', true)];
   ok('D2 queue: only background reads queued: oldest first', q.next().job.name === 'a');
+}
+
+// ---------------- D3. a read handed over as the thread stops waiting is still answered (script-worker.mjs nestPort listener) ----------------
+{
+  Object.assign(CFG, { data: path.join(TMP, 'd3'), appDir: APP, serverDir: APP });
+  const s = new Script({ ownerEmail: 'o@x' });
+  for (let i = 0; i < 200 && !s.ready; i++) await sleep(25);
+  // as when the thread's request timed out while the host still waited on it: the call ended, then the read reached nestPort
+  const job = { type: 'admin', expr: '6 * 7', id: 99999 };
+  const got = await new Promise((resolve) => {
+    s.nested = { job, resolve, at: Date.now() };
+    s.nestPort.postMessage(job);
+    setTimeout(() => resolve({ err: 'not answered in 5 s' }), 5000);
+  });
+  s.nested = null;
+  ok('D3 a read handed to the script thread after its call ended is answered', got.r === 42 && !got.err, got);
+  await s.close();
 }
 
 // ---------------- E. the trigger scheduler ----------------

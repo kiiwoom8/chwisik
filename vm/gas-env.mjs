@@ -85,6 +85,8 @@ function toCell(v) {
 }
 
 // ---- the spreadsheets
+// every change to a file goes through W first, before anything is changed: a nested run (createGasEnv run's `nested`) is stopped there
+const W = (env, what) => { if (env.wcheck) env.wcheck(what); };
 class Sheet {
   constructor(doc, meta) {
     this.doc = doc; this.meta = meta;   // meta: {sid, name, fmt: {col: fmt}, frozen, maxRows, maxCols}
@@ -93,7 +95,7 @@ class Sheet {
     const self = this;
     const api = this.api = {
       getName: () => meta.name,
-      setName: (n) => { n = String(n); if (doc.sheets.some(s => s !== self && s.meta.name === n)) throw new Error('A sheet with the name "' + n + '" already exists. Please enter another name.'); meta.name = n; doc.saveMeta(); return api; },
+      setName: (n) => { W(doc.env, 'setName'); n = String(n); if (doc.sheets.some(s => s !== self && s.meta.name === n)) throw new Error('A sheet with the name "' + n + '" already exists. Please enter another name.'); meta.name = n; doc.saveMeta(); return api; },
       getSheetId: () => meta.sid,
       getParent: () => doc.api,
       getIndex: () => doc.sheets.indexOf(self) + 1,
@@ -101,12 +103,12 @@ class Sheet {
       getLastColumn: () => { self.fix(); return self.cols; },
       getMaxRows: () => { self.fix(); return Math.max(meta.maxRows || 1000, self.last); },
       getMaxColumns: () => { self.fix(); return Math.max(meta.maxCols || 26, self.cols); },
-      insertColumnsAfter: (c, n) => { meta.maxCols = api.getMaxColumns() + Number(n); doc.saveMeta(); return api; },
-      insertRowsAfter: (r, n) => { meta.maxRows = api.getMaxRows() + Number(n); doc.saveMeta(); return api; },
-      setFrozenRows: (n) => { meta.frozen = Number(n) || 0; doc.saveMeta(); return api; },
+      insertColumnsAfter: (c, n) => { W(doc.env, 'insertColumnsAfter'); meta.maxCols = api.getMaxColumns() + Number(n); doc.saveMeta(); return api; },
+      insertRowsAfter: (r, n) => { W(doc.env, 'insertRowsAfter'); meta.maxRows = api.getMaxRows() + Number(n); doc.saveMeta(); return api; },
+      setFrozenRows: (n) => { W(doc.env, 'setFrozenRows'); meta.frozen = Number(n) || 0; doc.saveMeta(); return api; },
       getFrozenRows: () => meta.frozen || 0,
       setFrozenColumns: () => api, setColumnWidth: () => api, autoResizeColumns: () => api, setTabColor: () => api, activate: () => api,
-      clear: () => { self.clearAll(); meta.fmt = {}; doc.saveMeta(); return api; },
+      clear: () => { W(doc.env, 'clear'); self.clearAll(); meta.fmt = {}; doc.saveMeta(); return api; },
       clearContents: () => { self.clearAll(); return api; },
       getDataRange: () => { self.fix(); return self.range(1, 1, Math.max(self.last, 1), Math.max(self.cols, 1)); },
       getRange: (a, b, c, d) => {
@@ -125,6 +127,7 @@ class Sheet {
       deleteRow: (r) => { self.deleteRows(Number(r), 1); return api; },
       deleteRows: (r, n) => { self.deleteRows(Number(r), Number(n)); return api; },
       copyTo: (dest) => {
+        W(doc.env, 'copyTo');
         const target = doc.env.docById(dest.getId());
         let name = 'Copy of ' + meta.name, k = 2;
         while (target.sheets.some(s => s.meta.name === name)) name = 'Copy of ' + meta.name + ' ' + k++;
@@ -152,6 +155,7 @@ class Sheet {
   fmtOf(c) { return (this.meta.fmt || {})[c] || ''; }
   /** stored cells as given (rows of cells, row 1 = startRow): one atomic log line */
   writeCells(startRow, rows) {
+    W(this.doc.env, 'setValues');
     const sets = {}, dels = [];
     rows.forEach((cells, i) => {
       const arr = cells.slice();
@@ -165,6 +169,7 @@ class Sheet {
   }
   /** cells (already stored form, or null = clear) into rows row.., columns col.. */
   write(row, col, nr, nc, matrix) {
+    W(this.doc.env, 'setValues');
     if (row < 1 || col < 1 || nr < 0 || nc < 0) throw new Error('Exception: The coordinates or dimensions of the range are invalid.');
     if (matrix && (matrix.length !== nr || matrix.some(l => !l || l.length !== nc))) {
       throw new Error('Exception: The number of rows in the data does not match the number of rows in the range. The data has ' + matrix.length + ' but the range has ' + nr + '.');
@@ -191,6 +196,7 @@ class Sheet {
     this.stale = true;
   }
   clearAll() {
+    W(this.doc.env, 'clear');
     this.fix();
     const dels = [];
     for (let r = 1; r <= this.rows.length; r++) if (this.rows[r - 1]) dels.push(this.key(r));
@@ -198,6 +204,7 @@ class Sheet {
     this.rows = []; this.stale = true;
   }
   deleteRows(r, n) {
+    W(this.doc.env, 'deleteRows');
     this.fix();
     if (r < 1 || r > this.api.getMaxRows()) throw new Error('Exception: Those rows are out of bounds.');
     const sets = {}, dels = [];
@@ -239,6 +246,7 @@ class Sheet {
       clearContent: () => { self.write(row, col, Math.min(nr, Math.max(0, self.rows.length - row + 1)) || 0, nc, null); return range; },
       clear: () => range.clearContent(),
       setNumberFormat: (f) => {   // chwisik formats whole columns (also when it formats one cell of a column)
+        W(self.doc.env, 'setNumberFormat');
         const m = self.meta.fmt = self.meta.fmt || {};
         for (let c = col; c < col + nc; c++) m[c] = String(f);
         self.doc.saveMeta();
@@ -246,6 +254,7 @@ class Sheet {
       },
       setFontWeight: () => range, setBackground: () => range, setHorizontalAlignment: () => range, setWrap: () => range, setFontColor: () => range,
       copyTo: (dest) => {   // values, formulas, display overrides; the destination's column formats from these columns
+        W(self.doc.env, 'copyTo');
         self.fix();
         const ds = self.doc.env.sheetOf(dest.getSheet());
         const r0 = dest.getRow(), c0 = dest.getColumn();
@@ -287,7 +296,7 @@ class Doc {
     this.sheets = (meta.sheets || []).map(m => new Sheet(this, m));
     const self = this;
     const api = this.api = {
-      getId: () => id, getName: () => meta.title, rename: (n) => { meta.title = String(n); self.saveMeta(); },
+      getId: () => id, getName: () => meta.title, rename: (n) => { W(env, 'rename'); meta.title = String(n); self.saveMeta(); },
       getUrl: () => (env.cfg.execUrl ? env.cfg.execUrl.replace(/\/exec$/, '') : 'vm:') + '/file/' + id,
       getSheets: () => self.sheets.map(s => s.api),
       getNumSheets: () => self.sheets.length,
@@ -299,6 +308,7 @@ class Doc {
         return self.addSheet(n, index === undefined || index === null ? self.sheets.length : Number(index)).api;
       },
       deleteSheet: (sh) => {
+        W(env, 'deleteSheet');
         const s = self.sheets.find(x => x.api === sh);
         if (!s) throw new Error('Exception: Sheet not found');
         if (self.sheets.length === 1) throw new Error("Exception: You can't remove all the sheets in a document.");
@@ -311,6 +321,7 @@ class Doc {
     };
   }
   addSheet(name, index) {
+    W(this.env, 'insertSheet');
     const m = { sid: this.meta.next = (this.meta.next || 0) + 1, name, fmt: {}, frozen: 0, maxRows: 1000, maxCols: 26 };
     const s = new Sheet(this, m);
     const at = Math.max(0, Math.min(index, this.sheets.length));
@@ -392,6 +403,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
   env.sheetOf = (api) => { for (const d of env.docMap.values()) if (d) for (const sh of d.sheets) if (sh.api === api) return sh; throw new Error('internal: unknown sheet'); };
   env.mainId = () => docs.get('meta|main') || '';
   env.createDoc = (title, id) => {
+    W(env, 'create');
     id = id || randomBytes(18).toString('base64url');
     const d = new Doc(env, id, { title: String(title), sheets: [], next: 0 });
     env.docMap.set(id, d);
@@ -412,26 +424,50 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
       everyDays: (n) => { if (t.kind !== 'minutes') t.kind = 'daily'; t.every = Number(n); return b; },
       atHour: (h) => { t.kind = 'daily'; t.hour = Number(h); return b; },
       nearMinute: (m) => { t.minute = Number(m); return b; },
-      create: () => { if (!t.kind) throw new Error('internal: trigger without a schedule'); const l = triggers(); l.push(t); saveTriggers(l); return trigApi(t); }
+      create: () => { W(env, 'newTrigger'); if (!t.kind) throw new Error('internal: trigger without a schedule'); const l = triggers(); l.push(t); saveTriggers(l); return trigApi(t); }
     };
     return b;
   };
 
   const none = () => {};
+  // A nested run (run's `nested`: a read beside a call that waits on BGF) must not change anything or ask BGF: it may not
+  // fetch, send mail, write a property, change a file (W: a sheet, a cell, a format, a trigger; e.g. store setup or an old
+  // 폐기목록 getting its new columns) or take the script lock (Code.gs writes under it). Any of these stops it before anything
+  // is changed and marks it refused; script-worker.mjs then throws its answer away and the host runs the call again on its
+  // own, right after the waiting call (chwisik-api.mjs `again`). Its cache writes are kept only when it was not refused.
+  let nestedNow = false, refused = false;
+  const refuse = (what) => { refused = true; throw new Error('Exception: not in a read run beside another call: ' + what); };
+  env.wcheck = (what) => { if (nestedNow) refuse(what); };   // the files (W above)
+  const lockApi = {
+    tryLock: () => { if (nestedNow) { refused = true; return false; } return true; },
+    waitLock: () => { if (nestedNow) refuse('the script lock'); },
+    releaseLock: none, hasLock: () => !nestedNow
+  };
   const propsApi = {
     getProperty: k => props.get(String(k)),
-    setProperty: (k, v) => { props.set(String(k), String(v)); return propsApi; },
-    setProperties: (batch, deleteAll) => { props.setMany(batch, !!deleteAll); return propsApi; },
-    deleteProperty: k => { props.del(String(k)); return propsApi; },
-    deleteAllProperties: () => { props.clear(); return propsApi; },
+    setProperty: (k, v) => { if (nestedNow) refuse('setProperty'); props.set(String(k), String(v)); return propsApi; },
+    setProperties: (batch, deleteAll) => { if (nestedNow) refuse('setProperties'); props.setMany(batch, !!deleteAll); return propsApi; },
+    deleteProperty: k => { if (nestedNow) refuse('deleteProperty'); props.del(String(k)); return propsApi; },
+    deleteAllProperties: () => { if (nestedNow) refuse('deleteAllProperties'); props.clear(); return propsApi; },
     getKeys: () => props.keys(),
     getProperties: () => props.all()
   };
+  // A nested run's cache writes wait in `pend` and are kept only when it ends without being refused: Code.gs catches some
+  // errors (otherShifts_) and would keep a month built around the refused step under the usual version for an hour.
+  const pend = new Map();
+  const cput = (k, v, t) => {
+    if (!nestedNow) return cache.put(k, v, t);
+    v = String(v);
+    if (v.length > 100000) throw new Error('Exception: Argument too large: value');
+    pend.set(String(k), [v, t]);
+  };
+  const cget = k => (nestedNow && pend.has(String(k)) ? pend.get(String(k))[0] : cache.get(k));
+  const crm = k => { pend.delete(String(k)); cache.remove(k); };
   const cacheApi = {
-    get: k => cache.get(k), put: (k, v, t) => cache.put(k, v, t), remove: k => cache.remove(k),
-    getAll: keys => { const o = {}; for (const k of keys) { const v = cache.get(k); if (v !== null) o[k] = v; } return o; },
-    putAll: (values, t) => { for (const [k, v] of Object.entries(values)) cache.put(k, v, t); },
-    removeAll: keys => keys.forEach(k => cache.remove(k))
+    get: cget, put: cput, remove: crm,
+    getAll: keys => { const o = {}; for (const k of keys) { const v = cget(k); if (v !== null) o[k] = v; } return o; },
+    putAll: (values, t) => { for (const [k, v] of Object.entries(values)) cput(k, v, t); },
+    removeAll: keys => keys.forEach(crm)
   };
   const response = (res) => {
     const headers = {};
@@ -447,6 +483,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
   };
   const fetchApi = {
     fetch: (url, params) => {
+      if (nestedNow) refuse('UrlFetchApp');   // its answer would go to the waiting call's request (script-worker.mjs fetchWait)
       url = String(url); params = params || {};
       let u = null;
       try { u = new URL(url); } catch (e) { throw new Error('Exception: Invalid argument: ' + url); }
@@ -489,7 +526,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
     CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },
     PropertiesService: { getScriptProperties: () => propsApi, getUserProperties: () => propsApi },
     CacheService: { getScriptCache: () => cacheApi, getUserCache: () => cacheApi },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: none, releaseLock: none, hasLock: () => true }) },
+    LockService: { getScriptLock: () => lockApi },
     SpreadsheetApp: {
       getActive: () => env.docById(env.mainId()).api,
       getActiveSpreadsheet: () => env.docById(env.mainId()).api,
@@ -500,7 +537,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
     },
     ScriptApp: {
       getProjectTriggers: () => triggers().map(trigApi),
-      deleteTrigger: (t) => { const id = t.getUniqueId(); saveTriggers(triggers().filter(x => x.uid !== id)); },
+      deleteTrigger: (t) => { W(env, 'deleteTrigger'); const id = t.getUniqueId(); saveTriggers(triggers().filter(x => x.uid !== id)); },
       newTrigger: builder,
       WeekDay: {}, EventType: { CLOCK: 'CLOCK' }
     },
@@ -511,6 +548,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
     },
     MailApp: {
       sendEmail: (to, subject, body) => {
+        if (nestedNow) refuse('MailApp');
         const m = typeof to === 'object' && to ? { to: to.to, subject: to.subject, body: to.body || to.htmlBody || '' } : { to, subject, body };
         (hooks.mail || none)({ to: String(m.to || ''), subject: String(m.subject || ''), body: String(m.body || '') });
       },
@@ -564,11 +602,17 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
       // nested: a read run while the execution in progress waits on BGF (script-worker.mjs): its own globals (a second
       // context), the caller's account left as it was, and no unload (the waiting execution may hold a parsed file)
       const c = nested ? (ctx2 || (ctx2 = makeCtx())) : ctx, was = env.active.email;
-      loadCode(c);
-      env.active.email = admin ? String(cfg.ownerEmail || '') : '';
-      try { return typeof fn === 'function' ? fn(c) : vm.runInContext(String(fn), c); }
-      finally { env.active.email = nested ? was : ''; if (!nested) env.unload(); props.sync(); docs.sync(); }
+      if (nested) { nestedNow = true; refused = false; }
+      try {
+        loadCode(c);
+        env.active.email = admin ? String(cfg.ownerEmail || '') : '';
+        return typeof fn === 'function' ? fn(c) : vm.runInContext(String(fn), c);
+      } finally {
+        if (nested) { nestedNow = false; if (!refused) for (const [k, [v, t]] of pend) cache.put(k, v, t); pend.clear(); }
+        env.active.email = nested ? was : ''; if (!nested) env.unload(); props.sync(); docs.sync(); }
     },
+    /** true when the last nested run tried to fetch, mail, write a property or lock (see refuse): its answer is not valid */
+    refused: () => refused,
     sync() { props.sync(); docs.sync(); },
     close() { props.close(); docs.close(); }
   };

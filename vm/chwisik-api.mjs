@@ -75,8 +75,9 @@ function request(url, { method = 'GET', headers = {}, body = null, follow = true
 // goes after the people's calls; BG_MAX_WAIT_MS keeps it from waiting for ever (and the oldest call, bg or not, goes first then).
 const BG_MAX_WAIT_MS = 20000;
 const BG_FNS = new Set(['refreshNow']);
-// Reads that never write the sheets: while the script thread waits on BGF they run at once in its second context
-// (script-worker.mjs drainNested), so opening the page does not wait for a BGF read. Writes (setTag, saveShift, ...) stay one at a time.
+// Reads: while the script thread waits on BGF they run at once in its second context (script-worker.mjs drainNested), so
+// opening the page does not wait for a BGF read. One that would change something after all (store setup, an old sheet's
+// new columns, gas-env.mjs refuse) is sent back and runs right after the BGF call. Writes (setTag, saveShift, ...) stay one at a time.
 const NEST_FNS = new Set(['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts']);
 const BG_TRIGGERS = new Set(['liveTick', 'nightly']);
 class Script {
@@ -86,6 +87,7 @@ class Script {
     this.start();
   }
   start() {
+    const gen = this.gen = (this.gen || 0) + 1;   // a request of a thread that was replaced must not count for the new one
     const { port1, port2 } = new MessageChannel(), nest = new MessageChannel();
     const flag = new SharedArrayBuffer(4), flagArr = new Int32Array(flag);
     this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
@@ -103,7 +105,7 @@ class Script {
       for (const [from, to] of Object.entries(this.cfg.rewrite || {})) if (url.startsWith(from)) url = to + url.slice(from.length);
       const r = await request(url, { method: req.method, headers: req.headers, body: req.body ? Buffer.from(req.body, 'base64') : null, follow: req.follow });
       const msg = r.error ? { id: req.id, error: r.error } : { id: req.id, code: r.code, headers: r.headers, body: r.body.toString('base64') };
-      this.fetching = Math.max(0, this.fetching - 1);
+      if (this.gen === gen) this.fetching = Math.max(0, this.fetching - 1);
       port2.postMessage(msg);
       Atomics.store(flagArr, 0, 1);
       Atomics.notify(flagArr, 0);
@@ -116,7 +118,16 @@ class Script {
       if (m.type === 'log') { log('script:', m.text); return; }
       if (m.type === 'closed') { this._closed && this._closed(); return; }
       const nn = this.nested;
-      if (nn && nn.job.id === m.id) { this.nested = null; nn.resolve(m); this.pump(); return; }
+      if (nn && nn.job.id === m.id) {
+        clearTimeout(nn.timer);
+        this.nested = null;
+        if (m.again) {   // it wanted to write or to ask BGF (gas-env.mjs refuse): it runs next, on its own
+          log('read', nn.job.fn || nn.job.type, 'sent back to the queue: it needs a write or BGF');
+          nn.job.nest = false; this.queue.unshift(nn);
+        } else nn.resolve(m);
+        this.pump();
+        return;
+      }
       const b = this.busy;
       if (!b || b.job.id !== m.id) return;
       clearTimeout(b.timer);
@@ -129,6 +140,7 @@ class Script {
     this.worker.on('exit', (code) => {
       const b = this.busy, nn = this.nested;
       this.busy = null; this.nested = null; this.fetching = 0; this.ready = false;
+      if (nn) clearTimeout(nn.timer);
       if (nn) nn.resolve({ id: nn.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' });
       if (b) { clearTimeout(b.timer); b.resolve({ id: b.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' }); }
       try { this.port2.close(); } catch (e) { /* gone */ }
@@ -161,6 +173,7 @@ class Script {
     if (i < 0) return false;
     const e = this.nested = this.queue.splice(i, 1)[0];
     e.job.started = Date.now();
+    e.timer = setTimeout(() => { log('read', e.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms beside a BGF call: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
     this.nestPort.postMessage(e.job);
     Atomics.store(this.flagArr, 0, 1);   // wakes the thread out of its wait; it looks at nestPort and at its request's answer
     Atomics.notify(this.flagArr, 0);
@@ -178,7 +191,7 @@ class Script {
     this.closing = true;
     return new Promise((res) => {
       const finish = () => { this.worker.postMessage({ type: 'close' }); this._closed = () => { this.worker.terminate(); res(); }; setTimeout(res, 15000); };
-      const wait = () => (this.busy ? setTimeout(wait, 100) : finish());
+      const wait = () => (this.busy || this.nested ? setTimeout(wait, 100) : finish());
       wait();
     });
   }
@@ -405,7 +418,7 @@ export async function main() {
           return;
         }
         const ts = Date.now();
-        const fn = fnOf(body), job = { type: 'post', body, bg: BG_FNS.has(fn), nest: NEST_FNS.has(fn) }, m = await script.call(job);
+        const fn = fnOf(body), job = { type: 'post', fn, body, bg: BG_FNS.has(fn), nest: NEST_FNS.has(fn) }, m = await script.call(job);
         timeFn(fn, ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
         if (Date.now() - ts > 5000) stats.slow++;
         if (m.err) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: m.err })); return; }

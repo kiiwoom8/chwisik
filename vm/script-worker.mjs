@@ -24,18 +24,25 @@ const hooks = {
 // While this thread waits for an outgoing request (BGF is slow: 1-10 s), the host may hand it a read (getMonth, getBoot, ...,
 // chwisik-api.mjs NEST_FNS) over nestPort: it runs here at once, in the second context of the same stores (gas-env.mjs run
 // `nested`), so a page opening does not wait behind a BGF read. Only reads, one at a time, never inside another nested one;
-// the time they take is taken off the waiting call's netMs.
+// the time they take is taken off the waiting call's netMs. A read that tries to change something or ask BGF is stopped
+// (gas-env.mjs refuse) and answered { again: true }: the host runs it once more on its own, after the waiting call.
 let inNested = false, nestedMs = 0;
+function runNested(job) {
+  const t0 = Date.now(), saved = [netMs, netN];
+  let out;
+  inNested = true;
+  try { out = runJob(job); } finally { inNested = false; }
+  netMs = saved[0]; netN = saved[1]; nestedMs += Date.now() - t0;
+  send(env.refused() ? { id: out.id, again: true } : out);
+}
 function drainNested() {
   if (inNested) return;
   let m;
-  while ((m = receiveMessageOnPort(nestPort))) {
-    const t0 = Date.now(), saved = [netMs, netN];
-    inNested = true;
-    try { send(runJob(m.message)); } finally { inNested = false; }
-    netMs = saved[0]; netN = saved[1]; nestedMs += Date.now() - t0;
-  }
+  while ((m = receiveMessageOnPort(nestPort))) runNested(m.message);
 }
+// A read can reach nestPort after this thread stopped waiting: its request timed out here while the host still waited on it,
+// so the call went on and ended. Idle, the thread has no wait loop to look at nestPort; this runs such a read then.
+nestPort.on('message', runNested);
 function fetchWait(req) {
   const id = ++fetchSeq, deadline = Date.now() + FETCH_WAIT_MS;
   fetchPort.postMessage(Object.assign({ id }, req));
