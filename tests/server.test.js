@@ -103,6 +103,28 @@ exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15
   ok("Q4 no history of their own: blank", end('새직원', '09:00') === null);
 }
 
+// ----- Q5. hoursByPerson (the page): 근무 시간 of every store per person, under 지금 점포 (mine) and 모든 점포 -----
+{
+  const page = require('fs').readFileSync(require('path').join(__dirname, '../apps-script/Index.html'), 'utf8');
+  const fn = (from, to) => page.slice(page.indexOf('  function ' + from + '('), page.indexOf('  function ' + to + '('));
+  const hoursByPerson = new Function(/function toMin\(.*/.exec(page)[0] + /function addDays\(.*/.exec(page)[0] + fn('shiftDays', 'hm') + fn('hoursByPerson', 'hm') + 'return hoursByPerson;')();
+  const all = [];
+  for (let d = 1; d <= 11; d++) all.push(['2026-12-' + String(d).padStart(2, '0'), '박경현', '09:00', '16:00', '둘리점']);   // 11 × 7 h = 77 h
+  all.push(['2026-12-12', '박경현', '09:00', '16:00', '두왕점']);                                                                // 7 h
+  all.push(['2026-12-13', '박경현', '09:00', null, '두왕점']);                                                                    // no 퇴근: only counted
+  all.push(['2026-12-02', '두왕만', '09:00', '13:00', '두왕점']);                                                                  // 4 h, 두왕점 only
+  all.push(['2026-12-03', '둘리만', '09:00', '12:00', '둘리점']);                                                                  // 3 h, 둘리점 only
+  all.push(['2026-12-04', '열린만', '09:00', null, '둘리점']);                                                                     // 출근 only here: shown (no hours)
+  all.push(['2026-11-30', '지난달', '09:00', '12:00', '둘리점']);                                                                  // last month: never
+  const m = hoursByPerson(all, '2026-12', '', '둘리점', true), a = hoursByPerson(all, '2026-12', '', '둘리점', false), w = hoursByPerson(all, '2026-12', '', '두왕점', true);
+  ok('Q5 박경현 = 84 h (둘리점 77 h + 두왕점 7 h) under 지금 점포 and 모든 점포', [m, a].every(r => r.hb['박경현'].m === 5040 && r.hb['박경현'].by['둘리점'] === 4620 && r.hb['박경현'].by['두왕점'] === 420), [m, a]);
+  ok('Q5 a 두왕점-only person: absent under 지금 점포 둘리점, present under 모든 점포 and under 지금 점포 두왕점', !m.hb['두왕만'] && a.hb['두왕만'].m === 240 && w.hb['두왕만'].m === 240, [m, a, w]);
+  ok('Q5 a 둘리점-only person has one store; last month is out', Object.keys(m.hb['둘리만'].by).join() === '둘리점' && !m.hb['지난달'] && !a.hb['지난달']);
+  ok('Q5 합계 = shown people only (지금 점포 둘리점 5040 + 180, 모든 점포 + 240)', m.totM === 5040 + 180 && a.totM === 5040 + 180 + 240 && m.away && a.away, [m.totM, a.totM]);
+  ok('Q5 박경현 under 두왕점 as current store: also 84 h; 둘리만 absent there', w.hb['박경현'].m === 5040 && !w.hb['둘리만']);
+  ok('Q5 no 퇴근 anywhere: not listed, only counted', m.openN === 2 && !m.hb['열린만'] && a.openN === 2);
+}
+
 // ----- F. JSON API (the app) -----
 let out = JSON.parse(exec("doPost({ postData: { contents: JSON.stringify({ fn: 'getMonth', args: ['" + mon + "', ''], store: '31949' }) } })").text);
 ok('F doPost with store', out.ok && out.r.store === '31949' && out.r.rows.length === 1, out);

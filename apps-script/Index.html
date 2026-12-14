@@ -392,6 +392,9 @@ tbody tr:last-child td { border-bottom: 0; }
 tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--rule); background: color-mix(in srgb, var(--band) 60%, var(--sheet)); }
 tfoot td.hot { color: var(--void); }
 tr.meRow td:first-child { color: var(--accent); font-weight: 700; }
+tr.hassub td { border-bottom: 0; padding-bottom: 3px; }
+tr.subrow td { padding-top: 0; padding-bottom: 8px; white-space: normal; }
+tr.subrow.meRow td:first-child { font-weight: 400; color: var(--muted); }
 /* 월별 합계 직원별 표: 제목 줄 오른쪽 끝의 작은 필터 버튼 (취식 / 폐기 + 취식) + 그 아래 작은 메뉴 */
 .sumhead h2 { min-width: 0; }
 .sumhead.hasf { align-items: center; }
@@ -791,10 +794,10 @@ body.gated { overflow: hidden; }
   var K_SUMVIEW = "chwisik.sumView";   // 월별 합계 보기: "eat" (취식, default), "cost" (원가) or "all" (폐기 + 취식); per phone, all stores
   S.sumView = { all: 1, cost: 1, ec: 1 }[lsGet(K_SUMVIEW)] ? lsGet(K_SUMVIEW) : "eat";
   var SUM_OPTS = { eat: "취식", all: "폐기 + 취식" }, SUM_OPTS_COST = { eat: "취식", cost: "원가", ec: "취식 + 원가", all: "폐기 + 취식" };   // 원가 / 취식 + 원가: 관리자 · 매니저, or 원가 numbers on screen
-  var K_HOURSVIEW = "chwisik.hoursView";   // 근무 시간 표 보기: "here" (지금 점포만, default) or "all" (모든 점포 합계); per phone, all stores
-  S.hoursView = lsGet(K_HOURSVIEW) === "all" ? "all" : "here";
   var K_EATSTORE = "chwisik.eatStore";   // 직원별 표 점포: "here" (지금 점포만, default) or "all" (모든 점포 합계); per phone, all stores
   S.eatStore = lsGet(K_EATSTORE) === "all" ? "all" : "here";
+  var K_HOURSVIEW = "chwisik.hoursView";   // 근무 시간 표 보기: "here" (지금 점포 사람, default) or "all" (모든 점포 사람); per phone, all stores. Hours are always of every store
+  S.hoursView = lsGet(K_HOURSVIEW) === "all" ? "all" : "here";
   // 월별 합계 표 정렬: { 표 id: { h: 머리글 이름, d: "asc" | "desc" } }, 이 폰에만. 없거나 깨졌으면 표마다 기본 정렬
   var K_SUMSORT = "chwisik.sumSort";
   function sumSort() { try { var o = JSON.parse(lsGet(K_SUMSORT) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } }
@@ -1045,6 +1048,28 @@ body.gated { overflow: hidden; }
       var p = addDays(date, -1);
       return start === "00:00" && eve[member + "|" + p] ? p : date;
     };
+  }
+  /** 근무 시간 per person, each person's hours always from EVERY store (owner, 2026-12-14: "84시간 is right with
+   *  둘리점 77시간 + 두왕점 7시간 ... same whether the filter is set to 둘리점 or 둘리점 + 두왕점").
+   *  all: [[date, memberFull, start, end, storeShort], ...] of every store. mine (지금 점포): only people with a shift in `here`
+   *  whose day is in the month (open or finished); else everyone. who = one name or "" (everyone).
+   *  Returns { hb: { name: { days, m, by: { store: min } } }, totM, openN, away }: totM / openN / away are of the shown people only;
+   *  shifts without a 퇴근 are only counted (openN); away = some shown hours are from another store. */
+  function hoursByPerson(all, month, who, here, mine) {
+    var hb = {}, totM = 0, openN = 0, away = false, dayOf = shiftDays(all), ours = {};
+    function dayIn(x) { var day = dayOf(x[0], x[1], x[2]); return day.slice(0, 7) === month && (!who || x[1] === who) ? day : ""; }
+    if (mine) all.forEach(function (x) { if (x[4] === here && dayIn(x)) ours[x[1]] = 1; });
+    all.forEach(function (x) {
+      var day = dayIn(x);
+      if (!day || (mine && !ours[x[1]])) return;
+      if (!x[3]) { openN++; return; }
+      var a = toMin(x[0], x[2]), b = toMin(x[0], x[3]);
+      if (b < a) b += 1440;
+      var o = hb[x[1]] = hb[x[1]] || { days: {}, m: 0, by: {} };
+      o.days[day] = 1; o.m += b - a; o.by[x[4]] = (o.by[x[4]] || 0) + (b - a); totM += b - a;
+      if (x[4] !== here) away = true;
+    });
+    return { hb: hb, totM: totM, openN: openN, away: away };
   }
   function hm(min) { min = ((min % 1440) + 1440) % 1440; return ("0" + Math.floor(min / 60)).slice(-2) + ":" + ("0" + (min % 60)).slice(-2); }
 
@@ -1917,6 +1942,13 @@ body.gated { overflow: hidden; }
     return m ? Number(m[1]) + "월 " + Number(m[2]) + "일" : "";
   }
 
+  // 이름 · 합계 아래 점포별 줄: "둘리점 77시간 + 두왕점 7시간" (점포 하나는 한 줄로, 줄이 바뀌면 점포 사이에서)
+  function storeLine(parts, text) {
+    var line = mk("span", "bystore");
+    parts.forEach(function (x, i) { if (i) line.appendChild(document.createTextNode(" + ")); line.appendChild(mk("span", "bs1", x + " " + text(x))); });
+    return line;
+  }
+
   function renderSum() {
     var box = $("sum"); box.textContent = "";
     var who = curWho(), cl = S.closed, cs = curStore(), here = cs ? cs.short : "", multi = (S.others || []).length > 0;
@@ -1975,19 +2007,22 @@ body.gated { overflow: hidden; }
       var all = sumCur === "all", cost = sumCur === "cost", both = sumCur === "ec";
       // 취식 매가로 보기 (eatM): every 취식 금액 below is 매가 (EW = "em"), headers say 취식 매가. 폐기 and 원가 stay 원가
       var mp = eatM(), EW = mp ? "em" : "ew", EL = mp ? "취식 매가" : "취식 원가", f1 = cost ? "c" : mp ? "m" : "e";
-      // 다른 점포 숫자가 있는 사람은 이름 아래에 점포별 취식 (원가 보기는 원가) 금액. 3열 표에서만: 5열 표는 이름 칸이 좁아 360 px를 넘음
-      function nameCell(k) {
-        if (all || both) return k;
+      // 다른 점포 숫자가 있는 사람은 이름 아래에 점포별 취식 (원가 보기는 원가) 금액: "둘리점 98,879원 + 두왕점 12,036원" (숫자가 있는 점포만).
+      // 3열 표: 이름 칸 안의 줄. 5열 표 (폐기 + 취식, 취식 + 원가)는 이름 칸이 좁아 (줄을 넣으면 357 > 328 px) 사람 줄 바로 아래 한 줄짜리 줄 (sub)로
+      function splitParts(k) {
         var st = by[k].st, parts = stOrder.filter(function (x) { return st[x] && st[x][f1]; });
-        if (parts.length < 2 && (!parts.length || parts[0] === here)) return k;   // 이 점포 숫자만 있는 사람은 이름만
-        return withLine(k, parts, st);
+        return parts.length < 2 && (!parts.length || parts[0] === here) ? null : parts;   // 이 점포 숫자만 있는 사람은 줄 없음
       }
+      function lineOf(parts, st) { return storeLine(parts, function (x) { return fmt(st[x][f1]) + "원"; }); }
+      function nameCell(k) {
+        var parts = !(all || both) && splitParts(k);
+        return parts ? withLine(k, parts, by[k].st) : k;
+      }
+      function subOf(k) { var parts = (all || both) && splitParts(k); return parts ? lineOf(parts, by[k].st) : null; }
       function withLine(label, parts, st) {
         var f = document.createDocumentFragment();
         f.appendChild(document.createTextNode(label));
-        var line = mk("span", "bystore");   // 점포 하나는 한 줄로 (줄이 바뀌면 점포 사이에서)
-        parts.forEach(function (x, i) { if (i) line.appendChild(document.createTextNode(" · ")); line.appendChild(mk("span", "bs1", x + " " + fmt(st[x][f1]))); });
-        f.appendChild(line);
+        f.appendChild(lineOf(parts, st));
         return f;
       }
       // 취식 합계 아래 점포별 취식 금액 (취식은 늘 모든 점포라서 점포를 어떻게 고르든 같음). 3열 취식 표에서만, 취식이 있는 점포가 둘 이상일 때만
@@ -2013,7 +2048,7 @@ body.gated { overflow: hidden; }
       // 취식 + 원가: 한 표에 둘 다 (5열, 폐기 + 취식 표처럼 합계 줄의 취식 원가를 강조). 기본 = 둘을 더한 금액이 많은 사람부터
       if (both) {
         var tb = table(title + (own ? "내 취식 · 원가" : "직원별 취식 · 원가"), ["직원", "취식 수량", EL, "원가 수량", "원가 금액"],
-          names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), ec(k, o.en), ec(k, o[EW]), ec(k, o.cn), ec(k, o.cw)], keys: [k, o.en, o[EW], o.cn, o.cw] }; }),
+          names.map(function (k) { var o = by[k]; return { me: k === S.me, sub: subOf(k), cells: [nameCell(k), ec(k, o.en), ec(k, o[EW]), ec(k, o.cn), ec(k, o.cw)], keys: [k, o.en, o[EW], o.cn, o.cw] }; }),
           own ? null : ["합계", fmt(tot.en), fmt(tot[EW]), fmt(tot.cn), fmt(tot.cw)],
           (mp ? "취식은 매가, 원가는 원가 기준" : "원가 기준") + " · 원가는 관리자 · 매니저가 등록한 것 · 둘 다 저회전도 들어가요" + scope + closedNote + ownNote,
           { id: "people", col: -1, dir: "desc" });
@@ -2028,7 +2063,7 @@ body.gated { overflow: hidden; }
         { id: "costp", col: 2, dir: "desc" });
       var t = all
         ? table(title + "직원별 폐기 / 취식", ["직원", "폐기 수량", "폐기 원가", "취식 수량", EL],
-            names.map(function (k) { var o = by[k]; return { me: k === S.me, cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o[EW])], keys: [k, o.vn, o.vw, o.en, o[EW]] }; }),
+            names.map(function (k) { var o = by[k]; return { me: k === S.me, sub: subOf(k), cells: [nameCell(k), fmt(o.vn), fmt(o.vw), ec(k, o.en), ec(k, o[EW])], keys: [k, o.vn, o.vw, o.en, o[EW]] }; }),
             ["합계", fmt(tot.vn), fmt(tot.vw), own ? "–" : fmt(tot.en), own ? "–" : fmt(tot[EW])],
             "미등록 폐기 " + fmt(todo.n) + "개 · " + fmt(todo.w) + "원 (원가 기준) · " + (mp ? "취식은 매가 기준 · " : "") + "취식·폐기에는 저회전도 들어가요" + scope + closedNote + ownNote,
             { id: "people", col: -1, dir: "desc" })   // 기본 = 폐기 + 취식 원가 순 (names 순서): 열이 따로 없어서 삼각형은 모두 옅게
@@ -2098,32 +2133,18 @@ body.gated { overflow: hidden; }
     var eat = eatFiltered();
     box.appendChild(eat);
 
-    // 근무 시간: 같은 사람(같은 전체 이름)이 여러 점포에서 일할 수 있어서, 기본은 모든 점포의 시간을 사람별로 합침.
-    // 제목 줄 필터로 [모든 점포] / [지금 점포] (점포가 하나뿐이면 필터 없음)
+    // 근무 시간: 같은 사람(같은 전체 이름)이 여러 점포에서 일할 수 있어서, 시간은 늘 모든 점포의 시간을 사람별로 합침 (owner 2026-12-14: 둘리점 필터든 모든 점포든 같은 숫자).
+    // 제목 줄 필터로 [지금 점포] = 이 점포에 이번 달 근무가 있는 사람만 (취식 표처럼; 다른 점포에만 있는 사람은 안 나옴) / [모든 점포] = 모든 사람 (점포가 하나뿐이면 필터 없음)
     var HOURS_OPTS = STORE_OPTS;
     function hoursTable() {
-      var mine = multi && S.hoursView === "here";
-      var nowM = nowMin(), hb = {}, totM = 0, openN = 0, stOrder = [here], away = false;
-      function addHours(name, date, mins, st) {
-        var o = hb[name] = hb[name] || { days: {}, m: 0, by: {} };
-        o.days[date] = 1; o.m += mins; o.by[st] = (o.by[st] || 0) + mins; totM += mins;
-      }
-      // 근무는 시작한 날 몫 (달을 넘긴 밤 근무도), 같은 사람이 두 줄로 이어 적은 밤(22:00 – 00:00, 00:00 – 08:00)도 한 근무
+      var mine = multi && S.hoursView === "here", stOrder = [here];
       var all = S.shifts.map(function (s) { return [s[2], s[3], s[4], s[5], here]; });   // [date, memberFull, start, end, store]
-      (mine ? [] : S.others || []).forEach(function (o) {
+      (S.others || []).forEach(function (o) {
         stOrder.push(o.short);
         (o.shifts || []).forEach(function (x) { all.push([x[0], x[1], x[2], x[3], o.short]); });
       });
-      var dayOf = shiftDays(all);
-      all.forEach(function (x) {
-        var day = dayOf(x[0], x[1], x[2]);
-        if (day.slice(0, 7) !== S.month || (who && x[1] !== who)) return;
-        if (!x[3]) { openN++; return; }
-        var a = toMin(x[0], x[2]), b = toMin(x[0], x[3]);
-        if (b < a) b += 1440;
-        addHours(x[1], day, b - a, x[4]);
-        if (x[4] !== here) away = true;
-      });
+      // 근무는 시작한 날 몫 (달을 넘긴 밤 근무도), 같은 사람이 두 줄로 이어 적은 밤(22:00 – 00:00, 00:00 – 08:00)도 한 근무
+      var hs = hoursByPerson(all, S.month, who, here, mine), hb = hs.hb, totM = hs.totM, openN = hs.openN, away = hs.away;
       var hn = Object.keys(hb).sort(function (a, b) { return hb[b].m - hb[a].m; });
       var allDays = {};
       hn.forEach(function (k) { Object.keys(hb[k].days).forEach(function (d) { allDays[d] = 1; }); });
@@ -2132,14 +2153,14 @@ body.gated { overflow: hidden; }
         if (parts.length < 2 && (!parts.length || parts[0] === here)) return k;   // 이 점포에서만 일한 사람은 이름만
         var f = document.createDocumentFragment();
         f.appendChild(document.createTextNode(k));
-        f.appendChild(mk("span", "bystore", parts.map(function (st) { return st + " " + dur(by[st]); }).join(" · ")));
+        f.appendChild(storeLine(parts, function (st) { return dur(by[st]); }));
         return f;
       }
       return table(title + "근무 시간" + (multi ? "" : away ? " (모든 점포)" : ""), ["직원", "근무일", "근무 시간"],
         hn.map(function (k) { return { me: k === S.me, cells: [nameCell(k), Object.keys(hb[k].days).length + "일", dur(hb[k].m)], keys: [k, Object.keys(hb[k].days).length, hb[k].m] }; }),
         ["합계", Object.keys(allDays).length + "일", dur(totM)],
         (openN ? "퇴근을 안 찍은 기록 " + openN + "건은 빠져 있어요. 퇴근을 찍거나 고치면 합산돼요." : "출근일지 기준 (퇴근까지 찍은 기록만)")
-          + (mine ? " · " + HOURS_OPTS.here + "에서 일한 시간만" : away ? " · 여러 점포에서 일한 시간을 사람별로 합쳤어요" : ""),
+          + (mine ? (away ? " · " + HOURS_OPTS.here + " 사람의 모든 점포 시간을 합쳤어요" : " · " + HOURS_OPTS.here + " 사람만") : away ? " · 여러 점포에서 일한 시간을 사람별로 합쳤어요" : ""),
         { id: "hours", col: 2, dir: "desc" });
     }
     function hoursFiltered() {
@@ -2162,11 +2183,16 @@ body.gated { overflow: hidden; }
     wrap.appendChild(head);
     var tw = mk("div", "tbl"), t = mk("table");
     var th = mk("thead"), htr = mk("tr"), ths = [];
-    var tb = mk("tbody"), trs = [];
+    var tb = mk("tbody"), trs = [], subs = [];   // subs[i] = 줄 아래 한 줄 (r.sub = 노드): 정렬해도 그 줄과 같이 움직임
     rows.forEach(function (r) {
       var tr = mk("tr", r.me ? "meRow" : "");
       r.cells.forEach(function (v, i) { var td = mk("td", i ? "num" : "", v && v.nodeType ? null : v); if (v && v.nodeType) td.appendChild(v); tr.appendChild(td); });
       trs.push(tr); tb.appendChild(tr);
+      if (r.sub) {
+        tr.classList.add("hassub");
+        var sr = mk("tr", r.me ? "subrow meRow" : "subrow"), sd = mk("td"); sd.colSpan = heads.length; sd.appendChild(r.sub); sr.appendChild(sd);
+        subs[trs.length - 1] = sr; tb.appendChild(sr);
+      }
     });
     var cur = null;
     if (sort) {
@@ -2185,7 +2211,7 @@ body.gated { overflow: hidden; }
           return sign * c || a - b;
         });
       }
-      order.forEach(function (i) { tb.appendChild(trs[i]); });
+      order.forEach(function (i) { tb.appendChild(trs[i]); if (subs[i]) tb.appendChild(subs[i]); });
     }
     heads.forEach(function (h, i) {
       var c = mk("th", sort ? "sortable" : "", sort ? null : h);
