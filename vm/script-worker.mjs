@@ -10,9 +10,17 @@ const { dataDir, appDir, serverFiles, cfg, fetchPort, flag } = workerData;
 const flagArr = new Int32Array(flag);
 const FETCH_WAIT_MS = cfg.fetchWaitMs || 40000;
 let fetchSeq = 0;
+let netMs = 0, netN = 0;   // this call's time spent waiting on outgoing requests (BGF) and how many, reported with the answer (/api/stats)
 
 const hooks = {
   fetch(req) {
+    const f0 = Date.now();
+    try { return fetchWait(req); } finally { netMs += Date.now() - f0; netN++; }
+  },
+  mail(m) { parentPort.postMessage({ type: 'mail', mail: m }); },
+  log(...a) { parentPort.postMessage({ type: 'log', text: a.map(String).join(' ').slice(0, 300) }); }
+};
+function fetchWait(req) {
     const id = ++fetchSeq;
     Atomics.store(flagArr, 0, 0);
     fetchPort.postMessage(Object.assign({ id }, req));
@@ -27,10 +35,7 @@ const hooks = {
       }
       Atomics.store(flagArr, 0, 0);
     }
-  },
-  mail(m) { parentPort.postMessage({ type: 'mail', mail: m }); },
-  log(...a) { parentPort.postMessage({ type: 'log', text: a.map(String).join(' ').slice(0, 300) }); }
-};
+}
 
 const env = createGasEnv({ dataDir, appDir, serverFiles, cfg, hooks });
 const trigText = () => JSON.stringify(env.triggers());
@@ -50,6 +55,7 @@ parentPort.on('message', (job) => {
   if (job.type === 'close') { env.close(); parentPort.postMessage({ type: 'closed' }); return; }
   const out = { id: job.id };
   const t0 = Date.now();
+  netMs = 0; netN = 0;
   try {
     if (job.type === 'post') {
       const o = env.run(ctx => ctx.doPost({ postData: { contents: job.body, type: 'text/plain', length: job.body.length }, parameter: {}, parameters: {}, contentLength: job.body.length }));
@@ -92,6 +98,7 @@ parentPort.on('message', (job) => {
     out.err = errText(e);
   }
   out.ms = Date.now() - t0;
+  out.netMs = netMs; out.netN = netN;
   out.triggers = trigText();
   try { parentPort.postMessage(out); }
   catch (e) { parentPort.postMessage({ id: job.id, err: 'internal: answer not sendable: ' + errText(e), triggers: out.triggers, ms: out.ms }); }

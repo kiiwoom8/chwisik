@@ -70,6 +70,12 @@ function request(url, { method = 'GET', headers = {}, body = null, follow = true
 }
 
 // ---- the script thread and its queue
+// One call runs at a time and a BGF read holds the thread while it waits for BGF (UrlFetchApp is synchronous), so a person's
+// call (getMonth, getBoot, a tag) queued behind refreshNow / liveTick used to wait the whole read. A background call now
+// goes after the people's calls; BG_MAX_WAIT_MS keeps it from waiting for ever (and the oldest call, bg or not, goes first then).
+const BG_MAX_WAIT_MS = 20000;
+const BG_FNS = new Set(['refreshNow']);
+const BG_TRIGGERS = new Set(['liveTick', 'nightly']);
 class Script {
   constructor(cfg) {
     this.cfg = cfg; this.queue = []; this.busy = null; this.worker = null; this.triggers = []; this.ready = false; this.closing = false;
@@ -122,17 +128,26 @@ class Script {
       setTimeout(() => this.start(), 500);
     });
   }
-  /** resolves with the worker's answer ({err} on failure) */
+  /** resolves with the worker's answer ({err} on failure). job.bg = background work (the live BGF read of refreshNow /
+   *  liveTick, nightly): it waits behind every other queued call, but at most BG_MAX_WAIT_MS (below). */
   call(job) {
     return new Promise((resolve) => {
       job.id = (this.seq = (this.seq || 0) + 1);
-      this.queue.push({ job, resolve });
+      this.queue.push({ job, resolve, at: Date.now() });
       this.pump();
     });
   }
+  /** the next call: the oldest one a person waits for; a background one only when none is queued or it has waited long */
+  next() {
+    const q = this.queue, now = Date.now();
+    const old = q.findIndex(e => now - e.at > BG_MAX_WAIT_MS);
+    if (old >= 0) return q.splice(old, 1)[0];
+    const i = q.findIndex(e => !e.job.bg);
+    return q.splice(i >= 0 ? i : 0, 1)[0];
+  }
   pump() {
     if (this.busy || !this.queue.length || !this.ready) return;
-    const b = this.busy = this.queue.shift();
+    const b = this.busy = this.next();
     b.job.started = Date.now();   // /api/stats: how long the call waited in the queue
     b.timer = setTimeout(() => { log('call', b.job.type, b.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
     this.worker.postMessage(b.job);
@@ -170,10 +185,10 @@ class Scheduler {
       if (t.kind === 'daily') st.day = day; else st.last = now;
       this.save();
       this.running.add(t.uid);
-      const t0 = Date.now(), job = { type: 'trigger', fn: t.fn, uid: t.uid };
+      const t0 = Date.now(), job = { type: 'trigger', fn: t.fn, uid: t.uid, bg: BG_TRIGGERS.has(t.fn) };
       this.script.call(job).then((m) => {
         this.running.delete(t.uid);
-        timeFn('trigger:' + t.fn, t0, job, !m.err);
+        timeFn('trigger:' + t.fn, t0, job, !m.err, m);
         log('trigger', t.fn, m.err ? 'FAILED: ' + m.err : 'ok', Date.now() - t0, 'ms');
         if (m.err) this.onFail(t.fn, m.err);
       });
@@ -248,21 +263,46 @@ function pageHtml(o) {
  * so a made-up name or a call without a device key never makes an entry); err = refused or failed calls of a name
  * that has one. Names only, no arguments. */
 const FN_TIMES = new Map();
-function timeFn(name, ts, job, ok) {
+const RECENT_MS = 20 * 60000, RECENT = [];   // the last 20 minutes of calls, so a slow hour shows up without the service's whole age averaged in
+const RAN = [];   // {name, from, to}: when each call held the script thread (started .. answered), the last 20 minutes; a call that waited over BLOCKED_MS gets the names of those that ran meanwhile (blockedBy)
+const BLOCKED_MS = 1000;
+function timeFn(name, ts, job, ok, m) {
   name = String(name || '');
   if (!/^[A-Za-z_][\w:]{0,48}$/.test(name)) return;
   let t = FN_TIMES.get(name);
   if (!ok) { if (t) t.err++; return; }
-  if (!t) { if (FN_TIMES.size >= 80) return; FN_TIMES.set(name, t = { n: 0, ms: 0, max: 0, wait: 0, slow: 0, err: 0 }); }
-  const now = Date.now(), ms = now - ts;
-  t.n++; t.ms += ms; t.wait += Math.max(0, Math.min(ms, (job && job.started || now) - ts));
+  if (!t) { if (FN_TIMES.size >= 80) return; FN_TIMES.set(name, t = { n: 0, ms: 0, max: 0, wait: 0, net: 0, slow: 0, err: 0 }); }
+  const now = Date.now(), ms = now - ts, from = job && job.started || now, wait = Math.max(0, Math.min(ms, from - ts)), net = Math.max(0, Number(m && m.netMs) || 0);
+  t.n++; t.ms += ms; t.wait += wait; t.net += net;
+  const r = { at: now, name, ms, wait, net, n: Math.max(0, Number(m && m.netN) || 0) };
+  if (wait > BLOCKED_MS) r.blockedBy = [...new Set(RAN.filter(x => x.from < from && x.to > ts).map(x => x.name))].slice(0, 5);
+  RECENT.push(r);
+  RAN.push({ name, from, to: now });
+  while (RECENT.length && (RECENT[0].at < now - RECENT_MS || RECENT.length > 4000)) RECENT.shift();
+  while (RAN.length && (RAN[0].to < now - RECENT_MS || RAN.length > 4000)) RAN.shift();
   if (ms > t.max) t.max = ms;
   if (ms > 5000) t.slow++;
 }
 function fnTimes() {
   const o = {};
-  for (const [k, t] of FN_TIMES) o[k] = { n: t.n, avgMs: Math.round(t.ms / t.n), maxMs: t.max, waitMs: Math.round(t.wait / t.n), slow: t.slow, err: t.err };
+  for (const [k, t] of FN_TIMES) o[k] = { n: t.n, avgMs: Math.round(t.ms / t.n), maxMs: t.max, waitMs: Math.round(t.wait / t.n), netMs: Math.round(t.net / t.n), slow: t.slow, err: t.err };
   return o;
+}
+/** the same per function over the last RECENT_MS (netMs = the part spent waiting on BGF inside the call) */
+function recentTimes() {
+  const now = Date.now(), o = {};
+  for (const r of RECENT) {
+    if (r.at < now - RECENT_MS) continue;
+    const t = o[r.name] || (o[r.name] = { n: 0, ms: 0, max: 0, wait: 0, net: 0, reqs: 0 });
+    t.n++; t.ms += r.ms; t.wait += r.wait; t.net += r.net; t.reqs += r.n; if (r.ms > t.max) t.max = r.ms;
+  }
+  for (const k of Object.keys(o)) { const t = o[k]; o[k] = { n: t.n, avgMs: Math.round(t.ms / t.n), maxMs: t.max, waitMs: Math.round(t.wait / t.n), netMs: Math.round(t.net / t.n), reqs: t.reqs }; }
+  return o;
+}
+/** the last calls that waited over BLOCKED_MS in the queue, and which calls held the thread meanwhile (newest last, at most 30) */
+function blockedCalls() {
+  const now = Date.now();
+  return RECENT.filter(r => r.blockedBy && r.at >= now - RECENT_MS).slice(-30).map(r => ({ agoS: Math.round((now - r.at) / 1000), fn: r.name, ms: r.ms, waitMs: r.wait, blockedBy: r.blockedBy }));
 }
 function fnOf(body) { try { return JSON.parse(body).fn; } catch (e) { return ''; } }
 
@@ -329,7 +369,7 @@ export async function main() {
         return;
       }
       if (p === '/api/stats' && req.method === 'GET') {
-        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed }, fns: fnTimes() }));
+        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed }, fns: fnTimes(), recent: recentTimes(), blocked: blockedCalls() }));
         return;
       }
       if ((p === '/api' || p === '/exec') && req.method === 'POST') {
@@ -343,8 +383,8 @@ export async function main() {
           return;
         }
         const ts = Date.now();
-        const job = { type: 'post', body }, m = await script.call(job);
-        timeFn(fnOf(body), ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'));
+        const fn = fnOf(body), job = { type: 'post', body, bg: BG_FNS.has(fn) }, m = await script.call(job);
+        timeFn(fn, ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
         if (Date.now() - ts > 5000) stats.slow++;
         if (m.err) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: m.err })); return; }
         send(res, 200, m.text);

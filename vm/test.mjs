@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatDate, formatCell, createGasEnv } from './gas-env.mjs';
 import { load, check, columnFormats, toStored } from './load.mjs';
-import { Scheduler, Mailer } from './chwisik-api.mjs';
+import { Scheduler, Mailer, Script } from './chwisik-api.mjs';
 import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +47,7 @@ const fmtRow = HEAD.map((h, i) => (i >= 7 && i <= 10 ? '#,##0' : i === 11 || i =
 const sheet = (name, values, display, formats, formulas) => ({ name, maxRows: 1000, maxCols: 26, frozen: 1, values, display: display || values.map(r => r.map(String)), formats: formats || values.map(r => r.map(() => 'General')), formulas: formulas || values.map(() => null) });
 const dump = {
   at: Date.now(), host: 'apps-script', title: '직원 취식 목록',
-  props: { ACCESS_OFF: '1', BGF_PW: 'pw-a', VER: '100', LIVE_TRIGGER: '5', OCT_IMPORT: '1', OCT_APPLY: '1', OCT_APPLY2: '1', JEO_BACKFILL: '1', JEO_DIV: '31', BAK_H: 'google-file-id', FROZEN: '1' },
+  props: { ACCESS_OFF: '1', BGF_PW: 'pw-a', BGF_PW_31949: 'pw-b', VER: '100', LIVE_TRIGGER: '5', OCT_IMPORT: '1', OCT_APPLY: '1', OCT_APPLY2: '1', JEO_BACKFILL: '1', JEO_DIV: '31', BAK_H: 'google-file-id', FROZEN: '1' },
   sheets: [
     sheet('폐기목록', [HEAD, line], [HEAD, lineShown], [HEAD.map(() => '@'), fmtRow]),
     sheet('직원', [['이름(전체)', '폐기용 이름', '메모', '비밀번호(암호)'], ['김성휘', '성휘', '', ''], ['전병훈', '병훈', '', '']]),
@@ -107,7 +107,7 @@ function parseReq(buf) {
 }
 function slip(no, id, k, lines) { return { head: { CHIT_NO: no, CHIT_ID: id, CHIT_FLAG: '', CHIT_YMD: ymd(k), ITEM_CNT: String(lines.length), CRE_YMDHMS: ymd(k) + '093000' }, lines: lines.map((nm, i) => ({ CHIT_NO: no, CHIT_SEQ: String(i + 1), ITEM_CD: 'i' + i, ITEM_NM: nm, LARGE_NM: '간편식', QTY: '1', WONGA_PRICE: '700.4', WONGA_AMT: '700.4', MAEGA_PRICE: '1100', MAEGA_AMT: '1100' })) }; }
 const BGF = {
-  pw: { '25377': 'pw-a', '31949': 'pw-b' }, logins: 0, calls: [],
+  pw: { '25377': 'pw-a', '31949': 'pw-b' }, logins: 0, calls: [], delay: 0,   // delay: ms every answer is held (a slow BGF)
   jumpo: { '25377': { STORE_CD: '25377', STORE_NM: '울산둘리점', USER_NO: '25377' }, '31949': { STORE_CD: '31949', PRE_STORE_CD: '170001', STORE_NM: '울산두왕점', USER_NO: '31949', SGGD_CD: '31140999', LOGIN_USER_NO: '31949' } },
   slips: { '25377': [slip('A100', '04', 0, ['둘리 김밥', '둘리 우유'])], '31949': [slip('B200', '04', 0, ['두왕 김밥'])] }
 };
@@ -140,7 +140,7 @@ const bgf = http.createServer((req, res) => {
         } else body = ssv({ 'ErrorCode:string': '-9', 'ErrorMsg:string': 'unknown ' + u }, {});
       }
     }
-    res.writeHead(200, headers); res.end(body);
+    setTimeout(() => { res.writeHead(200, headers); res.end(body); }, BGF.delay);
   });
 });
 await new Promise(r => bgf.listen(0, '127.0.0.1', r));
@@ -190,6 +190,21 @@ try {
   // many calls at once: one at a time, all answered
   const many = await Promise.all(Array.from({ length: 12 }, (_, i) => post(srv.base, { fn: 'getMonth', args: [i % 2 ? mon : thisMon, ''], store: '25377' })));
   ok('D 12 calls at once all answered', many.every(x => x.ok), many.filter(x => !x.ok));
+  // a slow BGF: 두왕's first refreshNow (login + 2 searches + details, 400 ms each) holds the script thread ~2 s; getMonth asked
+  // meanwhile waits behind it, and /api/stats says so: blocked[] names refreshNow as what it waited behind, with netMs / reqs
+  BGF.delay = 400;
+  const slow = post(srv.base, { fn: 'refreshNow', args: [], store: '31949' });
+  await sleep(500);
+  const gm1 = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' });
+  const sr = await slow;
+  BGF.delay = 0;
+  ok('D a slow BGF read: refreshNow still imports', sr.ok && BGF.calls.filter(c => c === '/stgj020/search').length >= 4, sr);
+  r = await (await fetch(srv.base + '/api/stats')).json();
+  const bl = (r.blocked || []).find(x => x.fn === 'getMonth');
+  ok('D stats: a call that waited over 1 s names what held the thread (blocked[]), with its wait',
+    gm1.ok && bl && bl.waitMs > 1000 && bl.blockedBy.includes('refreshNow'), [r.blocked, gm1.ok]);
+  ok('D stats: netMs / reqs count the time and number of outgoing requests of refreshNow (recent + since start)',
+    r.recent.refreshNow && r.recent.refreshNow.netMs > 1000 && r.recent.refreshNow.reqs >= 4 && r.fns.refreshNow.netMs > 1000 && r.recent.getMonth.reqs === 0, [r.recent.refreshNow, r.fns.refreshNow]);
   // the old /exec page and google.script.run
   const page = await fetch(srv.base + '/exec?stay=1');
   const html = await page.text();
@@ -214,6 +229,7 @@ try {
   const gm = r.fns && r.fns.getMonth;
   ok('D stats: time per function (n, avg / max ms, queue wait), no arguments', gm && gm.n >= 2 && gm.maxMs >= gm.avgMs && gm.avgMs >= gm.waitMs && gm.waitMs >= 0 && gm.slow === 0 &&
     !JSON.stringify(r.fns).includes(thisMon), r.fns);
+  ok('D stats: recent (last 20 min) per function, and netMs (time on outgoing requests) in both', r.recent && r.recent.getMonth && r.recent.getMonth.n >= 2 && r.recent.getMonth.netMs === 0 && gm.netMs === 0, [r.recent, gm]);
   // a restart keeps everything (the stores are fsynced before each answer)
   await srv.stop();
   srv = await startServer(DATA, cfg);
@@ -221,6 +237,20 @@ try {
   ok('D after a restart the imported lines are still there', r.ok && JSON.stringify(r.r.rows).includes('둘리 김밥'), r);
 } finally { await srv.stop(); }
 if (bad) console.log(srv.log().slice(-3000));
+
+// ---------------- D2. the queue: a person's call goes before a background (BGF) read ----------------
+{
+  const q = Object.create(Script.prototype), now = Date.now();
+  const e = (name, bg, age = 0) => ({ job: { name, bg }, at: now - age });
+  q.queue = [e('refresh1', true), e('liveTick', true), e('getMonth', false), e('refresh2', true), e('setTag', false)];
+  const order = [];
+  while (q.queue.length) order.push(q.next().job.name);
+  ok('D2 queue: calls people wait for first, background reads after them, each group in arrival order', order.join() === 'getMonth,setTag,refresh1,liveTick,refresh2', order);
+  q.queue = [e('refresh1', true, 25000), e('getMonth', false), e('setTag', false)];
+  ok('D2 queue: a background read that waited over 20 s goes first', q.next().job.name === 'refresh1');
+  q.queue = [e('a', true), e('b', true)];
+  ok('D2 queue: only background reads queued: oldest first', q.next().job.name === 'a');
+}
 
 // ---------------- E. the trigger scheduler ----------------
 {
