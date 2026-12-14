@@ -114,7 +114,7 @@ exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15
   all.push(['2026-12-13', '박경현', '09:00', null, '두왕점']);                                                                    // no 퇴근: only counted
   all.push(['2026-12-02', '두왕만', '09:00', '13:00', '두왕점']);                                                                  // 4 h, 두왕점 only
   all.push(['2026-12-03', '둘리만', '09:00', '12:00', '둘리점']);                                                                  // 3 h, 둘리점 only
-  all.push(['2026-12-04', '열린만', '09:00', null, '둘리점']);                                                                     // 출근 only here: shown (no hours)
+  all.push(['2026-12-04', '열린만', '09:00', null, '둘리점']);                                                                     // 출근 only, no 퇴근: not listed (no hours), only counted
   all.push(['2026-11-30', '지난달', '09:00', '12:00', '둘리점']);                                                                  // last month: never
   const m = hoursByPerson(all, '2026-12', '', '둘리점', true), a = hoursByPerson(all, '2026-12', '', '둘리점', false), w = hoursByPerson(all, '2026-12', '', '두왕점', true);
   ok('Q5 박경현 = 84 h (둘리점 77 h + 두왕점 7 h) under 지금 점포 and 모든 점포', [m, a].every(r => r.hb['박경현'].m === 5040 && r.hb['박경현'].by['둘리점'] === 4620 && r.hb['박경현'].by['두왕점'] === 420), [m, a]);
