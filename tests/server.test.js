@@ -107,7 +107,7 @@ exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15
 {
   const page = require('fs').readFileSync(require('path').join(__dirname, '../apps-script/Index.html'), 'utf8');
   const fn = (from, to) => page.slice(page.indexOf('  function ' + from + '('), page.indexOf('  function ' + to + '('));
-  const hoursByPerson = new Function(/function toMin\(.*/.exec(page)[0] + /function addDays\(.*/.exec(page)[0] + fn('shiftDays', 'hm') + fn('hoursByPerson', 'hm') + 'return hoursByPerson;')();
+  const hoursByPerson = new Function(/function toMin\(.*/.exec(page)[0] + /function addDays\(.*/.exec(page)[0] + fn('shiftDays', 'hm') + 'return hoursByPerson;')();
   const all = [];
   for (let d = 1; d <= 11; d++) all.push(['2026-12-' + String(d).padStart(2, '0'), '박경현', '09:00', '16:00', '둘리점']);   // 11 × 7 h = 77 h
   all.push(['2026-12-12', '박경현', '09:00', '16:00', '두왕점']);                                                                // 7 h
