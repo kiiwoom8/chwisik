@@ -482,7 +482,8 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
   };
   const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
 
-  const ctx = vm.createContext({
+  // makeCtx: a second one serves a read while the first is waiting on BGF (run's `nested`); both see the same stores and cache
+  const makeCtx = () => vm.createContext({
     console: { log: none, info: none, warn: none, error: (...a) => (hooks.log || none)('console.error', ...a) },
     Logger: { log: none },
     CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },
@@ -550,19 +551,23 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
       createTemplate: (src) => { const t = { evaluate: () => htmlOutput(evaluateTemplate(String(src), t)) }; return t; }
     }
   });
-  const scripts = serverFiles.map(f => new vm.Script(fs.readFileSync(f, 'utf8'), { filename: path.basename(f) }));
-  const loadCode = () => { for (const s of scripts) s.runInContext(ctx); };
+  const ctx = makeCtx(), scripts = serverFiles.map(f => new vm.Script(fs.readFileSync(f, 'utf8'), { filename: path.basename(f) }));
+  let ctx2 = null;
+  const loadCode = (c = ctx) => { for (const s of scripts) s.runInContext(c); };
   loadCode();
 
   return {
     ctx, props, docs, cache, env,
     triggers,
     /** one execution: fresh globals, then fn(ctx) (or an expression); admin = run as the owner at the editor (adminOnly_) */
-    run(fn, { admin = false } = {}) {
-      loadCode();
+    run(fn, { admin = false, nested = false } = {}) {
+      // nested: a read run while the execution in progress waits on BGF (script-worker.mjs): its own globals (a second
+      // context), the caller's account left as it was, and no unload (the waiting execution may hold a parsed file)
+      const c = nested ? (ctx2 || (ctx2 = makeCtx())) : ctx, was = env.active.email;
+      loadCode(c);
       env.active.email = admin ? String(cfg.ownerEmail || '') : '';
-      try { return typeof fn === 'function' ? fn(ctx) : vm.runInContext(String(fn), ctx); }
-      finally { env.active.email = ''; env.unload(); props.sync(); docs.sync(); }
+      try { return typeof fn === 'function' ? fn(c) : vm.runInContext(String(fn), c); }
+      finally { env.active.email = nested ? was : ''; if (!nested) env.unload(); props.sync(); docs.sync(); }
     },
     sync() { props.sync(); docs.sync(); },
     close() { props.close(); docs.close(); }

@@ -75,29 +75,35 @@ function request(url, { method = 'GET', headers = {}, body = null, follow = true
 // goes after the people's calls; BG_MAX_WAIT_MS keeps it from waiting for ever (and the oldest call, bg or not, goes first then).
 const BG_MAX_WAIT_MS = 20000;
 const BG_FNS = new Set(['refreshNow']);
+// Reads that never write the sheets: while the script thread waits on BGF they run at once in its second context
+// (script-worker.mjs drainNested), so opening the page does not wait for a BGF read. Writes (setTag, saveShift, ...) stay one at a time.
+const NEST_FNS = new Set(['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts']);
 const BG_TRIGGERS = new Set(['liveTick', 'nightly']);
 class Script {
   constructor(cfg) {
-    this.cfg = cfg; this.queue = []; this.busy = null; this.worker = null; this.triggers = []; this.ready = false; this.closing = false;
+    this.cfg = cfg; this.queue = []; this.busy = null; this.nested = null; this.fetching = 0; this.worker = null; this.triggers = []; this.ready = false; this.closing = false;
     this.onMail = () => {};
     this.start();
   }
   start() {
-    const { port1, port2 } = new MessageChannel();
+    const { port1, port2 } = new MessageChannel(), nest = new MessageChannel();
     const flag = new SharedArrayBuffer(4), flagArr = new Int32Array(flag);
     this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
       workerData: {
-        dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, flag,
+        dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, nestPort: nest.port1, flag,
         cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
       },
-      transferList: [port1],
+      transferList: [port1, nest.port1],
       resourceLimits: { maxOldGenerationSizeMb: this.cfg.workerHeapMb || 160 }
     });
+    this.nestPort = nest.port2; this.flagArr = flagArr;
     port2.on('message', async (req) => {
+      this.fetching++; this.pump();   // the thread now waits on this request: a read may run meanwhile
       let url = req.url;   // cfg.rewrite: tests only (vm/test.mjs sends BGF to a fake)
       for (const [from, to] of Object.entries(this.cfg.rewrite || {})) if (url.startsWith(from)) url = to + url.slice(from.length);
       const r = await request(url, { method: req.method, headers: req.headers, body: req.body ? Buffer.from(req.body, 'base64') : null, follow: req.follow });
       const msg = r.error ? { id: req.id, error: r.error } : { id: req.id, code: r.code, headers: r.headers, body: r.body.toString('base64') };
+      this.fetching = Math.max(0, this.fetching - 1);
       port2.postMessage(msg);
       Atomics.store(flagArr, 0, 1);
       Atomics.notify(flagArr, 0);
@@ -109,6 +115,8 @@ class Script {
       if (m.type === 'mail') { this.onMail(m.mail); return; }
       if (m.type === 'log') { log('script:', m.text); return; }
       if (m.type === 'closed') { this._closed && this._closed(); return; }
+      const nn = this.nested;
+      if (nn && nn.job.id === m.id) { this.nested = null; nn.resolve(m); this.pump(); return; }
       const b = this.busy;
       if (!b || b.job.id !== m.id) return;
       clearTimeout(b.timer);
@@ -119,8 +127,9 @@ class Script {
     });
     this.worker.on('error', (e) => log('script thread error:', errText(e)));
     this.worker.on('exit', (code) => {
-      const b = this.busy;
-      this.busy = null; this.ready = false;
+      const b = this.busy, nn = this.nested;
+      this.busy = null; this.nested = null; this.fetching = 0; this.ready = false;
+      if (nn) nn.resolve({ id: nn.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' });
       if (b) { clearTimeout(b.timer); b.resolve({ id: b.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' }); }
       try { this.port2.close(); } catch (e) { /* gone */ }
       if (this.closing) return;
@@ -145,8 +154,21 @@ class Script {
     const i = q.findIndex(e => !e.job.bg);
     return q.splice(i >= 0 ? i : 0, 1)[0];
   }
+  /** hands the first queued read to the thread while it waits on BGF (see NEST_FNS); true when it did */
+  nest() {
+    if (!this.busy || !this.fetching || this.nested || !this.ready) return false;
+    const i = this.queue.findIndex(e => e.job.nest);
+    if (i < 0) return false;
+    const e = this.nested = this.queue.splice(i, 1)[0];
+    e.job.started = Date.now();
+    this.nestPort.postMessage(e.job);
+    Atomics.store(this.flagArr, 0, 1);   // wakes the thread out of its wait; it looks at nestPort and at its request's answer
+    Atomics.notify(this.flagArr, 0);
+    return true;
+  }
   pump() {
-    if (this.busy || !this.queue.length || !this.ready) return;
+    if (this.busy) { this.nest(); return; }
+    if (!this.queue.length || !this.ready) return;
     const b = this.busy = this.next();
     b.job.started = Date.now();   // /api/stats: how long the call waited in the queue
     b.timer = setTimeout(() => { log('call', b.job.type, b.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
@@ -383,7 +405,7 @@ export async function main() {
           return;
         }
         const ts = Date.now();
-        const fn = fnOf(body), job = { type: 'post', body, bg: BG_FNS.has(fn) }, m = await script.call(job);
+        const fn = fnOf(body), job = { type: 'post', body, bg: BG_FNS.has(fn), nest: NEST_FNS.has(fn) }, m = await script.call(job);
         timeFn(fn, ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
         if (Date.now() - ts > 5000) stats.slow++;
         if (m.err) { stats.errors++; send(res, 200, JSON.stringify({ ok: false, err: m.err })); return; }

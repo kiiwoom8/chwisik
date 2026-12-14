@@ -6,7 +6,7 @@
 import { parentPort, workerData, receiveMessageOnPort } from 'node:worker_threads';
 import { createGasEnv } from './gas-env.mjs';
 
-const { dataDir, appDir, serverFiles, cfg, fetchPort, flag } = workerData;
+const { dataDir, appDir, serverFiles, cfg, fetchPort, nestPort, flag } = workerData;
 const flagArr = new Int32Array(flag);
 const FETCH_WAIT_MS = cfg.fetchWaitMs || 40000;
 let fetchSeq = 0;
@@ -15,26 +15,41 @@ let netMs = 0, netN = 0;   // this call's time spent waiting on outgoing request
 const hooks = {
   fetch(req) {
     const f0 = Date.now();
-    try { return fetchWait(req); } finally { netMs += Date.now() - f0; netN++; }
+    const n0 = nestedMs;
+    try { return fetchWait(req); } finally { netMs += Date.now() - f0 - (nestedMs - n0); netN++; }
   },
   mail(m) { parentPort.postMessage({ type: 'mail', mail: m }); },
   log(...a) { parentPort.postMessage({ type: 'log', text: a.map(String).join(' ').slice(0, 300) }); }
 };
+// While this thread waits for an outgoing request (BGF is slow: 1-10 s), the host may hand it a read (getMonth, getBoot, ...,
+// chwisik-api.mjs NEST_FNS) over nestPort: it runs here at once, in the second context of the same stores (gas-env.mjs run
+// `nested`), so a page opening does not wait behind a BGF read. Only reads, one at a time, never inside another nested one;
+// the time they take is taken off the waiting call's netMs.
+let inNested = false, nestedMs = 0;
+function drainNested() {
+  if (inNested) return;
+  let m;
+  while ((m = receiveMessageOnPort(nestPort))) {
+    const t0 = Date.now(), saved = [netMs, netN];
+    inNested = true;
+    try { send(runJob(m.message)); } finally { inNested = false; }
+    netMs = saved[0]; netN = saved[1]; nestedMs += Date.now() - t0;
+  }
+}
 function fetchWait(req) {
-    const id = ++fetchSeq;
-    Atomics.store(flagArr, 0, 0);
-    fetchPort.postMessage(Object.assign({ id }, req));
-    const deadline = Date.now() + FETCH_WAIT_MS;
-    for (;;) {
-      const left = deadline - Date.now();
-      if (left <= 0) return { error: 'Timeout: ' + req.url.split('?')[0] };
-      Atomics.wait(flagArr, 0, 0, left);
-      let m;
-      while ((m = receiveMessageOnPort(fetchPort))) {
-        if (m.message && m.message.id === id) return m.message;   // an older answer that came after its timeout is dropped
-      }
-      Atomics.store(flagArr, 0, 0);
+  const id = ++fetchSeq, deadline = Date.now() + FETCH_WAIT_MS;
+  fetchPort.postMessage(Object.assign({ id }, req));
+  for (;;) {
+    Atomics.store(flagArr, 0, 0);   // reset first, then look: a signal after this makes the wait below return at once
+    let m;
+    while ((m = receiveMessageOnPort(fetchPort))) {
+      if (m.message && m.message.id === id) return m.message;   // an older answer that came after its timeout is dropped
     }
+    drainNested();
+    const left = deadline - Date.now();
+    if (left <= 0) return { error: 'Timeout: ' + req.url.split('?')[0] };
+    Atomics.wait(flagArr, 0, 0, left);
+  }
 }
 
 const env = createGasEnv({ dataDir, appDir, serverFiles, cfg, hooks });
@@ -51,29 +66,39 @@ function htmlOut(o) {
   return { text: String(o === undefined ? '' : o), mime: 'text/plain' };
 }
 
+const run = (f, o = {}) => env.run(f, inNested ? Object.assign({ nested: true }, o) : o);
+function send(out) {
+  try { parentPort.postMessage(out); }
+  catch (e) { parentPort.postMessage({ id: out.id, err: 'internal: answer not sendable: ' + errText(e), triggers: out.triggers, ms: out.ms }); }
+}
 parentPort.on('message', (job) => {
   if (job.type === 'close') { env.close(); parentPort.postMessage({ type: 'closed' }); return; }
+  send(runJob(job));
+  drainNested();   // a read handed over just as the request it was waiting behind ended
+});
+/** one call -> its answer message */
+function runJob(job) {
   const out = { id: job.id };
   const t0 = Date.now();
   netMs = 0; netN = 0;
   try {
     if (job.type === 'post') {
-      const o = env.run(ctx => ctx.doPost({ postData: { contents: job.body, type: 'text/plain', length: job.body.length }, parameter: {}, parameters: {}, contentLength: job.body.length }));
+      const o = run(ctx => ctx.doPost({ postData: { contents: job.body, type: 'text/plain', length: job.body.length }, parameter: {}, parameters: {}, contentLength: job.body.length }));
       out.text = o && typeof o.getContent === 'function' ? o.getContent() : String(o);
     } else if (job.type === 'get') {
       const params = job.params || {};
       const parameters = {}; for (const k of Object.keys(params)) parameters[k] = [params[k]];
-      Object.assign(out, htmlOut(env.run(ctx => ctx.doGet({ parameter: params, parameters, queryString: job.query || '' }))));
+      Object.assign(out, htmlOut(run(ctx => ctx.doGet({ parameter: params, parameters, queryString: job.query || '' }))));
     } else if (job.type === 'gsr') {
       const fn = String(job.fn || '');
       if (!/^[A-Za-z]\w*$/.test(fn) || fn.endsWith('_') || GSR_DENY.has(fn)) throw new Error('Script function not found: ' + fn);
-      out.r = env.run(ctx => { if (typeof ctx[fn] !== 'function') throw new Error('Script function not found: ' + fn); return ctx[fn].apply(null, Array.isArray(job.args) ? job.args : []); });
+      out.r = run(ctx => { if (typeof ctx[fn] !== 'function') throw new Error('Script function not found: ' + fn); return ctx[fn].apply(null, Array.isArray(job.args) ? job.args : []); });
       if (out.r === undefined) out.r = null;
     } else if (job.type === 'trigger') {
-      out.r = env.run(ctx => ctx[job.fn]({ triggerUid: job.uid, authMode: 'FULL' }));
+      out.r = run(ctx => ctx[job.fn]({ triggerUid: job.uid, authMode: 'FULL' }));
       if (out.r === undefined) out.r = null;
     } else if (job.type === 'backup') {   // vm/backup.mjs: every sheet of the main spreadsheet as vmDump gives it, props without secrets
-      out.r = env.run(ctx => {
+      out.r = run(ctx => {
         const d = ctx.SpreadsheetApp.getActive();
         const props = ctx.PropertiesService.getScriptProperties().getProperties();
         for (const k of Object.keys(props)) if (SECRET_PROP.test(k)) delete props[k];
@@ -91,7 +116,7 @@ parentPort.on('message', (job) => {
         return { at: Date.now(), host: 'vm-backup', title: d.getName(), props, sheets };
       });
     } else if (job.type === 'admin') {   // the VM's command line (chwisik-api.mjs run '<expr>'), as the owner at the editor
-      out.r = env.run(String(job.expr), { admin: true });
+      out.r = run(String(job.expr), { admin: true });
       if (out.r === undefined) out.r = null;
     } else throw new Error('internal: unknown job ' + job.type);
   } catch (e) {
@@ -100,7 +125,6 @@ parentPort.on('message', (job) => {
   out.ms = Date.now() - t0;
   out.netMs = netMs; out.netN = netN;
   out.triggers = trigText();
-  try { parentPort.postMessage(out); }
-  catch (e) { parentPort.postMessage({ id: job.id, err: 'internal: answer not sendable: ' + errText(e), triggers: out.triggers, ms: out.ms }); }
-});
+  return out;
+}
 parentPort.postMessage({ type: 'ready', triggers: trigText() });

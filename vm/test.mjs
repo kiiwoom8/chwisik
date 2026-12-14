@@ -190,21 +190,30 @@ try {
   // many calls at once: one at a time, all answered
   const many = await Promise.all(Array.from({ length: 12 }, (_, i) => post(srv.base, { fn: 'getMonth', args: [i % 2 ? mon : thisMon, ''], store: '25377' })));
   ok('D 12 calls at once all answered', many.every(x => x.ok), many.filter(x => !x.ok));
-  // a slow BGF: 두왕's first refreshNow (login + 2 searches + details, 400 ms each) holds the script thread ~2 s; getMonth asked
-  // meanwhile waits behind it, and /api/stats says so: blocked[] names refreshNow as what it waited behind, with netMs / reqs
+  // a slow BGF: 두왕's first refreshNow (login + 2 searches + details, 400 ms each) holds the script thread ~2 s on BGF.
+  // Reads (getMonth / getBoot, NEST_FNS) asked meanwhile are answered inside it, in the thread's second context; a call that is not
+  // one of them (a second refreshNow, of the other store) waits its turn, and /api/stats names refreshNow as what it waited behind
   BGF.delay = 400;
+  const t1 = Date.now();
   const slow = post(srv.base, { fn: 'refreshNow', args: [], store: '31949' });
   await sleep(500);
-  const gm1 = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' });
-  const sr = await slow;
+  const t2 = Date.now();
+  const waits = post(srv.base, { fn: 'refreshNow', args: [], store: '25377' });
+  const [gm1, gb1] = await Promise.all([post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '25377' }), post(srv.base, { fn: 'getBoot', args: ['김성휘', ''], store: '25377' })]);
+  const tRead = Date.now() - t2;
+  const sr = await slow, tSlow = Date.now() - t1, aw = await waits;
   BGF.delay = 0;
-  ok('D a slow BGF read: refreshNow still imports', sr.ok && BGF.calls.filter(c => c === '/stgj020/search').length >= 4, sr);
+  ok('D a slow BGF read: refreshNow still imports (and its lines are saved)', sr.ok && BGF.calls.filter(c => c === '/stgj020/search').length >= 4 && tSlow > 1500, [sr, tSlow]);
+  r = await post(srv.base, { fn: 'getMonth', args: [thisMon, ''], store: '31949' });
+  ok('D the import that ran while reads were answered saved 두왕\'s line', r.ok && JSON.stringify(r.r.rows).includes('두왕 김밥'), r);
+  ok('D a slow BGF read does not hold up getMonth / getBoot (answered while it waits, right data)', tRead < tSlow - 700 &&
+    gm1.ok && JSON.stringify(gm1.r.rows).includes('둘리 김밥') && gb1.ok && gb1.r.init.store === '25377', [tRead, tSlow, gm1.ok, gb1.ok]);
   r = await (await fetch(srv.base + '/api/stats')).json();
-  const bl = (r.blocked || []).find(x => x.fn === 'getMonth');
-  ok('D stats: a call that waited over 1 s names what held the thread (blocked[]), with its wait',
-    gm1.ok && bl && bl.waitMs > 1000 && bl.blockedBy.includes('refreshNow'), [r.blocked, gm1.ok]);
+  const bl = (r.blocked || []).find(x => x.fn === 'refreshNow'), nb = (r.blocked || []).find(x => x.fn === 'getMonth' || x.fn === 'getBoot');
+  ok('D stats: a call that waited over 1 s names what held the thread (blocked[]), a nested read is not blocked',
+    aw.ok && bl && bl.waitMs > 1000 && bl.blockedBy.includes('refreshNow') && !nb, [r.blocked, aw]);
   ok('D stats: netMs / reqs count the time and number of outgoing requests of refreshNow (recent + since start)',
-    r.recent.refreshNow && r.recent.refreshNow.netMs > 1000 && r.recent.refreshNow.reqs >= 4 && r.fns.refreshNow.netMs > 1000 && r.recent.getMonth.reqs === 0, [r.recent.refreshNow, r.fns.refreshNow]);
+    r.recent.refreshNow && r.recent.refreshNow.netMs > 400 && r.recent.refreshNow.reqs >= 4 && r.fns.refreshNow.netMs > 400 && r.recent.getMonth.reqs === 0, [r.recent.refreshNow, r.fns.refreshNow]);
   // the old /exec page and google.script.run
   const page = await fetch(srv.base + '/exec?stay=1');
   const html = await page.text();
