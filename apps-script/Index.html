@@ -2562,11 +2562,14 @@ body.gated { overflow: hidden; }
     return [e ? fmt(e) + "억" : "", m ? fmt(m) + "만" : "", w || !n ? fmt(w) : ""].filter(Boolean).join(" ") + "원";
   }
   function dateFull(d) { return d.replace(/-/g, ".") + " (" + DOW[dowOf(d)] + ")"; }
-  /** Shares now: { from, to } in won, pf / pt = their % of the whole (together 100.0), paid %, left. */
+  /** Shares now: { from, to } in won and pf / pt = their % of the whole (together 100.0), with only the transfers that count
+   *  today (from the 1st of the month after each: the server's `counted`). The money: left to send, pct of it sent, and
+   *  wait = sent but not in the shares yet, from the day `on` ("1월 1일"). */
   function shNow(h) {
-    var from = h.base.from + h.paid, to = h.base.to - h.paid, pf = Math.round(from / (from + to) * 1000) / 10;
+    var from = h.base.from + h.counted, to = h.base.to - h.counted, left = h.base.to - h.paid, pf = Math.round(from / (from + to) * 1000) / 10;
     if (to > 0) pf = Math.min(pf, 99.9);
-    return { from: from, to: to, pf: pf.toFixed(1), pt: (100 - pf).toFixed(1), pct: to > 0 ? Math.min(99.9, Math.round(h.paid / h.base.to * 1000) / 10) : 100 };
+    return { from: from, to: to, pf: pf.toFixed(1), pt: (100 - pf).toFixed(1), left: left, pct: left > 0 ? Math.min(99.9, Math.round(h.paid / h.base.to * 1000) / 10) : 100,
+      wait: h.paid - h.counted, on: +h.next.slice(5, 7) + "월 1일" };
   }
   function renderShare() {
     var box = $("share"), h = S.share, card = mk("div", "mycard"); box.textContent = "";
@@ -2587,15 +2590,15 @@ body.gated { overflow: hidden; }
     var bar = mk("div", "shbar"), fill = mk("i"); fill.style.width = n.pf + "%"; bar.appendChild(fill);
     bar.setAttribute("role", "img"); bar.setAttribute("aria-label", h.from + " " + n.pf + "%, " + h.to + " " + n.pt + "%");
     var tot = mk("div", "shtot");
-    [["보낸 금액 (" + n.pct + "%)", h.paid], ["남은 금액", n.to]].forEach(function (x) {
+    [["보낸 금액 (" + n.pct + "%)", h.paid], ["남은 금액", n.left]].concat(n.wait ? [[n.on + "부터 지분에 반영", n.wait]] : []).forEach(function (x) {
       var l = mk("div", "tl"); l.appendChild(mk("span", "", x[0])); l.appendChild(mk("b", "num", fmt(x[1]) + "원")); tot.appendChild(l);
     });
     card.appendChild(two); card.appendChild(bar); card.appendChild(tot);
-    if (n.to > 0) {
+    if (n.left > 0) {
       var add = mk("button", "clock", "이체 기록 추가"); add.type = "button";
       add.addEventListener("click", function () { openShare(null); });
       card.appendChild(add);
-    } else card.appendChild(mk("div", "shdone", "모두 보냈어요. " + h.from + " 님 지분이 100%예요."));
+    } else card.appendChild(mk("div", "shdone", "모두 보냈어요. " + (n.wait ? n.on + "부터 " : "") + h.from + " 님 지분이 100%예요."));
     box.appendChild(card);
 
     var day = mk("div", "day"), head = mk("div", "day-head"), rows = mk("div", "rows"), left = h.base.to;
@@ -2610,7 +2613,7 @@ body.gated { overflow: hidden; }
     h.list.map(function (x) { left -= x.amt; return [x, left]; }).reverse().forEach(function (p) {   // newest first, each with what was left after it
       var x = p[0], mine = x.by === h.me;
       var r = line(mine ? "button" : "div", h.from + " → " + h.to, fmt(x.amt) + "원",
-        [dateFull(x.date), x.memo, x.by !== h.from ? x.by + " 님이 적음" : "", x.ed ? "고침 " + noteAt(x.ed) : ""].filter(Boolean).join(" · "), "남은 금액 " + fmt(p[1]) + "원", mine);
+        [dateFull(x.date), x.on >= h.next ? n.on + "부터 반영" : "", x.memo, x.by !== h.from ? x.by + " 님이 적음" : "", x.ed ? "고침 " + noteAt(x.ed) : ""].filter(Boolean).join(" · "), "남은 금액 " + fmt(p[1]) + "원", mine);
       if (mine) r.addEventListener("click", function () { openShare(x); });
       rows.appendChild(r);
     });
@@ -2630,7 +2633,7 @@ body.gated { overflow: hidden; }
     // the page makes the id: the same form sent twice (an answer lost on the way) is still one transfer
     SHE = { id: x ? x.id : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + "0000").slice(0, 16), x: x, max: h.base.to - h.paid + (x ? x.amt : 0) };
     $("shTitle").textContent = x ? "이체 기록 고치기" : "이체 기록 추가";
-    $("shWhat").textContent = h.from + " → " + h.to;
+    $("shWhat").textContent = h.from + " → " + h.to + " · 보낸 다음 달 1일부터 지분에 반영돼요";
     $("shDate").min = h.at; $("shDate").max = today; $("shDate").value = x ? x.date : today;
     $("shAmt").value = x ? fmt(x.amt) : ""; $("shMemo").value = x ? x.memo : "";
     $("shDel").hidden = !x; $("shSave").disabled = $("shDel").disabled = false;

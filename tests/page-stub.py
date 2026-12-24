@@ -55,7 +55,11 @@ stub = r'''
     if (!SHARE || st !== "gs-sinjeong" || (me !== SHARE.from && me !== SHARE.to)) return null;
     if (Q.get("share") === "pw" && me === SHARE.to) return { pw: true };
     SHARE.list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-    return Object.assign({ me: me, paid: SHARE.list.reduce(function (n, x) { return n + x.amt; }, 0) }, SHARE);
+    // the server's rule: a transfer counts in the shares from the 1st of the next month
+    function on(x) { return new Date(Date.UTC(+x.slice(0, 4), +x.slice(5, 7), 1)).toISOString().slice(0, 10); }
+    function sum(l) { return l.reduce(function (n, x) { return n + x.amt; }, 0); }
+    SHARE.list.forEach(function (x) { x.on = on(x.date); });
+    return Object.assign({ me: me, paid: sum(SHARE.list), counted: sum(SHARE.list.filter(function (x) { return x.on <= d(0); })), next: on(d(0)) }, SHARE);
   }
   if (Q.get("edge")) {   // ?edge=1: one night over last month's end entered as two rows (박두왕, 두왕점) and as one row (김성휘, 둘리점)
     var lastDay = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7) - 1, 0)).toISOString().slice(0, 10);

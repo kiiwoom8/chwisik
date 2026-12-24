@@ -2516,7 +2516,8 @@ function setHandoverNote(month, key, id, memberFull, text, fix, me, token) {
  * that buy one partner's share, until it is paid off). On for a store with the property SHARE:
  *   { from: payer's full name, to: receiver's full name, at: 'yyyy-MM-dd', base: { from: won, to: won } }
  * (base = the shares on day `at`; the names and amounts are never in this repository, which is public). A transfer moves
- * its amount from the receiver's share to the payer's; paid off = the receiver's share is 0.
+ * its amount from the receiver's share to the payer's from the 1st of the month after it (the partners' agreement); what
+ * is left to send goes down at once. Paid off = the receiver's share is 0.
  * The sheet 지분 이체 only grows: an entry, each change and a deletion are rows of their own with the same 번호, the last
  * row of a 번호 is what counts. Both partners write; an entry is changed or deleted by the one who wrote it.
  */
@@ -2569,20 +2570,27 @@ function shareSheet_() {
   sh.getRange('A:G').setNumberFormat('@');
   return sh;
 }
+/** The day a transfer made on `date` starts to count in the shares: the 1st of the next month. */
+function shareOn_(date) { return new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7), 1)).toISOString().slice(0, 10); }
 /**
- * The 지분 tab for one of the two partners: { me, from, to, at, base: {from, to}, paid, list: [{ id, date, amt, memo, by, at,
- * ed }] oldest first }; { pw: true } = set your own password first; null for everyone else.
+ * The 지분 tab for one of the two partners: { me, from, to, at, base: {from, to}, paid, counted, next, list: [{ id, date, amt,
+ * memo, by, at, ed, on }] oldest first }; { pw: true } = set your own password first; null for everyone else.
+ * paid = all that was sent, counted = the part of it in the shares today, next = the day the rest gets in (on = each one's).
  */
 function getShare(me, token) {
   access_();
   var cfg = shareCfg_(), who = sharePartner_(cfg, String(me || ''), token);
   if (!who) return null;
   if (who.pw) return { pw: true };
-  var all = shareEntries_(), paid = 0;
+  var all = shareEntries_(), paid = 0, counted = 0, today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   var list = Object.keys(all).map(function (k) { return all[k]; }).filter(function (e) { return !e.del; });
   list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row; });
   return { me: who.full, from: cfg.from, to: cfg.to, at: cfg.at, base: { from: cfg.base.from, to: cfg.base.to },
-    list: list.map(function (e) { paid += e.amt; return { id: e.id, date: e.date, amt: e.amt, memo: e.memo, by: e.by, at: e.at, ed: e.ed }; }), paid: paid };
+    list: list.map(function (e) {
+      var on = shareOn_(e.date);
+      paid += e.amt; if (on <= today) counted += e.amt;
+      return { id: e.id, date: e.date, amt: e.amt, memo: e.memo, by: e.by, at: e.at, ed: e.ed, on: on };
+    }), paid: paid, counted: counted, next: shareOn_(today) };
 }
 /**
  * One transfer payer → receiver: { id, add, del, date, amt, memo }. The page makes the id of a new one (add), so a save
