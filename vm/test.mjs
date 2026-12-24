@@ -306,6 +306,10 @@ try {
   r = await (await fetch(srv.base + '/api/backup')).json();
   ok('D ... they stay when the config no longer has them, and a changed config value changes nothing', r.ok && r.r.props.TEXT_X === 'abc' && !!r.r.props['SHARE_gs-sinjeong'], r.ok ? r.r.props : r);
   await srv.stop();
+  srv = await startServer(DATA, Object.assign({}, cfg, { propsReplace: { 'SHARE_gs-sinjeong': { from: '박하나', to: '최두리', n: 2 } } }));
+  r = await (await fetch(srv.base + '/api/backup')).json();
+  ok('D config propsReplace: replaces the value that is there, the others stay', r.ok && r.r.props['SHARE_gs-sinjeong'] === '{"from":"박하나","to":"최두리","n":2}' && r.r.props.TEXT_X === 'abc', r.ok ? r.r.props : r);
+  await srv.stop();
   srv = await startServer(DATA, cfg);
   // 둘리's refreshNow holds the thread on a slow BGF (500 ms a request); 두왕's getBoot asked meanwhile is handed over as a read,
   // reaches store setup (storeSheets_: no SHEETS mark), is refused before it changes anything and goes back in line

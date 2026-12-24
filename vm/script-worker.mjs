@@ -61,8 +61,10 @@ function fetchWait(req) {
 
 const env = createGasEnv({ dataDir, appDir, serverFiles, cfg, hooks });
 // config.json `props`: Script Properties to start with, set only while they don't exist yet (values that may not be in the
-// public repo, like SHARE_<store>)
-for (const [k, v] of Object.entries(cfg.props || {})) if (env.props.get(k) === null) env.props.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+// public repo, like SHARE_<store>). `propsReplace`: the same, but it replaces a value that is there (to correct one).
+const asProp = (v) => typeof v === 'string' ? v : JSON.stringify(v);
+for (const [k, v] of Object.entries(cfg.props || {})) if (env.props.get(k) === null) env.props.set(k, asProp(v));
+for (const [k, v] of Object.entries(cfg.propsReplace || {})) env.props.set(k, asProp(v));
 env.props.sync();
 const trigText = () => JSON.stringify(env.triggers());
 const errText = (e) => String((e && e.message) || e).slice(0, 500);

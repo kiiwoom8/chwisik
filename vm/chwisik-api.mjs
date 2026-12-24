@@ -93,7 +93,7 @@ class Script {
     this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
       workerData: {
         dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, nestPort: nest.port1, flag,
-        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', props: this.cfg.props || null, fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
+        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', props: this.cfg.props || null, propsReplace: this.cfg.propsReplace || null, fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
       },
       transferList: [port1, nest.port1],
       resourceLimits: { maxOldGenerationSizeMb: this.cfg.workerHeapMb || 160 }

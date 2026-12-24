@@ -629,3 +629,6 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
   - A transfer written down late counts by its own date: dated last month, it is in the shares at once. The starting shares count from their day, not from the next month.
   - `tests/server.test.js` section Z: 7 more checks with the clock set by hand (23:59 on 12.31, 00:00 on 1.1, a transfer on the 1st, one written down late, paid off, 02.29). `tests/page-stub.py`: the same rule.
   - Checked: `node --check`, server tests 409 passed, VM tests 69 passed, the page stub in Chrome at 360 px and at 320 px with big text (payer, receiver, the form, all sent). **Not verified:** a real month change on the live server.
+- **2026-12-24 — 지분: the payer's starting share corrected on the server.** The owner had given a wrong figure for their own share and corrected it (figures only on the server). Only `base.from` in the `SHARE` property changed; the receiver's share, the start day and the transfers stay.
+  - `vm/`: config.json `propsReplace` = like `props`, but it replaces a Script Property that is there; read at the service start, so a value that may not be in this repo can be corrected with a deploy instead of stopping the service. Taken out of the config again after it was set.
+  - `vm/test.mjs`: 1 more check (a value replaced, the others kept).
