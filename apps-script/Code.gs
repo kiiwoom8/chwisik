@@ -133,6 +133,7 @@ var SH_SHIFTS = '출근일지';
 var SH_CLOSE = '월별 마감';
 var SH_HANDOVER = '인수인계';   // who did each 인수인계 receipt (내가 했어요): 영수증 (yyyy-MM-dd|POS|NO), 직원, 등록시각
 var SH_HONOTE = '인수인계 메모';   // workers' notes on 인수인계 receipts: 영수증, 메모번호, 직원, 시각, 내용, 정정 과부족
+var SH_SHARE = '지분 이체';   // 지분 tab: every entry, change and deletion of a transfer between the two partners (never rewritten)
 
 // 폐기목록 columns (1-based)
 var C = { KEY: 1, DATE: 2, TIME: 3, NAME: 4, CODE: 5, CAT: 6, QTY: 7, WPRICE: 8, WAMT: 9, MPRICE: 10, MAMT: 11, CHIT: 12, TYPE: 13, WHO: 14, MEMBER: 15, AT: 16, MONTH: 17, NOTE: 18, SRC: 19 };
@@ -1657,6 +1658,7 @@ function apiFns_() {
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
     setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
+    getShare: getShare, setShare: setShare,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -1718,7 +1720,7 @@ function api(store, fn, args, dev) {
  */
 var VM_KEY_HASH = 'oLFk1IkJGdITkNo65e09QLdJODnPVEsZ4LxXcLxZIiU';
 var VM_FROZEN_MSG = '잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.';
-var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow', 'getHandover'];   // answered while frozen
+var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow', 'getHandover', 'getShare'];   // answered while frozen
 var DOC_TITLE = '직원 취식 목록';
 function onVm_() { return typeof CHWISIK_VM === 'object' && !!CHWISIK_VM; }
 function frozen_() { return gget_('FROZEN') === '1'; }
@@ -2206,6 +2208,10 @@ function getInit(me, token) {
   var out = getInitData_();
   out.meOk = meOk;
   if (ownerCaller_()) out.admin = { wait: waitCount_(), view: ownerView_() };   // only the owner's phone hears of 접근 계정 / 보기 기준
+  try {   // only the two partners' phones hear that this store has a 지분 tab
+    var share = meOk ? getShare(me, token) : null;
+    if (share) out.share = share;
+  } catch (e) {}   // a partner's name that is not on this store's list
   return out;
 }
 function getInitData_() {
@@ -2503,6 +2509,120 @@ function setHandoverNote(month, key, id, memberFull, text, fix, me, token) {
   });
   noteActor_(memberFull);
   return getHandover(month, false, me || memberFull, token);
+}
+
+/*
+ * 지분 (owner, 2026-12-24: a tab only the two partners see, with each one's share now and the history of the transfers
+ * that buy one partner's share, until it is paid off). On for a store with the property SHARE:
+ *   { from: payer's full name, to: receiver's full name, at: 'yyyy-MM-dd', base: { from: won, to: won } }
+ * (base = the shares on day `at`; the names and amounts are never in this repository, which is public). A transfer moves
+ * its amount from the receiver's share to the payer's; paid off = the receiver's share is 0.
+ * The sheet 지분 이체 only grows: an entry, each change and a deletion are rows of their own with the same 번호, the last
+ * row of a 번호 is what counts. Both partners write; an entry is changed or deleted by the one who wrote it.
+ */
+var SHARE_MEMO_MAX = 60;
+var SHARE_ADD = '추가', SHARE_EDIT = '고침', SHARE_DEL = '삭제';
+/** This store's SHARE, or null (no 지분 tab). */
+function shareCfg_() {
+  var c = null;
+  try { c = JSON.parse(pget_('SHARE') || 'null'); } catch (e) {}
+  return c && c.from && c.to && c.from !== c.to && dateOk_(c.at) && c.base && c.base.from >= 0 && c.base.to > 0 ? c : null;
+}
+/** A day that exists, as 'yyyy-MM-dd'. */
+function dateOk_(d) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(String(d || ''))) return false;
+  var t = new Date(d + 'T00:00:00Z');
+  return !isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+}
+/**
+ * The partner who asks: { full, pw }, or null for anyone else (grades don't matter here). Throws AUTH_TAG when a partner's
+ * name comes without its password. pw = true: still on the default password, which others know, so the amounts stay hidden.
+ * The owner's Google account is always the payer, whichever name its phone has picked, so it never writes as the other
+ * partner; with 이름 기준으로 보기 on it sees the tab only under one of the two names.
+ */
+function sharePartner_(cfg, me, token) {
+  var two = !!cfg && (me === cfg.from || me === cfg.to);
+  if (cfg && ownerCaller_()) return two || ownerView_() === 'account' ? { full: cfg.from, pw: false } : null;
+  if (!two) return null;
+  authMember_(me, token);
+  var hash = memberPasswords_()[me];
+  return { full: me, pw: !hash || hash === pwHash_(me, GRADE_DEFAULT_PW) };
+}
+/** { 번호: { id, date, amt, memo, by, at, ed, del } } of this store: by / at of the first row, the rest of the last one. */
+function shareEntries_() {
+  var sh = doc_().getSheetByName(sheetName_(SH_SHARE)), n = sh ? sh.getLastRow() - 1 : 0, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, 7).getDisplayValues().forEach(function (r, i) {
+    if (!r[0]) return;
+    var e = out[r[0]] = out[r[0]] || { id: r[0], by: r[4], at: r[5], ed: '', row: i };
+    e.date = r[1]; e.amt = Number(r[2]) || 0; e.memo = r[3]; e.del = r[6] === SHARE_DEL;
+    if (r[6] === SHARE_EDIT) e.ed = r[5];
+  });
+  return out;
+}
+function shareSheet_() {
+  var name = sheetName_(SH_SHARE), sh = doc_().getSheetByName(name);
+  if (sh) return sh;
+  sh = doc_().insertSheet(name, doc_().getNumSheets());
+  sh.getRange(1, 1, 1, 7).setValues([['번호', '이체일', '금액', '메모', '적은 사람', '시각', '구분']]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange('A:G').setNumberFormat('@');
+  return sh;
+}
+/**
+ * The 지분 tab for one of the two partners: { me, from, to, at, base: {from, to}, paid, list: [{ id, date, amt, memo, by, at,
+ * ed }] oldest first }; { pw: true } = set your own password first; null for everyone else.
+ */
+function getShare(me, token) {
+  access_();
+  var cfg = shareCfg_(), who = sharePartner_(cfg, String(me || ''), token);
+  if (!who) return null;
+  if (who.pw) return { pw: true };
+  var all = shareEntries_(), paid = 0;
+  var list = Object.keys(all).map(function (k) { return all[k]; }).filter(function (e) { return !e.del; });
+  list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row; });
+  return { me: who.full, from: cfg.from, to: cfg.to, at: cfg.at, base: { from: cfg.base.from, to: cfg.base.to },
+    list: list.map(function (e) { paid += e.amt; return { id: e.id, date: e.date, amt: e.amt, memo: e.memo, by: e.by, at: e.at, ed: e.ed }; }), paid: paid };
+}
+/**
+ * One transfer payer → receiver: { id, add, del, date, amt, memo }. The page makes the id of a new one (add), so a save
+ * sent again after a lost answer never makes a second transfer. Returns getShare's answer.
+ */
+function setShare(me, token, x) {
+  access_();
+  x = x || {};
+  var id = String(x.id || ''), who;
+  if (!/^[a-z0-9]{8,24}$/.test(id)) throw new Error('이체 기록을 찾지 못했어요. 새로고침해 주세요.');
+  withLock_(function () {
+    var cfg = shareCfg_();
+    who = sharePartner_(cfg, String(me || ''), token);
+    if (!who) throw new Error('이 점포의 지분은 두 분만 적을 수 있어요.');
+    if (who.pw) throw new Error('먼저 내 비밀번호를 만들어 주세요.');
+    var all = shareEntries_(), cur = all[id] || null, now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    if (cur ? cur.del && !x.del : !x.add) throw new Error('이미 지웠거나 없는 기록이에요. 새로고침해 주세요.');
+    if (cur && cur.by !== who.full) throw new Error(cur.by + ' 님이 적은 기록은 ' + cur.by + ' 님만 고칠 수 있어요.');
+    var row;
+    if (x.del) {
+      if (!cur || cur.del) return;
+      row = [cur.date, cur.amt, cur.memo, SHARE_DEL];
+    } else {
+      var date = String(x.date || ''), amt = Number(String(x.amt === null || x.amt === undefined ? '' : x.amt).replace(/[,\s원]/g, ''));
+      var memo = String(x.memo || '').replace(/\s+/g, ' ').trim().replace(/^[=+@]+/, '').replace(/^-/, '−').slice(0, SHARE_MEMO_MAX);
+      if (!dateOk_(date)) throw new Error('이체한 날짜를 골라 주세요.');
+      if (date > now.slice(0, 10)) throw new Error('아직 오지 않은 날짜예요. 이체한 뒤에 적어 주세요.');
+      if (date < cfg.at) throw new Error(cfg.at.replace(/-/g, '.') + ' 전에 보낸 돈은 시작 지분에 이미 들어 있어요.');
+      if (!(amt > 0) || Math.floor(amt) !== amt) throw new Error('보낸 금액을 원 단위 숫자로 적어 주세요.');
+      var left = cfg.base.to;
+      Object.keys(all).forEach(function (k) { if (k !== id && !all[k].del) left -= all[k].amt; });
+      if (amt > left) throw new Error('남은 금액 ' + left.toLocaleString('ko-KR') + '원보다 많아요.');
+      if (cur && cur.date === date && cur.amt === amt && cur.memo === memo) return;
+      row = [date, amt, memo, cur ? SHARE_EDIT : SHARE_ADD];
+    }
+    var sh = shareSheet_();
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 7).setValues([[id, row[0], String(row[1]), row[2], who.full, now, row[3]]]);
+  });
+  noteActor_(who.full);
+  return getShare(me, token);
 }
 
 /**

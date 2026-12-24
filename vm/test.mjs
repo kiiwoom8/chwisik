@@ -297,6 +297,15 @@ try {
   { const e3 = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });
     e3.run(ctx => { const p = ctx.PropertiesService.getScriptProperties(); p.deleteProperty('SHEETS_31949'); p.deleteProperty('LIVE_AT'); });
     e3.close(); }
+  // config.json `props`: set at the start only while the property is not there (VER is there already)
+  srv = await startServer(DATA, Object.assign({}, cfg, { props: { 'SHARE_gs-sinjeong': { from: '박하나', to: '최두리' }, TEXT_X: 'abc', VER: 'zz' } }));
+  r = await (await fetch(srv.base + '/api/backup')).json();
+  ok('D config props: new ones set (an object as JSON), an existing one kept', r.ok && r.r.props['SHARE_gs-sinjeong'] === '{"from":"박하나","to":"최두리"}' && r.r.props.TEXT_X === 'abc' && r.r.props.VER !== 'zz', r.ok ? r.r.props : r);
+  await srv.stop();
+  srv = await startServer(DATA, Object.assign({}, cfg, { props: { TEXT_X: 'other' } }));
+  r = await (await fetch(srv.base + '/api/backup')).json();
+  ok('D ... they stay when the config no longer has them, and a changed config value changes nothing', r.ok && r.r.props.TEXT_X === 'abc' && !!r.r.props['SHARE_gs-sinjeong'], r.ok ? r.r.props : r);
+  await srv.stop();
   srv = await startServer(DATA, cfg);
   // 둘리's refreshNow holds the thread on a slow BGF (500 ms a request); 두왕's getBoot asked meanwhile is handed over as a read,
   // reaches store setup (storeSheets_: no SHEETS mark), is refused before it changes anything and goes back in line

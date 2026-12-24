@@ -6,6 +6,8 @@
 It puts a fake google.script.run (api(store, fn, args)) with two stores of made-up data in front of the page script.
 Address options: ?delay=ms (server answer time, to see the loading screen), ?fail=N (the first N getBoot calls fail),
 ?store=31949 (a link that names the store), ?gs=1 (adds GS25 신정중앙점: 근무 일지 only, no 전산 — pos false; 김성휘 also worked there, so 근무 시간 shows three stores),
+?gs=1&share=1 (신정중앙점 has a 지분 tab for the made-up partners 박하나 → 최두리: pick one of them; anyone else has no tab; ?share=pw = 최두리 still has the first password,
+?sharefail=1: setShare refuses),
 ?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
@@ -44,6 +46,17 @@ stub = r'''
     "gs-sinjeong": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false, grade: "관리자" }, { full: "신정직원", short: "직원", hasPw: false }], rows: [],
       shifts: [[2, "g1", d(3), "김성휘", "09:00", "16:00", ""], [3, "g2", d(1), "신정직원", "16:00", "22:00", ""]] }
   };
+  // ?share=1: 지분 (the server sends it to the two partners only, in getInit and getShare)
+  var SHARE = Q.get("share") ? { from: "박하나", to: "최두리", at: d(100), base: { from: 40000000, to: 200000000 },
+    list: [{ id: "aaaaaaaa1", date: d(70), amt: 12500000, memo: "첫 이체", by: "박하나", at: d(70) + " 10:12", ed: "" }, { id: "aaaaaaaa2", date: d(40), amt: 2000000, memo: "", by: "최두리", at: d(39) + " 09:00", ed: d(38) + " 18:20" },
+      { id: "aaaaaaaa3", date: d(9), amt: 2000000, memo: "", by: "박하나", at: d(9) + " 21:40", ed: "" }] } : null;
+  if (SHARE) DB["gs-sinjeong"].members.push({ full: "박하나", short: "하나", hasPw: false }, { full: "최두리", short: "두리", hasPw: false });
+  function shareOf(st, me) {
+    if (!SHARE || st !== "gs-sinjeong" || (me !== SHARE.from && me !== SHARE.to)) return null;
+    if (Q.get("share") === "pw" && me === SHARE.to) return { pw: true };
+    SHARE.list.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    return Object.assign({ me: me, paid: SHARE.list.reduce(function (n, x) { return n + x.amt; }, 0) }, SHARE);
+  }
   if (Q.get("edge")) {   // ?edge=1: one night over last month's end entered as two rows (박두왕, 두왕점) and as one row (김성휘, 둘리점)
     var lastDay = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7) - 1, 0)).toISOString().slice(0, 10);
     DB["31949"].shifts.push([7, "e1", lastDay, "박두왕", "22:00", "00:00", ""], [8, "e2", mon + "-01", "박두왕", "00:00", "08:00", ""]);
@@ -115,7 +128,16 @@ stub = r'''
   var HN_SEQ = 3;
   HOBY[d(1) + "|01|2640"] = "전병훈";
   var F = {
-    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined }, month: month(st, mon, me) }; },
+    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined, share: shareOf(st, me) || undefined }, month: month(st, mon, me) }; },
+    getShare: function (st, me) { return shareOf(st, me); },
+    setShare: function (st, me, tok, x) {
+      if (Q.get("sharefail")) throw new Error("다른 분이 먼저 고쳤어요 (stub)");
+      var i = SHARE.list.findIndex(function (e) { return e.id === x.id; }), at = new Date(Date.now() + 540 * 60000).toISOString().slice(0, 16).replace("T", " ");
+      if (x.del) SHARE.list.splice(i, 1);
+      else if (i < 0) SHARE.list.push({ id: x.id, date: x.date, amt: x.amt, memo: x.memo, by: me, at: at, ed: "" });
+      else Object.assign(SHARE.list[i], { date: x.date, amt: x.amt, memo: x.memo, ed: at });
+      return shareOf(st, me);
+    },
     getAccounts: function () { if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요."); return { owner: "owner@gmail.com", own: OWN, list: ACC, auto: AUTO }; },
     setAccess: function (st, e, s) {
       if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)");

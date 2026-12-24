@@ -1273,4 +1273,73 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
     doc.getSheetByName('신정중앙점 폐기목록').getLastRow() === 1, [rows.rows, tagErr]);
 }
 
+// ----- Z. 지분: a tab for the two partners only (property SHARE of the store; made-up names and amounts here) -----
+{
+  const accOff = props.ACCESS_OFF; delete props.ACCESS_OFF;
+  const G = 'gs-sinjeong', A = '박하나', B = '최두리', at = day(20);
+  exec("GRADES = { '" + B + "': '관리자', '다른관리자': '관리자' }");
+  const own = exec("accDev_('o@x')"), stf = exec("accDev_('staff@gmail.com')"), SHN = '신정중앙점 지분 이체';
+  const call = (fn, args, dev, store) => post({ fn, args, store: store || G, dev });
+  [A, B, '다른관리자', '구직원'].forEach(x => call('addMember', [x], own));
+  const setPw = (nm, old, pw) => call('setPassword', [nm, old, pw], stf).r.token;
+  const tA = setPw(A, '', 'a-1234'), tC = setPw('다른관리자', call('login', ['다른관리자', '0000'], stf).r.token, 'c-1234');
+  const t0 = call('login', [B, '0000'], stf).r.token;
+  ok('Z no SHARE property: no 지분 for anyone, the owner included', !('share' in call('getInit', [A, tA], own).r) && call('getShare', [A, tA], stf).r === null && !call('setShare', [A, tA, { id: 'aaaaaaaa1', add: true, date: at, amt: 1 }], stf).ok);
+  props['SHARE_' + G] = JSON.stringify({ from: A, to: B, at, base: { from: 3000, to: 10000 } });
+  let g = call('getInit', [A, tA], stf);
+  ok('Z the payer: getInit brings the 지분', g.ok && g.r.share && g.r.share.me === A && g.r.share.from === A && g.r.share.to === B && g.r.share.at === at && g.r.share.base.from === 3000 && g.r.share.base.to === 10000 && g.r.share.paid === 0 && !g.r.share.list.length, g);
+  ok('Z another 관리자, a 직원 and no name: nothing about it (getInit, getBoot, getShare)', [['다른관리자', tC], ['구직원', ''], ['', '']].every(a => {
+    const i = call('getInit', a, stf), b = call('getBoot', a, stf), s = call('getShare', a, stf);
+    return i.ok && !('share' in i.r) && b.ok && !/지분|"share"/.test(JSON.stringify(b.r)) && s.ok && s.r === null;
+  }));
+  ok('Z they cannot write either', [['다른관리자', tC], ['구직원', ''], ['', '']].every(a => /두 분만/.test(call('setShare', a.concat([{ id: 'aaaaaaaa1', add: true, date: at, amt: 1 }]), stf).err)));
+  ok("Z a partner's name without its password: refused, and getInit still answers without it", !call('getShare', [A, 'old'], stf).ok && !call('setShare', [A, '', { id: 'aaaaaaaa1', add: true, date: at, amt: 1 }], stf).ok &&
+    (g = call('getInit', [A, 'old'], stf)).ok && !g.r.meOk && !('share' in g.r));
+  g = call('getShare', [B, t0], stf);
+  ok('Z the receiver still on the default password: told to set one, no amounts, no writing', g.ok && JSON.stringify(g.r) === '{"pw":true}' && /비밀번호를 만들어/.test(call('setShare', [B, t0, { id: 'aaaaaaaa1', add: true, date: at, amt: 1 }], stf).err), g);
+  const tB = setPw(B, t0, 'b-1234');
+  ok('Z ... and sees it after that', call('getShare', [B, tB], stf).r.me === B);
+  ok('Z a device without access gets nothing', !call('getShare', [A, tA], 'nope').ok);
+  ok("Z a partner's name that is not on this store's list: the page still opens", (g = call('getInit', ['없는사람', ''], stf)).ok && (props['SHARE_' + G] = props['SHARE_' + G].replace(A, '없는사람')) && (g = call('getInit', ['없는사람', ''], stf)).ok && !('share' in g.r) &&
+    !!(props['SHARE_' + G] = props['SHARE_' + G].replace('없는사람', A)), g);
+  ok('Z the other stores have no 지분 tab', ['25377', '31949'].every(s => { const i = call('getInit', [A, tA], own, s); return i.ok && !('share' in i.r); }));
+
+  const add = (nm, tk, id, date, amt, memo, dev) => call('setShare', [nm, tk, { id, add: true, date, amt, memo: memo || '' }], dev || stf);
+  ok('Z no sheet before the first entry', !doc.getSheetByName(SHN));
+  g = add(A, tA, 'aaaaaaaa1', day(3), '2,000', '첫 달');
+  ok('Z a transfer: paid, one row in the 지분 이체 sheet of this store', g.ok && g.r.paid === 2000 && g.r.list.length === 1 && g.r.list[0].date === day(3) && g.r.list[0].amt === 2000 && g.r.list[0].memo === '첫 달' && g.r.list[0].by === A && !g.r.list[0].ed &&
+    doc.getSheetByName(SHN).data.length === 2 && doc.getSheetByName(SHN).data[1][6] === '추가', g);
+  g = add(A, tA, 'aaaaaaaa1', day(3), 2000, '첫 달');
+  ok('Z the same save sent again: still one transfer, nothing written', g.ok && g.r.paid === 2000 && g.r.list.length === 1 && doc.getSheetByName(SHN).data.length === 2, g);
+  g = add(B, tB, 'bbbbbbbb1', day(10), 1000);
+  ok('Z the receiver writes one too; the list is by transfer date', g.ok && g.r.paid === 3000 && g.r.list.map(x => x.id).join() === 'bbbbbbbb1,aaaaaaaa1' && g.r.list[0].by === B, g);
+  const rows0 = () => doc.getSheetByName(SHN).data.length;
+  let n0 = rows0();
+  ok('Z refused: no date, a day that does not exist, tomorrow, before the start', ['', '2026-02-30', day(-1), day(21), 'x'].every((d, i) => !add(A, tA, 'cccccccc' + i, d, 10).ok));
+  ok('Z refused: 0, minus, part of a won, words, nothing, too much', ['0', -5, 1.5, 'abc', '', null, 7001, 'Infinity'].every((v, i) => !add(A, tA, 'dddddddd' + i, day(1), v).ok) && /7,000원보다 많아요/.test(add(A, tA, 'dddddddd9', day(1), 7001).err));
+  ok('Z refused: a bad id, changing one that is not there', !add(A, tA, 'x', day(1), 10).ok && !add(A, tA, '__proto__', day(1), 10).ok && !call('setShare', [A, tA, { id: 'eeeeeeee1', date: day(1), amt: 10 }], stf).ok && !call('setShare', [A, tA, { id: 'eeeeeeee1', del: true }], stf).ok);
+  ok("Z one partner cannot change or delete the other's entry", /님만 고칠 수/.test(call('setShare', [B, tB, { id: 'aaaaaaaa1', date: day(3), amt: 1 }], stf).err) && !call('setShare', [B, tB, { id: 'aaaaaaaa1', del: true }], stf).ok && rows0() === n0);
+  g = call('setShare', [A, tA, { id: 'aaaaaaaa1', date: day(2), amt: 2500, memo: '=SUM(A1)' }], stf);
+  ok('Z the writer changes it: new values, marked as changed, the first row stays in the sheet', g.ok && g.r.paid === 3500 && g.r.list[1].amt === 2500 && g.r.list[1].date === day(2) && g.r.list[1].memo === 'SUM(A1)' && !!g.r.list[1].ed && rows0() === n0 + 1 &&
+    doc.getSheetByName(SHN).data[1][2] === '2000', g);
+  g = call('setShare', [B, tB, { id: 'bbbbbbbb1', del: true }], stf);
+  ok('Z the writer deletes: gone from the list and the sum, kept in the sheet; a second delete does nothing', g.ok && g.r.paid === 2500 && g.r.list.length === 1 && rows0() === n0 + 2 && call('setShare', [B, tB, { id: 'bbbbbbbb1', del: true }], stf).ok && rows0() === n0 + 2, g);
+  ok('Z a deleted one does not come back', !add(B, tB, 'bbbbbbbb1', day(5), 1000).ok);
+  // the owner's Google account: always the payer, whichever name the phone has picked
+  g = add('구직원', '', 'ffffffff1', day(1), 7500, '', own);
+  ok("Z the owner's account writes as the payer; what is left can be paid to the last won", g.ok && g.r.me === A && g.r.paid === 10000 && g.r.list[1].by === A, g);
+  ok('Z paid off: nothing more fits', /남은 금액 0원/.test(add(A, tA, 'ffffffff2', day(1), 1).err));
+  props.OWNER_VIEW = 'name';
+  ok("Z 이름 기준으로 보기: the owner's phone has the tab only under one of the two names", !('share' in call('getInit', ['구직원', ''], own).r) && !!call('getInit', [A, ''], own).r.share);
+  delete props.OWNER_VIEW;
+  const before = props['SHARE_' + G];
+  ok('Z a broken SHARE property: no tab, no error', ['{', '{}', '[]', JSON.stringify({ from: A, to: A, at, base: { from: 1, to: 1 } }), JSON.stringify({ from: A, to: B, at: '2026-13-01', base: { from: 1, to: 1 } }), JSON.stringify({ from: A, to: B, at })]
+    .every(v => { props['SHARE_' + G] = v; const i = call('getInit', [A, tA], stf); return i.ok && !('share' in i.r); }));
+  props['SHARE_' + G] = before;
+  ok('Z getShare is a read (answered while frozen), setShare is not', exec("VM_READ_FNS_.indexOf('getShare') >= 0 && VM_READ_FNS_.indexOf('setShare') < 0"));
+  delete props['SHARE_' + G];
+  exec('GRADES = {}');
+  if (accOff !== undefined) props.ACCESS_OFF = accOff;
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

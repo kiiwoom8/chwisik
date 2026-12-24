@@ -112,7 +112,8 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.02em; flex
 /* 근무 일지만 쓰는 점포 (전산 없음; logOnly() → body.logonly): 출근 · 월별 합계만. 머리글의 취식 / 폐기, 전산이 있어야 하는 탭, 전체 / 취소는 숨김.
    더보기는 관리 항목이 있는 사장님 (body.isadmin) 에게만 */
 body.logonly .mine, body.logonly #priceRow, body.logonly #pickPos, body.logonly #accSep, body.logonly .mi[data-view],
-body.logonly .tab:not([data-view="shift"]):not([data-view="sum"]):not(.more), body.logonly:not(.isadmin) #moreBtn { display: none !important; }
+body.logonly .tab:not([data-view="shift"]):not([data-view="sum"]):not([data-view="share"]):not(.more), body.logonly:not(.isadmin) #moreBtn { display: none !important; }
+body.logonly .titlebar { flex-wrap: wrap; } body.logonly h1 { flex-basis: 7em; }   /* big phone text: the month goes under the name instead of squeezing it to one letter a line */
 body.logonly .storebtn span { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; }   /* "GS25 울산신정중앙점" is wider than 360 px leaves it: two lines, not "…" */
 /* [더보기] tab + its menu (전체 / 취소). The tab shows the picked view's name and count while one of them is open. */
 .tabwrap { position: relative; }
@@ -506,12 +507,24 @@ button.srow:focus-visible { outline-offset: -2px; }
 .srow .dur { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .srow .live { color: var(--accent); font-weight: 700; }
 .srow .stale { color: var(--void); }
-.srow .edit { color: var(--accent); }
+.srow .edit { color: var(--accent); white-space: nowrap; }
 .track { grid-column: 1 / -1; position: relative; height: 4px; background: var(--band); border-radius: 2px; overflow: hidden; margin-top: 6px; }
 .track i { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 2px; opacity: .75; }
 .track i.ov2 { background: var(--ov2); opacity: 1; border-radius: 0; }
 .track i.ov3 { background: var(--ov3); opacity: 1; border-radius: 0; }
 .track i.gap { background: var(--void); }
+/* 지분 (두 분만): 지금 지분, 막대, 보낸 / 남은 금액 */
+.shtwo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.shtwo .b { text-align: right; }
+.shtwo span, .shtwo small { display: block; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.shtwo b { display: block; font-size: 24px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.3; }
+.shtwo .a b { color: var(--accent); }
+.shbar { height: 10px; border-radius: 5px; background: var(--rule); overflow: hidden; }
+.shbar i { display: block; height: 100%; background: var(--accent); }
+.shtot { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+.shtot .tl { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.shtot b { color: var(--ink); font-weight: 600; }
+.shdone { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 /* 아무도 기록하지 않은 시간: a row of its own among the shifts, red where a shift is green */
 .srow.gap { background: var(--void-soft); }
 .srow.gap .who, .srow.gap .tm { color: var(--void); }
@@ -594,6 +607,8 @@ body.gated { overflow: hidden; }
     <button class="tab" role="tab" data-view="void" aria-selected="false">폐기<span class="num" id="c-void"></span></button>
     <button class="tab" role="tab" data-view="jeo" aria-selected="false">저회전<span class="num" id="c-jeo"></span></button>
     <button class="tab" role="tab" data-view="sum" aria-selected="false">월별<span class="num">합계</span></button>
+    <!-- 지분: 서버가 init.share를 보낸 폰에만 (두 분만) -->
+    <button class="tab" role="tab" data-view="share" id="shTab" aria-selected="false" hidden>지분<span class="num" id="c-share"></span></button>
     <button class="tab more" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-selected="false"><span id="moreLbl">더보기</span><span class="num"><span id="c-more"></span><i class="chev" aria-hidden="true"></i></span><i class="dot" id="moreDot" hidden aria-hidden="true"></i></button>
   </div>
   <!-- 전체 / 취소: 자주 안 쓰는 목록이라 [더보기] 안에 -->
@@ -617,6 +632,7 @@ body.gated { overflow: hidden; }
   <div id="list"></div>
   <div id="shifts" hidden></div>
   <div class="sum" id="sum" hidden></div>
+  <div id="share" hidden></div>
   <div class="empty" id="emptyMsg" hidden></div>
   <div class="loading" id="loading" aria-busy="true">
     <div class="lt" aria-live="polite"><i></i><span id="loadText">불러오는 중…</span></div>
@@ -676,6 +692,18 @@ body.gated { overflow: hidden; }
     </div>
     <p class="note" id="hnNote">비워 두면 영수증 과부족 그대로예요. 영수증은 바뀌지 않고, 정정한 금액이 영수증 옆에 보여요.</p>
     <div class="btnrow"><button type="button" class="ghost danger" id="hnDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="hnCancel">취소</button><button type="submit" class="primary" id="hnSave">저장</button></div>
+  </form>
+</div>
+
+<div class="sheet" id="shareEd" hidden>
+  <form class="card" id="shForm" role="dialog" aria-modal="true" aria-labelledby="shTitle" novalidate>
+    <h2 id="shTitle">이체 기록 추가</h2>
+    <p id="shWhat"></p>
+    <label class="fld">이체한 날짜<input type="date" id="shDate" required></label>
+    <label class="fld">보낸 금액 (원)<input type="text" id="shAmt" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="예: 2,000,000" aria-describedby="shHint"></label>
+    <p class="hint" id="shHint" aria-live="polite"></p>
+    <label class="fld">메모 (선택)<input type="text" id="shMemo" maxlength="60" autocomplete="off"></label>
+    <div class="btnrow"><button type="button" class="ghost danger" id="shDel">삭제</button><span class="sp"></span><button type="button" class="ghost" id="shCancel">취소</button><button type="submit" class="primary" id="shSave">저장</button></div>
   </form>
 </div>
 
@@ -777,7 +805,7 @@ body.gated { overflow: hidden; }
      "chwisik.me.<id>"; the first store (LEGACY_STORE) keeps the old keys without a store part ("chwisik.me"),
      so phones from before stores existed carry on as that store. "" = no store chosen on this phone yet. */
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
-  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
+  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, share: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
   var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_NEW = {}, HO_AGAIN = "", HO_WN = 0, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
   var HO_POLL_MS = 60000, HO_SHOW_MS = 5 * 60000;   // this month's 인수인계 list is asked again (quietly) after each refreshLive answer once it is this old; an answer older than HO_SHOW_MS is never drawn while a new one is on its way
@@ -1004,7 +1032,7 @@ body.gated { overflow: hidden; }
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(st, fn, args, dev);
     });
     p = p.then(null, function (e) { if (isAccessErr(e)) gate(); throw e; });
-    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote)$/.test(fn);
+    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote|setShare)$/.test(fn);
     if (write) writesInFlight++;
     // Page code is shared by all stores. Other replies for a store we left are dropped.
     return new Promise(function (resolve, reject) {
@@ -1166,7 +1194,7 @@ body.gated { overflow: hidden; }
   function curWho() { return S.view !== "todo" && S.view !== "cancel" && S.who && whoNames().indexOf(S.who) >= 0 ? S.who : ""; }
   function renderWho() {
     var bar = $("whoBar"); bar.textContent = "";
-    var names = S.view === "todo" || S.view === "cancel" || S.view === "handover" ? [] : whoNames();
+    var names = S.view === "todo" || S.view === "cancel" || S.view === "handover" || S.view === "share" ? [] : whoNames();
     bar.hidden = !names.length;
     if (!names.length) return;
     var cur = curWho();
@@ -1205,8 +1233,9 @@ body.gated { overflow: hidden; }
     $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
     // 근무 일지만 쓰는 점포 (전산 없음): 출근 · 월별 합계만. 다른 탭은 CSS (body.logonly) 가 숨기고, 거기 있었으면 바로 출근으로 (불러오기 전에도)
-    var log = logOnly();
-    if (log && S.view !== "sum") S.view = "shift";
+    var log = logOnly(), sh = S.share;
+    $("shTab").hidden = !sh;   // 지분: only when the server sent it (the two partners)
+    if (S.view === "share" ? !sh : log && S.view !== "sum") S.view = "shift";
     document.body.classList.toggle("logonly", log);
     if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_NEW = {}; HO_WHO = hoWho(); }
     if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) {
@@ -1222,8 +1251,9 @@ body.gated { overflow: hidden; }
     $("moreLbl").textContent = S.view === "all" ? "전체" : S.view === "cancel" ? "취소" : "더보기";
     $("mLabel").textContent = S.month ? S.month.replace("-", "년 ") + "월" : "–";
     var mr = monthRange();
-    $("mPrev").disabled = !S.month || S.month <= mr[0];
-    $("mNext").disabled = !S.month || S.month >= mr[1];
+    var isShare = S.view === "share";   // 지분 is not by month
+    $("mPrev").disabled = isShare || !S.month || S.month <= mr[0];
+    $("mNext").disabled = isShare || !S.month || S.month >= mr[1];
     var mm = memberOf(S.me);
     $("meName").textContent = mm ? mm.full + (isLead(mm) ? " · " + mm.grade : "") : "선택 안 됨";
 
@@ -1244,6 +1274,7 @@ body.gated { overflow: hidden; }
     $("c-handover").textContent = hoNow && hoNow.list ? fmt(hoNow.todo || 0) : "영수증";   // 아무도 '내가 했어요'를 안 누른 영수증 수 (읽기 전에는 '영수증')
     $("c-handover").classList.toggle("hot", !!(hoNow && hoNow.todo));
     $("c-more").textContent = inMore ? $("c-" + S.view).textContent : "";
+    $("c-share").textContent = !sh ? "" : sh.pw ? "잠김" : (sh.me === sh.to ? shNow(sh).pt : shNow(sh).pf) + "%";   // my own share
     $("c-shift").textContent = nWork ? nWork + "명" : "일지";
     var mp = eatM();   // 취식 금액 기준: 매가면 취식 금액은 모두 매가 (머리글, 취식 탭, 월별 합계). 폐기 · 원가는 그대로 원가
     $("myEat").textContent = fmt(myEat.n) + "개 · " + fmt(mp ? myEat.m : myEat.w) + "원";
@@ -1263,15 +1294,16 @@ body.gated { overflow: hidden; }
     $("mePw").hidden = !mm;
 
     var isSum = S.view === "sum", isShift = S.view === "shift", isHo = S.view === "handover";
-    $("list").hidden = isSum || isShift; $("sum").hidden = !isSum; $("shifts").hidden = !isShift; $("q").hidden = isSum || isShift || isHo;
-    if (isSum) { renderSum(); $("emptyMsg").hidden = true; }
+    $("list").hidden = isSum || isShift || isShare; $("sum").hidden = !isSum; $("shifts").hidden = !isShift; $("share").hidden = !isShare; $("q").hidden = isSum || isShift || isHo || isShare;
+    if (isShare) { renderShare(); $("emptyMsg").hidden = true; }
+    else if (isSum) { renderSum(); $("emptyMsg").hidden = true; }
     else if (isShift) renderShifts();
     else if (isHo) renderHandover();
     else if (S.view === "cancel") renderCancels();
     else renderList();
     $("pin").hidden = !pinned || (bar.hidden && !$("pinTot").firstChild);
     // 이 달 데이터가 아직 안 왔으면 '기록이 없어요' 대신 불러오는 화면 (실패하면 위 안내 문구만)
-    var wait = !S.ready;
+    var wait = !S.ready && !isShare;
     $("loading").hidden = !wait || S.failed;
     $("fail").hidden = !(wait && S.failed);
     if (wait && !S.failed) skeleton();
@@ -2509,6 +2541,141 @@ body.gated { overflow: hidden; }
   // leaving (closing the tab, the app's back button) while a save is on its way asks first
   window.addEventListener("beforeunload", function (e) { if (S.busy > 0) { e.preventDefault(); e.returnValue = ""; } });
 
+  /* ---------- 지분 ----------
+     A tab for the two partners only (owner, 2026-12-24): each one's share now, and the transfers from the payer to the
+     receiver until the receiver's share is paid off. The server sends it (init.share, getShare) only to those two, so
+     nobody else's phone knows of it. S.share is never kept on the phone (no localStorage). null = no tab,
+     { pw: true } = the name still has the password everyone starts with: no amounts until it is changed. */
+  var SH_SEQ = 0;   // newest getShare / setShare / boot answer wins; an older one is dropped
+  function shLoad() {
+    var seq = ++SH_SEQ;
+    run("getShare", S.me, tok()).then(function (res) {
+      if (seq !== SH_SEQ) return;
+      S.share = res || null; render();
+    }, function (e) {
+      if (seq === SH_SEQ && isAuthErr(e)) { S.share = null; render(); }   // otherwise (no connection) what is on screen stays
+    });
+  }
+  /** 21500000 → "2,150만원", 230000000 → "2억 3,000만원" */
+  function wonK(n) {
+    var e = Math.floor(n / 1e8), m = Math.floor(n % 1e8 / 1e4), w = n % 1e4;
+    return [e ? fmt(e) + "억" : "", m ? fmt(m) + "만" : "", w || !n ? fmt(w) : ""].filter(Boolean).join(" ") + "원";
+  }
+  function dateFull(d) { return d.replace(/-/g, ".") + " (" + DOW[dowOf(d)] + ")"; }
+  /** Shares now: { from, to } in won, pf / pt = their % of the whole (together 100.0), paid %, left. */
+  function shNow(h) {
+    var from = h.base.from + h.paid, to = h.base.to - h.paid, pf = Math.round(from / (from + to) * 1000) / 10;
+    if (to > 0) pf = Math.min(pf, 99.9);
+    return { from: from, to: to, pf: pf.toFixed(1), pt: (100 - pf).toFixed(1), pct: to > 0 ? Math.min(99.9, Math.round(h.paid / h.base.to * 1000) / 10) : 100 };
+  }
+  function renderShare() {
+    var box = $("share"), h = S.share, card = mk("div", "mycard"); box.textContent = "";
+    if (h.pw) {
+      var st = mk("div", "mystate"); st.appendChild(mk("b", "", "내 비밀번호를 먼저 만들어 주세요"));
+      st.appendChild(document.createTextNode("처음 비밀번호는 다른 사람도 알 수 있어요. 나만 아는 비밀번호로 바꾸면 지분과 이체 기록이 보여요."));
+      var pb = mk("button", "clock", "비밀번호 바꾸기"); pb.type = "button";
+      pb.addEventListener("click", function () { openPw("set", S.me); });
+      card.appendChild(st); card.appendChild(pb); box.appendChild(card);
+      return;
+    }
+    var n = shNow(h), two = mk("div", "shtwo");
+    [[h.from, n.from, n.pf, "a"], [h.to, n.to, n.pt, "b"]].forEach(function (x) {
+      var d = mk("div", x[3]);
+      d.appendChild(mk("span", "", x[0])); d.appendChild(mk("b", "num", x[2] + "%")); d.appendChild(mk("small", "num", fmt(x[1]) + "원"));
+      two.appendChild(d);
+    });
+    var bar = mk("div", "shbar"), fill = mk("i"); fill.style.width = n.pf + "%"; bar.appendChild(fill);
+    bar.setAttribute("role", "img"); bar.setAttribute("aria-label", h.from + " " + n.pf + "%, " + h.to + " " + n.pt + "%");
+    var tot = mk("div", "shtot");
+    [["보낸 금액 (" + n.pct + "%)", h.paid], ["남은 금액", n.to]].forEach(function (x) {
+      var l = mk("div", "tl"); l.appendChild(mk("span", "", x[0])); l.appendChild(mk("b", "num", fmt(x[1]) + "원")); tot.appendChild(l);
+    });
+    card.appendChild(two); card.appendChild(bar); card.appendChild(tot);
+    if (n.to > 0) {
+      var add = mk("button", "clock", "이체 기록 추가"); add.type = "button";
+      add.addEventListener("click", function () { openShare(null); });
+      card.appendChild(add);
+    } else card.appendChild(mk("div", "shdone", "모두 보냈어요. " + h.from + " 님 지분이 100%예요."));
+    box.appendChild(card);
+
+    var day = mk("div", "day"), head = mk("div", "day-head"), rows = mk("div", "rows"), left = h.base.to;
+    head.appendChild(mk("b", "", "이체 내역")); head.appendChild(mk("span", "num", h.list.length ? h.list.length + "건" : "아직 없어요"));
+    function line(tag, who, tm, sub, dur, ed) {
+      var r = mk(tag, "srow"), s = mk("div", "sub", sub);
+      if (tag === "button") r.type = "button";
+      if (ed) { s.appendChild(document.createTextNode(" · ")); s.appendChild(mk("span", "edit", "고치기")); }
+      r.appendChild(mk("div", "who", who)); r.appendChild(mk("div", "tm num", tm)); r.appendChild(s); r.appendChild(mk("div", "dur num", dur));
+      return r;
+    }
+    h.list.map(function (x) { left -= x.amt; return [x, left]; }).reverse().forEach(function (p) {   // newest first, each with what was left after it
+      var x = p[0], mine = x.by === h.me;
+      var r = line(mine ? "button" : "div", h.from + " → " + h.to, fmt(x.amt) + "원",
+        [dateFull(x.date), x.memo, x.by !== h.from ? x.by + " 님이 적음" : "", x.ed ? "고침 " + noteAt(x.ed) : ""].filter(Boolean).join(" · "), "남은 금액 " + fmt(p[1]) + "원", mine);
+      if (mine) r.addEventListener("click", function () { openShare(x); });
+      rows.appendChild(r);
+    });
+    rows.appendChild(line("div", "시작 지분", h.from + " " + fmt(h.base.from) + "원", dateFull(h.at), h.to + " " + fmt(h.base.to) + "원"));
+    day.appendChild(head); day.appendChild(rows); box.appendChild(day);
+  }
+  var SHE = null;   // the open 이체 form: { id, x (null = new), max: what it can be at most }
+  function shAmt() { return Number($("shAmt").value.replace(/\D/g, "")) || 0; }
+  function shHint() {
+    var a = shAmt(), over = a > SHE.max, el = $("shHint");
+    el.className = "hint" + (over ? " bad" : "");
+    el.textContent = over ? "남은 금액 " + fmt(SHE.max) + "원보다 많아요." : a ? wonK(a) + " · 적으면 남는 금액 " + fmt(SHE.max - a) + "원" : "남은 금액 " + fmt(SHE.max) + "원";
+  }
+  function openShare(x) {
+    var h = S.share, today = todayStr(), m = memberOf(S.me);
+    if (needPw(m)) { openPw("login", m.full); return; }
+    // the page makes the id: the same form sent twice (an answer lost on the way) is still one transfer
+    SHE = { id: x ? x.id : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + "0000").slice(0, 16), x: x, max: h.base.to - h.paid + (x ? x.amt : 0) };
+    $("shTitle").textContent = x ? "이체 기록 고치기" : "이체 기록 추가";
+    $("shWhat").textContent = h.from + " → " + h.to;
+    $("shDate").min = h.at; $("shDate").max = today; $("shDate").value = x ? x.date : today;
+    $("shAmt").value = x ? fmt(x.amt) : ""; $("shMemo").value = x ? x.memo : "";
+    $("shDel").hidden = !x; $("shSave").disabled = $("shDel").disabled = false;
+    shHint();
+    $("shareEd").hidden = false;
+    if (!x) setTimeout(function () { $("shAmt").focus(); }, 50);
+  }
+  function closeShare() { $("shareEd").hidden = true; SHE = null; }
+  /** Money: shown only once the server has it; a refusal leaves the form open with what was typed. */
+  function shSend(x, done) {
+    var f = SHE, me = S.me; x.id = f.id;
+    $("shSave").disabled = $("shDel").disabled = true;
+    SH_SEQ++; busy(1);
+    run("setShare", me, tok(me), x).then(function (res) {
+      busy(-1); SH_SEQ++;
+      if (SHE === f) closeShare();
+      if (me === S.me) S.share = res || null; else shLoad();
+      snack(done); render();
+    }, function (e) {
+      busy(-1);
+      if (SHE === f) $("shSave").disabled = $("shDel").disabled = false;
+      shLoad();   // the other partner may have written meanwhile
+      if (isAuthErr(e)) { closeShare(); openPw("login", me); snack(errMsg(e)); return; }
+      snack("저장하지 못했어요: " + errMsg(e));
+    });
+  }
+  $("shAmt").addEventListener("input", function () { var d = this.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11); this.value = d ? fmt(+d) : ""; if (SHE) shHint(); });
+  $("shForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!SHE || $("shSave").disabled) return;
+    var d = $("shDate").value, a = shAmt();
+    if (!d) { snack("이체한 날짜를 골라 주세요."); return; }
+    if (d > todayStr()) { snack("아직 오지 않은 날짜예요. 이체한 뒤에 적어 주세요."); return; }
+    if (!a) { snack("보낸 금액을 적어 주세요."); $("shAmt").focus(); return; }
+    if (a > SHE.max) { $("shAmt").focus(); return; }   // the hint says why
+    shSend({ add: !SHE.x, date: d, amt: a, memo: $("shMemo").value }, SHE.x ? "이체 기록을 고쳤어요" : "이체 " + fmt(a) + "원을 적었어요");
+  });
+  $("shDel").addEventListener("click", function () {
+    if (!SHE || !SHE.x) return;
+    var f = SHE;
+    confirmBox("이체 기록 지우기", dateFull(f.x.date) + " " + fmt(f.x.amt) + "원 기록을 지울까요?\n남은 금액이 다시 늘어나요.", "지우기", true, function () { if (SHE === f) shSend({ del: true }, "이체 기록을 지웠어요"); });
+  });
+  $("shCancel").addEventListener("click", closeShare);
+  $("shareEd").addEventListener("click", function (e) { if (e.target === this) closeShare(); });
+
   /* ---------- confirm ---------- */
   var cfFn = null;
   function confirmBox(title, text, yes, danger, fn) {
@@ -2602,7 +2769,7 @@ body.gated { overflow: hidden; }
     run("setOwnerView", next).then(function () {
       if (seq !== viewSeq) return;
       item.classList.remove("pending");
-      MONTHS = {}; load(true);
+      MONTHS = {}; load(true); shLoad();
     }, function (e) {
       if (seq !== viewSeq) return;
       item.classList.remove("pending");
@@ -3201,7 +3368,9 @@ body.gated { overflow: hidden; }
   /* ---------- name picker ---------- */
   function choose(full) {
     var was = S.me;
+    if (was !== full) S.share = null;
     S.me = full; lsSet(K("me"), S.me); $("picker").hidden = true; S.who = ""; render(); installUrl();
+    shLoad();   // the 지분 tab goes by the name (and its password)
     if (was !== full) { MONTHS = {}; load(true); }   // 등급에 따라 보이는 취식이 달라서 (직원 = 자기 취식만) 새로 받음
   }
 
@@ -3244,7 +3413,8 @@ body.gated { overflow: hidden; }
     S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
     S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {}; HO_NEW = {}; HO_AGAIN = "";
-    ["picker", "pwSheet", "shiftEd", "hoNoteEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
+    S.share = null; SH_SEQ++; SHE = null;
+    ["picker", "pwSheet", "shiftEd", "hoNoteEd", "shareEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
     HN = null;
     $("snack").hidden = true;
     status("");
@@ -3294,6 +3464,7 @@ body.gated { overflow: hidden; }
     run("setPassword", name, tok(name), newPw).then(function (res) {
       setTok(name, res.token); S.members = res.members; closePw(); render();
       snack(newPw ? "비밀번호를 저장했어요." : "비밀번호를 없앴어요.");
+      if (S.share) shLoad();
     }, function (e) {
       $("pwOk").disabled = false;
       if (isAuthErr(e)) { openPw("login", name); }
@@ -3346,7 +3517,7 @@ body.gated { overflow: hidden; }
   }
   $("snackUndo").addEventListener("click", function () { var fn = snackUndoFn; snackUndoFn = null; $("snack").hidden = true; if (fn) fn(); });
   var tabsEls = document.querySelectorAll("[data-view]");
-  for (var i = 0; i < tabsEls.length; i++) tabsEls[i].addEventListener("click", function () { closeMore(); S.view = this.getAttribute("data-view"); render(); window.scrollTo(0, 0); });
+  for (var i = 0; i < tabsEls.length; i++) tabsEls[i].addEventListener("click", function () { closeMore(); S.view = this.getAttribute("data-view"); render(); window.scrollTo(0, 0); if (S.view === "share") shLoad(); });
   // [더보기]: 전체 / 취소 메뉴. 밖을 누르거나, 스크롤하거나, Esc면 닫힘
   var moreY = 0;
   function closeMore() { $("moreMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
@@ -3390,6 +3561,7 @@ body.gated { overflow: hidden; }
   function refresh() {
     refreshLive(); checkAppUpdate();
     if (!$("hoTab").hidden) hoLoad(curMonth(), S.view === "handover");   // 인수인계: this month again (from BGF when the tab is open; the server allows it every 30 s)
+    if (S.share) shLoad();
     if (S.month && S.month !== curMonth()) return toThisMonth(true);
     return load(true, true);
   }
@@ -3500,6 +3672,7 @@ body.gated { overflow: hidden; }
     else if (!$("pwSheet").hidden) closePw();
     else if (!$("shiftEd").hidden) closeEditor();
     else if (!$("hoNoteEd").hidden) closeHoNote();
+    else if (!$("shareEd").hidden) closeShare();
     else if (!$("picker").hidden && memberOf(S.me)) $("picker").hidden = true;
   });
   var hiddenAt = 0;
@@ -3509,6 +3682,7 @@ body.gated { overflow: hidden; }
     if (S.month !== curMonth() && hiddenAt && Date.now() - hiddenAt >= AWAY_MS) toThisMonth(false);   // 오래 떠나 있었으면 이번 달로
     else load(false);
     refreshLive();
+    if (S.share) shLoad();
     hoPoll();   // back on a list that is old: read at once (not after refreshNow's BGF wait); over HO_SHOW_MS the tab shows placeholders right away, not the old list until it is replaced
     if (S.view === "handover" && hoSkelOn(curMonth())) render();
   });
@@ -3583,6 +3757,7 @@ body.gated { overflow: hidden; }
       if (init.stores && init.stores.length) { S.stores = init.stores; lsSet(K_STORES, JSON.stringify(init.stores)); }
       S.members = init.members; S.months = init.months; S.month = init.months[0]; S.live = init.live;
       setAdmin(init.admin);
+      SH_SEQ++; S.share = init.share || null;
       S.version = "";
       setOnline(true); status("");
       if (res.month) take(res.month, true);

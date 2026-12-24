@@ -78,7 +78,7 @@ const BG_FNS = new Set(['refreshNow']);
 // Reads: while the script thread waits on BGF they run at once in its second context (script-worker.mjs drainNested), so
 // opening the page does not wait for a BGF read. One that would change something after all (store setup, an old sheet's
 // new columns, gas-env.mjs refuse) is sent back and runs right after the BGF call. Writes (setTag, saveShift, ...) stay one at a time.
-const NEST_FNS = new Set(['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'getHandover']);   // getHandover: the kept list (hoRefresh_ keeps it current); one that needs BGF is refused and runs after
+const NEST_FNS = new Set(['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'getHandover', 'getShare']);   // getHandover: the kept list (hoRefresh_ keeps it current); one that needs BGF is refused and runs after
 const BG_TRIGGERS = new Set(['liveTick', 'nightly']);
 class Script {
   constructor(cfg) {
@@ -93,7 +93,7 @@ class Script {
     this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
       workerData: {
         dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, nestPort: nest.port1, flag,
-        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
+        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', props: this.cfg.props || null, fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
       },
       transferList: [port1, nest.port1],
       resourceLimits: { maxOldGenerationSizeMb: this.cfg.workerHeapMb || 160 }

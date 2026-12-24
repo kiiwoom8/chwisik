@@ -37,6 +37,7 @@ Goal: staff get an app icon on their phone that opens straight to the list, with
 - **Storage**: Sheets is fine up to tens of thousands of rows. If it gets slow, move items to Firestore or Supabase and keep the sheet as a monthly export.
 - ~~**Multi-store**: store code and `SS_*` variables in config, so other stores can use the same app.~~ Done 2026-11-16 (`STORES`, CU 울산두왕점 added; see DEVNOTES → Stores). 두왕점 BGF login confirmed live the same day.
 - **GS25 울산신정중앙점** (owner, 2026-11-16: "its 전산 is different … prepare it for the future dev (for now, not yet)"). ~~Turn the store on for 근무 일지~~ Done 2026-12-24 (출근일지 and 근무 시간 only). Left, when the owner can access the 전산: capture the GS25 전산 login and 폐기 calls with the owner and write the adapter. Steps: DEVNOTES → Stores → *Another chain (GS25)*.
+- ~~**지분 tab** for the two partners: shares now + transfer history~~ Done 2026-12-24. Maybe: count a transfer from the 1st of the next month instead of at once; profit split per month from share × hours.
 - **Owner view across stores**: one screen with every store's 미등록 count and who is working now.
 - ~~Run server code without Apps Script~~ Done 2026-11-16 (`tests/`). Next: run `node tests/server.test.js` in the deploy workflow before `clasp push`.
 - **Health check**: if the nightly import fails 2 nights in a row, send a stronger alert (KakaoTalk / SMS).
