@@ -23,8 +23,9 @@ exec('GRADES = {}');   // 등급 off for the older cases (their names have no pa
 
 // ----- A. a page from before stores existed calls the functions directly -----
 let boot = exec("getBoot('김성휘', '')");
-ok('A legacy getBoot', boot.init.store === '25377' && boot.init.stores.length === 2 && boot.month.rows.length === 1 && boot.init.meOk === true, boot.init);
-ok('A the other store got its sheets (its shifts are read for 근무 시간)', sheets.length === 9 && props.SHEETS_31949 === '1', sheets.map(s => s.name));
+ok('A legacy getBoot', boot.init.store === '25377' && boot.init.stores.length === 3 && boot.month.rows.length === 1 && boot.init.meOk === true, boot.init);
+// 13 = the 5 sheets there were + 4 for 두왕점 + 4 for 신정중앙점
+ok('A the other stores got their sheets (their shifts are read for 근무 시간)', sheets.length === 13 && props.SHEETS_31949 === '1' && props['SHEETS_gs-sinjeong'] === '1', sheets.map(s => s.name));
 ok('A live info', boot.init.live.wait === '' && boot.month.store === '25377');
 
 // ----- B. the new store: sheets appear by themselves -----
@@ -34,8 +35,10 @@ ok('B 두왕 boot empty', boot.init.store === '31949' && boot.init.members.lengt
 ok('B summary formula', /두왕점 폐기목록'!Q2:Q/.test(doc.getSheetByName('두왕점 월별 합계').data[2][0]));
 let threw = ''; try { exec("api('nope', 'getBoot', ['', ''])"); } catch (e) { threw = e.message; }
 ok('B unknown store refused', /없는 점포/.test(threw), threw);
+exec("STORES[2].on = false");   // every store is on now: switch one off for this check
 threw = ''; try { exec("api('gs-sinjeong', 'getBoot', ['', ''])"); } catch (e) { threw = e.message; }
-ok('B off store (GS25) refused', /없는 점포/.test(threw), threw);
+exec("STORES[2].on = true");
+ok('B a switched-off store is refused', /없는 점포/.test(threw), threw);
 threw = ''; try { exec("api('31949', 'setup', [])"); } catch (e) { threw = e.message; }
 ok('B api only runs listed functions', /알 수 없는/.test(threw), threw);
 
@@ -48,7 +51,7 @@ ok('C other store member change keeps our version', exec("api('25377', 'getMonth
 let r = exec("api('31949', 'saveShift', ['', '" + day(1) + "', '김성휘', '09:00', '15:00', '', '" + mon + "', ''])");
 ok('C 두왕 shift saved', r.shifts.length === 1 && doc.getSheetByName('두왕점 출근일지').data.length === 2 && sh.data.length === 1, r.shifts);
 r = exec("api('25377', 'getMonth', ['" + mon + "', '" + v0 + "'])");
-ok('C our version moved with the other store shift', r && r.version !== v0 && r.others.length === 1 && r.others[0].short === '두왕점' && r.others[0].shifts.length === 1 && r.others[0].shifts[0][1] === '김성휘', r && r.others);
+ok('C our version moved with the other store shift', r && r.version !== v0 && r.others.length === 2 && r.others[0].short === '두왕점' && r.others[0].shifts.length === 1 && r.others[0].shifts[0][1] === '김성휘', r && r.others);
 exec("api('25377', 'saveShift', ['', '" + day(1) + "', '김성휘', '22:00', '08:00', '', '" + mon + "', ''])");
 r = exec("api('31949', 'getMonth', ['" + mon + "', ''])");
 ok('C 두왕 sees 둘리 shifts as others', r.others[0].short === '둘리점' && r.others[0].shifts.length === 1 && r.shifts.length === 1, r.others);
@@ -460,6 +463,7 @@ ok('L allowed again: same key works', post({ fn: 'getMonth', args: [mon, ''], st
 out = post({ fn: 'gLogin', args: ['nonce-owner-aaaaaaaaaaaaaaa', tok('owner', 'nonce-owner-aaaaaaaaaaaaaaa')] });
 ok('L owner: ok at once', out.r.s === 'ok' && post({ fn: 'gPoll', args: ['nonce-owner-aaaaaaaaaaaaaaa', ''] }).r.s === 'ok', out);
 // a phone with a key from the 접근 코드 days: its account is allowed by itself (until ACCESS_OLD_UNTIL)
+exec("ACCESS_OLD_UNTIL = '2999-12-31'");   // the real date in Code.gs is over; this case is about the rule before it
 const oldId = 'abcdefghijklmnop', oldDev = oldId + '.' + exec("b64_(Utilities.computeHmacSha256Signature('dev|" + oldId + "', secret_('ACCESS_KEY'))).slice(0, 32)");
 out = post({ fn: 'getMonth', args: [mon, ''], store: '25377', dev: oldDev });
 ok('L old 접근 코드 key alone no longer opens data', out.ok === false && /^\[접근\]/.test(out.err), out);
@@ -885,7 +889,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   // adminInfo
   out = call('adminInfo', [], own);
   const info = out.r || {};
-  ok('W adminInfo: shape', out.ok && info.host === 'apps-script' && info.liveOff === false && info.devPw === false && info.stores.length === 2 && info.stores[0].id === A && info.stores[1].id === B &&
+  ok('W adminInfo: shape', out.ok && info.host === 'apps-script' && info.liveOff === false && info.devPw === false && info.stores.length === 3 && info.stores[0].id === A && info.stores[1].id === B && info.stores[2].id === 'gs-sinjeong' && info.stores[2].wait === 'adapter' &&
     info.stores.every(s => ['name', 'short', 'chain', 'wait', 'system', 'liveOk', 'liveErr', 'closed'].every(k => k in s)) && info.stores[0].wait === '' && info.stores[0].system === 'BGF 점포시스템' &&
     typeof info.stores[0].liveOk === 'number' && Array.isArray(info.backups) && Array.isArray(info.log) && info.log.length <= 15, out.err || info);
   // 전산 password: like the menu, checked at once, never echoed
@@ -1224,6 +1228,49 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('X a missing note id is refused', !note('이직원', 'nope', 'x', '', stf).ok);
   ok('X setHandoverNote is listed for the page, not answered while frozen', exec("Object.prototype.hasOwnProperty.call(apiFns_(), 'setHandoverNote') && VM_READ_FNS_.indexOf('setHandoverNote') < 0"));
   exec("GRADES = {}");
+}
+
+// ----- Y. GS25 울산신정중앙점: on for 근무 일지 only (no 전산): its writes stay in its sheets, nothing asks BGF for it -----
+{
+  props.ACCESS_OFF = '1';
+  exec('GRADES = {}');
+  const G = 'gs-sinjeong', gs = (fn, args) => exec(`api(${JSON.stringify(G)}, ${JSON.stringify(fn)}, ${JSON.stringify(args)})`);
+  const d = day(0), m = d.slice(0, 7);
+  const rest = () => JSON.stringify(sheets.filter(x => !x.name.startsWith('신정중앙점 ')).map(x => [x.name, x.data]));
+  const b = gs('getBoot', ['', '']);
+  ok('Y gs boot: no 전산 (adapter), pos false; the CU stores pos true', b.init.store === G && b.init.live.wait === 'adapter' && b.month.rows.length === 0 &&
+    b.init.stores.map(x => x.id + ':' + x.pos).join(' ') === '25377:true 31949:true gs-sinjeong:false' && !b.init.stores[2].jeo && !b.init.stores[2].ho, b.init);
+  const before = rest();
+  gs('addMember', ['신정직원']);
+  const tok = gs('setPassword', ['신정직원', '', '1234']).token;
+  const saved = gs('saveShift', ['', d, '신정직원', '09:00', '15:00', '', m, tok]);
+  const key = saved.shifts.find(x => x[3] === '신정직원')[1];
+  const edited = gs('saveShift', [key, d, '신정직원', '09:00', '14:00', '메모', m, tok]);
+  ok('Y gs: member, password, shift and its edit are in the 신정중앙점 sheets', doc.getSheetByName('신정중앙점 직원').data.some(x => x[0] === '신정직원' && x[3]) &&
+    edited.shifts.length === 1 && edited.shifts[0][5] === '14:00', edited.shifts);
+  const cu = exec("api('25377', 'getMonth', ['" + m + "', '', true])");
+  const oth = cu.others.find(o => o.id === G);
+  ok('Y gs hours reach a CU store (근무 시간 of every store)', !!oth && oth.short === '신정중앙점' && oth.shifts.length === 1 && oth.shifts[0][1] === '신정직원' && oth.eat.rows.length === 0, oth);
+  gs('deleteShift', [key, '신정직원', m, tok]);
+  ok('Y gs: delete works; the CU sheets are as before every gs write', doc.getSheetByName('신정중앙점 출근일지').getLastRow() === 1 && rest() === before);
+
+  log.fetch.length = 0; props.LIVE_AT = '0'; props['LIVE_AT_31949'] = '0';
+  const live = gs('refreshNow', []);
+  ok('Y gs refreshNow: no BGF call', live.wait === 'adapter' && log.fetch.length === 0 && !exec("importStores_().some(function (s) { return s.id === 'gs-sinjeong'; })"), [live, log.fetch.length]);
+  const ho = gs('getHandover', [m, false, '신정직원', tok]);
+  ok('Y gs 인수인계: adapter, no BGF call', ho.wait === 'adapter' && log.fetch.length === 0, ho);
+  // no CU passwords: whatever still asked BGF would be asking for gs
+  const pws = [props.BGF_PW, props.BGF_PW_31949], mails = log.mail.length;
+  delete props.BGF_PW; delete props.BGF_PW_31949;
+  log.triggers.push('liveTick', 'nightly');
+  let err = '';
+  try { exec("liveTick({ triggerUid: 'id-liveTick' })"); exec("nightly({ triggerUid: 'id-nightly' })"); exec('closeAll_()'); } catch (e) { err = e.message; }
+  ok('Y nightly / liveTick / closeAll_ over an empty gs store: no BGF call, no error, no mail', !err && log.fetch.length === 0 && log.mail.length === mails, [err, log.fetch.length]);
+  [props.BGF_PW, props.BGF_PW_31949] = pws;
+  const rows = gs('getMonth', [m, '', true]);
+  let tagErr = ''; try { gs('setTag', [2, 'none', '폐기', '신정직원', m, '', '신정직원', tok]); } catch (e) { tagErr = e.message; }
+  ok('Y gs 폐기 / 취식 with no items: empty list; tagging a line that is not there is refused, nothing written', rows.rows.length === 0 && rows.cancels.length === 0 && !!tagErr &&
+    doc.getSheetByName('신정중앙점 폐기목록').getLastRow() === 1, [rows.rows, tagErr]);
 }
 
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

@@ -109,6 +109,11 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.02em; flex
 .tab .num.hot { color: var(--ov3); font-weight: 600; }   /* 미등록 / 저회전 left to tag; 인수인계: a month with 과부족 */
 .tab[aria-selected="true"] { color: var(--ink); font-weight: 700; box-shadow: inset 0 -3px 0 var(--accent); }
 .tab:focus-visible { outline-offset: -2px; }
+/* 근무 일지만 쓰는 점포 (전산 없음; logOnly() → body.logonly): 출근 · 월별 합계만. 머리글의 취식 / 폐기, 전산이 있어야 하는 탭, 전체 / 취소는 숨김.
+   더보기는 관리 항목이 있는 사장님 (body.isadmin) 에게만 */
+body.logonly .mine, body.logonly #priceRow, body.logonly #pickPos, body.logonly #accSep, body.logonly .mi[data-view],
+body.logonly .tab:not([data-view="shift"]):not([data-view="sum"]):not(.more), body.logonly:not(.isadmin) #moreBtn { display: none !important; }
+body.logonly .storebtn span { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.25; }   /* "GS25 울산신정중앙점" is wider than 360 px leaves it: two lines, not "…" */
 /* [더보기] tab + its menu (전체 / 취소). The tab shows the picked view's name and count while one of them is open. */
 .tabwrap { position: relative; }
 .tab.more .num { display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 1.2em; }
@@ -677,7 +682,7 @@ body.gated { overflow: hidden; }
 <div class="sheet" id="picker" hidden>
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
     <h2 id="pickTitle">누구세요?</h2>
-    <p>한 번만 고르면 이 폰에 기억돼요. 취식은 전체 이름, 폐기는 이름만 기록됩니다.</p>
+    <p>한 번만 고르면 이 폰에 기억돼요.<span id="pickPos"> 취식은 전체 이름, 폐기는 이름만 기록됩니다.</span></p>
     <div class="names" id="names"></div>
     <p>목록에 없으면 한 번만 추가하세요.</p>
     <div class="addrow"><input id="newName" type="text" maxlength="10" placeholder="전체 이름 (예: 김성휘)" autocomplete="off"><button class="primary" id="addBtn" type="button">추가</button></div>
@@ -816,6 +821,8 @@ body.gated { overflow: hidden; }
   function sid() { return S.store || LEGACY_STORE; }
   function K(k) { return "chwisik." + k + (sid() === LEGACY_STORE ? "" : "." + sid()); }
   function curStore() { for (var i = 0; i < S.stores.length; i++) if (S.stores[i].id === sid()) return S.stores[i]; return null; }
+  /** A 근무 일지 only store (no 전산: stores[].pos false). A store list cached before `pos` existed has no flag = a normal store. */
+  function logOnly() { var cs = curStore(); return !!cs && cs.pos === false; }
   var oldTokens = {}, sessionTokens = Object.create(null);
   function tokenKey(name) { return "chwisik.staffToken." + name; }
   /** Load the remembered name and the old per-store token map for upgrades. */
@@ -1197,6 +1204,10 @@ body.gated { overflow: hidden; }
     var hoOn = (costOn || !!memberOf(S.me)) && (!cs || cs.ho !== false);
     $("hoTab").hidden = !hoOn;
     if (!hoOn && S.view === "handover" && S.ready) S.view = "shift";
+    // 근무 일지만 쓰는 점포 (전산 없음): 출근 · 월별 합계만. 다른 탭은 CSS (body.logonly) 가 숨기고, 거기 있었으면 바로 출근으로 (불러오기 전에도)
+    var log = logOnly();
+    if (log && S.view !== "sum") S.view = "shift";
+    document.body.classList.toggle("logonly", log);
     if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_NEW = {}; HO_WHO = hoWho(); }
     if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) {
       if (!HO[curMonth()]) hoLoad(curMonth(), false, true);   // the tab's count; the tab itself shows placeholders until this answer is in
@@ -2165,8 +2176,8 @@ body.gated { overflow: hidden; }
         { name: "점포", opts: STORE_OPTS, cur: S.eatStore, pick: function (v) { S.eatStore = v; lsSet(K_EATSTORE, v); redo(); } }] });
     }
     SF = null;
-    var eat = eatFiltered();
-    box.appendChild(eat);
+    var eat;
+    if (!logOnly()) { eat = eatFiltered(); box.appendChild(eat); }   // 근무 일지 점포: 근무 시간만
 
     // 근무 시간: 같은 사람(같은 전체 이름)이 여러 점포에서 일할 수 있어서, 시간은 늘 모든 점포의 시간을 사람별로 합침 (owner 2026-12-14: 둘리점 필터든 모든 점포든 같은 숫자).
     // 제목 줄 필터로 [지금 점포] = 이 점포에 이번 달 근무가 있는 사람만 (취식 표처럼; 다른 점포에만 있는 사람은 안 나옴) / [모든 점포] = 모든 사람 (점포가 하나뿐이면 필터 없음)
@@ -2524,6 +2535,7 @@ body.gated { overflow: hidden; }
     S.admin = a || null;
     var on = !!S.admin, w = on ? S.admin.wait || 0 : 0, byName = on && S.admin.view === "name";
     $("accItem").hidden = !on; $("admItem").hidden = !on; $("accSep").hidden = !on; $("viewItem").hidden = !on;
+    document.body.classList.toggle("isadmin", on);   // 근무 일지 점포: 더보기는 관리 항목이 있는 사장님에게만
     $("viewItem").setAttribute("aria-checked", byName ? "true" : "false");
     $("viewSub").textContent = byName ? "고른 이름의 등급대로 보여요" : "끄면 Google 계정 기준 · 모두 보여요";
     $("c-acc").hidden = !w; $("c-acc").textContent = w ? String(w) : "";
@@ -2950,7 +2962,7 @@ body.gated { overflow: hidden; }
     admStores = ADM.stores || [];
     admPaintStores();
     var so = admStores.map(function (st) { return [st.id, st.name]; });
-    admOpt($("admImpStore"), so, ["", "모든 점포"]);
+    admOpt($("admImpStore"), admStores.filter(function (st) { return st.wait !== "adapter"; }).map(function (st) { return [st.id, st.name]; }), ["", "모든 점포"]);
     admOpt($("admCloseStore"), so);
     var cur = curMonth(), ms = (S.months || []).filter(function (m) { return m < cur; });
     admOpt($("admCloseMonth"), ms.map(function (m) { return [m, m.slice(0, 4) + "년 " + +m.slice(5, 7) + "월"]; }));
@@ -3174,6 +3186,7 @@ body.gated { overflow: hidden; }
     if (S.busy > 0) { setSync("ok go", "저장 중…"); return; }
     var l = S.live;
     setSync(S.refreshing ? "ok go" : "ok", S.refreshing ? "정보 가져오는 중…"
+      : logOnly() ? "새로고침"
       : l && l.wait ? "전산 연결 전"
       : l && l.label ? "업데이트 " + l.label + (l.error ? " · 전산 접속 안 됨" : "")
       : "실시간");

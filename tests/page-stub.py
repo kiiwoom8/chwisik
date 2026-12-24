@@ -5,7 +5,7 @@
 
 It puts a fake google.script.run (api(store, fn, args)) with two stores of made-up data in front of the page script.
 Address options: ?delay=ms (server answer time, to see the loading screen), ?fail=N (the first N getBoot calls fail),
-?store=31949 (a link that names the store), ?gs=1 (adds a third store without 저회전 and without 전산),
+?store=31949 (a link that names the store), ?gs=1 (adds GS25 신정중앙점: 근무 일지 only, no 전산 — pos false; 김성휘 also worked there, so 근무 시간 shows three stores),
 ?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
@@ -31,8 +31,8 @@ stub = r'''
 (function () {
   var Q = new URLSearchParams(location.search);
   var DELAY = Number(Q.get("delay") || 600), FAIL = Number(Q.get("fail") || 0);
-  var STORES = [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", jeo: true }, { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", jeo: true }];
-  if (Q.get("gs")) STORES.push({ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", jeo: false, ho: false });
+  var STORES = [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", jeo: true, pos: true }, { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", jeo: true, pos: true }];
+  if (Q.get("gs")) STORES.push({ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", jeo: false, ho: false, pos: false });
   var now = new Date(Date.now() + 540 * 60000).toISOString(), today = now.slice(0, 10), mon = today.slice(0, 7);
   var prevMon = new Date(Date.UTC(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
   function d(n) { return new Date(Date.now() + 540 * 60000 - n * 86400000).toISOString().slice(0, 10); }
@@ -41,7 +41,8 @@ stub = r'''
       rows: [], shifts: [[2, "s1", d(1), "전병훈", "08:00", "13:00", ""], [3, "s2", d(1), "이국환", "13:00", "22:00", ""], [4, "s3", d(1), "김성휘", "22:00", "08:00", ""], [5, "s4", today, "전병훈", "08:00", "", ""]] },
     "31949": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false, grade: "관리자" }, { full: "박두왕", short: "두왕", hasPw: false }],
       rows: [], shifts: [[2, "t1", d(2), "김성휘", "09:00", "15:00", ""], [3, "t2", d(2), "박두왕", "15:00", "23:00", ""], [4, "t3", d(3), "박두왕", "15:00", "23:30", ""], [5, "t4", d(5), "박두왕", "22:00", "00:00", ""], [6, "t5", d(4), "박두왕", "00:00", "08:00", ""]] },
-    "gs-sinjeong": { ver: 1, members: [], rows: [], shifts: [] }
+    "gs-sinjeong": { ver: 1, members: [{ full: "김성휘", short: "성휘", hasPw: false, grade: "관리자" }, { full: "신정직원", short: "직원", hasPw: false }], rows: [],
+      shifts: [[2, "g1", d(3), "김성휘", "09:00", "16:00", ""], [3, "g2", d(1), "신정직원", "16:00", "22:00", ""]] }
   };
   if (Q.get("edge")) {   // ?edge=1: one night over last month's end entered as two rows (박두왕, 두왕점) and as one row (김성휘, 둘리점)
     var lastDay = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7) - 1, 0)).toISOString().slice(0, 10);
@@ -147,7 +148,7 @@ stub = r'''
       if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요.");
       return { host: "vm", liveOff: ADM.liveOff, devPw: ADM.devPw,
         stores: [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", wait: "", system: "BGF 점포시스템", liveOk: Date.now() - 120000, liveErr: "", closed: prevMon },
-                 { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", wait: ADM.pw2 ? "" : "pw", system: "BGF 점포시스템", liveOk: ADM.pw2 ? Date.now() : 0, liveErr: Q.get("liveerr") ? "로그인에 실패했어요" : "", closed: "" }],
+                 { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", wait: ADM.pw2 ? "" : "pw", system: "BGF 점포시스템", liveOk: ADM.pw2 ? Date.now() : 0, liveErr: Q.get("liveerr") ? "로그인에 실패했어요" : "", closed: "" }].concat(Q.get("gs") ? [{ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", wait: "adapter", system: "GS25 점포 전산", liveOk: 0, liveErr: "", closed: "" }] : []),
         backups: ADM.backups, log: [["2026-12-04 00:01:12", "20261202~20261203", "12", "3", "OK"], ["2026-12-03 00:01:09", "[두왕점] 20261201~20261202", "4", "0", "OK"]] };
     },
     adminSetBgfPw: function (st, id, pw) {
@@ -211,7 +212,7 @@ stub = r'''
       }
       return F.getHandover(st, m, false, me);
     },
-    refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : "pw" }; },
+    refreshNow: function (st) { return { label: st === "25377" ? "21:32" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }; },
     setTag: function (st, hint, key, type, member, m, note, me) { var o = DB[st]; if (type === "원가" && member !== "김성휘") throw new Error("원가는 관리자 · 매니저만 등록할 수 있어요."); o.rows.forEach(function (r) { if (r[1] === key) { r[8] = type; r[9] = type ? member : ""; r[10] = type ? member : ""; } }); o.ver++; return month(st, m, me || member); },
     addMember: function (st, full) { DB[st].members.push({ full: full, short: full.slice(1), hasPw: false }); return DB[st].members; },
     saveShift: function (st, key, date, member, a, b, memo, m) {

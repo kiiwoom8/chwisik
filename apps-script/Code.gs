@@ -38,8 +38,9 @@ var STORES = [
       ['SS_USER_GRP_ID', '0001'], ['SS_USER_NO', '25377'], ['SS_SGGD_CD', '31140540'], ['SS_LOGIN_USER_NO', '25377']
     ] },
   { id: '31949', name: 'CU 울산두왕점', short: '두왕점', chain: 'CU', on: true, userNo: '31949' },
-  // 준비만 해 둠 (on: false). GS25 전산은 BGF 와 달라서 CHAINS.GS25 어댑터를 만든 뒤에 켬. docs/DEVNOTES.md → Stores
-  { id: 'gs-sinjeong', name: 'GS25 울산신정중앙점', short: '신정중앙점', chain: 'GS25', on: false, userNo: '' }
+  // 근무 일지만 씀: GS25 전산에는 아직 접속할 수 없음 (점포 코드 · 전산 계정을 모름, 지어내지 않음). 전산 접속이 되면 CHAINS.GS25 에
+  // live / range / check 를 만들면 나머지 탭이 저절로 켜짐 (화면의 pos 표시). id 는 이제 바꾸지 않음. docs/DEVNOTES.md → Stores
+  { id: 'gs-sinjeong', name: 'GS25 울산신정중앙점', short: '신정중앙점', chain: 'GS25', on: true, userNo: '' }
 ];
 
 /*
@@ -2226,11 +2227,15 @@ function getInitData_() {
   if (list.indexOf(cur) < 0) list.unshift(cur);
   return { members: members_(), months: list, version: v, live: liveInfo_(0), store: st.id, stores: storesInfo_() };
 }
-/** What the page knows about the stores: [{ id, name, short, chain, jeo (has a 저회전 tab), ho (has an 인계 tab) }]. */
+/**
+ * What the page knows about the stores: [{ id, name, short, chain, jeo (has a 저회전 tab), ho (has an 인계 tab),
+ * pos (this chain has a 전산 import; false = the page keeps only 출근 and 월별 합계 근무 시간) }]. pos is about the chain, not the
+ * password: a CU store without its password yet is still pos.
+ */
 function storesInfo_() {
   return onStores_().map(function (st) {
     var ch = CHAINS[st.chain];
-    return { id: st.id, name: st.name, short: st.short, chain: st.chain, jeo: !!(ch && ch.jeo), ho: !!(ch && ch.handover) };
+    return { id: st.id, name: st.name, short: st.short, chain: st.chain, jeo: !!(ch && ch.jeo), ho: !!(ch && ch.handover), pos: !!(ch && ch.live) };
   });
 }
 
