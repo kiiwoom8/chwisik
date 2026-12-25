@@ -1417,6 +1417,11 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   // a shift entered over 비번 later: saved, and hours / usual come only from shifts
   r = call('saveShift', ['', d2, B, '00:00', '06:00', '', offMon, tB]);
   ok('AA a shift can be entered over 비번', r.shifts.some(s => s[3] === B && s[4] === '00:00') && r.offs.length === 2, r.offs);
+  off([[d1, '00:00', '08:00']], true, B, tB);
+  call('saveShift', ['', d1, A, '03:00', '05:00', '', offMon, tA]);
+  off([[d1, '05:00', '08:00']], false, A, tA);   // the page takes back the part it shows on one side of the shift
+  ok('AA split by a shift: undoing one side keeps the other with its name', flat().includes([d1, '00:00', '05:00', B].join(' ')), flat());
+  off([[d1, '00:00', '05:00']], false, A, tA);
   off([[d2, '00:00', '08:00']], false, A, tA);
   ok('AA ...and the 비번 under it can still be taken back', flat() === [d3, '22:00', '24:00', A].join(' '), flat());
   const v2 = month().version;

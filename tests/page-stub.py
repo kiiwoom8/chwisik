@@ -253,8 +253,14 @@ stub = r'''
       if (Q.get("offfail")) throw new Error("그 시간에 근무 기록이 있어요. (stub)");
       var o = DB[st]; o.offs = o.offs || [];
       parts.forEach(function (p) {
-        o.offs = o.offs.filter(function (x) { return !(x[0] === p[0] && x[1] < p[2] && p[1] < x[2]); });
+        function hit(x) { return x[0] === p[0] && x[1] < p[2] && p[1] < x[2]; }
+        var old = o.offs.filter(hit);
+        o.offs = o.offs.filter(function (x) { return !hit(x); });
         if (on) o.offs.push([p[0], p[1], p[2], member]);
+        else old.forEach(function (x) {
+          if (x[1] < p[1]) o.offs.push([x[0], x[1], p[1], x[3]]);
+          if (p[2] < x[2]) o.offs.push([x[0], p[2], x[2], x[3]]);
+        });
       });
       o.ver++; return month(st, m);
     },

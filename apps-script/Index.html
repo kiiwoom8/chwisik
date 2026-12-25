@@ -2017,20 +2017,28 @@ body.gated { overflow: hidden; }
     function hit(o) { return parts.some(function (p) { return o[0] === p[0] && o[1] < p[2] && p[1] < o[2]; }); }
     var added = on ? parts.map(function (p) { return [p[0], p[1], p[2], S.me]; }) : [];
     var gone = on ? [] : S.offs.filter(hit);
-    S.offs = on ? S.offs.concat(added) : S.offs.filter(function (o) { return !hit(o); });
+    gone.forEach(function (o) {   // as setOff does: what lies outside the part stays, with its own name
+      parts.forEach(function (p) {
+        if (o[0] !== p[0] || o[1] >= p[2] || p[1] >= o[2]) return;
+        if (o[1] < p[1]) added.push([o[0], o[1], p[1], o[3]]);
+        if (p[2] < o[2]) added.push([o[0], p[2], o[2], o[3]]);
+      });
+    });
+    S.offs = S.offs.filter(function (o) { return gone.indexOf(o) < 0; }).concat(added);
     render();
     shiftCall("setOff", [parts, on, S.me, S.month], parts.map(offKey), null, function (err) {
       S.offs = S.offs.filter(function (o) { return added.indexOf(o) < 0; }).concat(gone);
       snack((on ? "비번으로 적지 못했어요: " : "되돌리지 못했어요: ") + errMsg(err));
     });
   }
-  /** A 비번 row: shaped like the red one, grey; p = { a, b, off: the stored row }. 되돌리기 takes that stored row back. */
+  /** A 비번 row: shaped like the red one, grey; p = { a, b, off: the stored row }. 되돌리기 takes back the part shown here,
+   *  not the whole stored row (a shift recorded inside a 비번 splits it into two rows on screen). */
   function offRowEl(d, p) {
-    var day0 = toMin(d, "00:00"), o = p.off, part = [o[0], o[1], o[2]], saving = !!PEND[offKey(part)];
+    var day0 = toMin(d, "00:00"), o = p.off, part = offPart(d, p.a, p.b), saving = !!PEND[offKey(part)];
     var el = mk("div", "srow off" + (saving ? " pending" : ""));
     var left = mk("div");
     left.appendChild(mk("div", "who", "비번"));
-    var sub = mk("div", "sub", "문을 닫은 시간" + (o[3] ? " · " + o[3] : ""));
+    var sub = mk("div", "sub", "문을 닫은 시간" + (o[3] ? " · " + o[3] + " 님이 적음" : ""));
     var btn = mk("button", "linkbtn", "되돌리기"); btn.type = "button"; btn.disabled = saving;
     btn.addEventListener("click", function () {
       if (!memberOf(S.me)) { openPicker(); return; }
