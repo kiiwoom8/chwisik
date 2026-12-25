@@ -3361,13 +3361,18 @@ function offSheet_() {
   sh.getRange('A:E').setNumberFormat('@');
   return sh;
 }
+/** One 비번 stretch: a real date, 시작 up to 23:59, 끝 later and at most '24:00'. */
+function offOk_(date, start, end) {
+  return /^\d{4}-\d\d-\d\d$/.test(date) && minDate_(toMin_(date, '00:00')) === date &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(start) && /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(end) && start < end;
+}
 /** This store's 비번 rows [{ row, date, start, end, by, at }]; broken rows are left out. A read never makes the sheet. */
 function readOffs_() {
   var sh = doc_().getSheetByName(sheetName_(SH_OFF)), n = sh ? sh.getLastRow() - 1 : 0;
   if (n < 1) return [];
   return sh.getRange(2, 1, n, 5).getDisplayValues().map(function (r, i) {
     return { row: i + 2, date: r[0], start: r[1], end: r[2], by: r[3], at: r[4] };
-  }).filter(function (o) { return /^\d{4}-\d\d-\d\d$/.test(o.date) && /^\d\d:\d\d$/.test(o.start) && /^\d\d:\d\d$/.test(o.end) && o.start < o.end; });
+  }).filter(function (o) { return offOk_(o.date, o.start, o.end); });
 }
 /** 비번 of a month's answer: [[date, start, end, markedBy], ...] (same days as shiftsFor_). */
 function offsFor_(month) {
@@ -3385,8 +3390,7 @@ function setOff(parts, on, memberFull, month, token) {
   var today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   parts = parts.map(function (p) {
     var date = String(p && p[0] || ''), start = String(p && p[1] || ''), end = String(p && p[2] || '');
-    if (!/^\d{4}-\d\d-\d\d$/.test(date) || minDate_(toMin_(date, '00:00')) !== date) throw new Error(bad);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(end) || end <= start) throw new Error(bad);
+    if (!offOk_(date, start, end)) throw new Error(bad);
     if (date >= today) throw new Error('지난 날만 비번으로 적을 수 있어요.');
     return { date: date, start: start, end: end };
   });

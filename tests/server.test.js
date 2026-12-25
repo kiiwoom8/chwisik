@@ -1367,7 +1367,9 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
 {
   const accOff = props.ACCESS_OFF;
   props.ACCESS_OFF = '1';
-  const A = '비번하나', B = '비번두리', st = '25377', d1 = day(1), d2 = day(2), d3 = day(3), offMon = d1.slice(0, 7);
+  const A = '비번하나', B = '비번두리', st = '25377', offMon = '2026-06';
+  // fixed past days inside one month: days counted back from today can fall outside that month's answer
+  const d1 = '2026-06-17', d2 = '2026-06-16', d3 = '2026-06-15';
   const call = (fn, args, store) => exec('api(' + JSON.stringify(store || st) + ', ' + JSON.stringify(fn) + ', ' + JSON.stringify(args) + ')');
   const off = (parts, on, who, tok, store) => call('setOff', [parts, on, who, offMon, tok], store);
   const refused = (fn, re) => { try { fn(); } catch (e) { return re.test(e.message); } return false; };
@@ -1424,6 +1426,10 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   off([[d1, '00:00', '05:00']], false, A, tA);
   off([[d2, '00:00', '08:00']], false, A, tA);
   ok('AA ...and the 비번 under it can still be taken back', flat() === [d3, '22:00', '24:00', A].join(' '), flat());
+  const good = month().offs.length, offSh = doc.getSheetByName('비번');
+  [['2026-02-30', '01:00', '02:00'], [d1, '25:00', '26:00'], [d1, '01:00', '24:30'], [d1, '02:00', '01:00']].forEach(x => offSh.appendRow([...x, A, '']));
+  ok('AA broken hand-edited rows are not read', month().offs.length === good, month().offs);
+  offSh.data.length -= 4;
   const v2 = month().version;
   exec("onEdit({ range: { getSheet: function () { return { getName: function () { return '비번'; } }; } } })");
   ok('AA a hand edit of the 비번 sheet moves the version', month().version !== v2);

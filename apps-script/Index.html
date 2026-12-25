@@ -543,7 +543,7 @@ button.srow:focus-visible { outline-offset: -2px; }
 /* 아무도 기록하지 않은 시간: a row of its own among the shifts, red where a shift is green */
 .srow.gap { background: var(--void-soft); }
 .srow.gap .who, .srow.gap .tm { color: var(--void); }
-.srow.gap .sub { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.srow.gap .sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }   /* 8px: the two buttons' negative margins must not overlap their tap areas */
 .srow.gap .linkbtn { margin: -4px 0 -4px -6px; }
 .srow.off { background: var(--band); }
 .srow.off .who, .srow.off .tm { color: var(--muted); }
@@ -2008,12 +2008,11 @@ body.gated { overflow: hidden; }
   }
   function markOff(d, g, whole) {
     if (!memberOf(S.me)) { openPicker(); return; }
-    var parts = offParts(d, g, whole), store = sid();
-    offCall(parts, true);
-    snack("비번으로 적었어요.", function () { if (sid() === store) offCall(parts, false); });
+    var parts = offParts(d, g, whole), store = sid(), saved = offCall(parts, true);
+    snack("비번으로 적었어요.", function () { if (sid() === store) offCall(parts, false, saved); });
   }
-  /** Lazy like a shift save: shown at once, put back if the server refuses. */
-  function offCall(parts, on) {
+  /** Lazy like a shift save: shown at once, put back if the server refuses. after: see shiftCall. */
+  function offCall(parts, on, after) {
     function hit(o) { return parts.some(function (p) { return o[0] === p[0] && o[1] < p[2] && p[1] < o[2]; }); }
     var added = on ? parts.map(function (p) { return [p[0], p[1], p[2], S.me]; }) : [];
     var gone = on ? [] : S.offs.filter(hit);
@@ -2026,10 +2025,10 @@ body.gated { overflow: hidden; }
     });
     S.offs = S.offs.filter(function (o) { return gone.indexOf(o) < 0; }).concat(added);
     render();
-    shiftCall("setOff", [parts, on, S.me, S.month], parts.map(offKey), null, function (err) {
+    return shiftCall("setOff", [parts, on, S.me, S.month], parts.map(offKey), null, function (err) {
       S.offs = S.offs.filter(function (o) { return added.indexOf(o) < 0; }).concat(gone);
       snack((on ? "비번으로 적지 못했어요: " : "되돌리지 못했어요: ") + errMsg(err));
-    });
+    }, after);
   }
   /** A 비번 row: shaped like the red one, grey; p = { a, b, off: the stored row }. 되돌리기 takes back the part shown here,
    *  not the whole stored row (a shift recorded inside a 비번 splits it into two rows on screen). */
@@ -2522,20 +2521,31 @@ body.gated { overflow: hidden; }
   function pendingShift(s) { return /^tmp:/.test(s[1]) || !!PEND[s[1]]; }
   function shiftAt(key) { for (var i = 0; i < S.shifts.length; i++) if (S.shifts[i][1] === key) return i; return -1; }
   /** Shift calls; the token is always the last argument. ok(res) once the server took it, bad(e) if it refused.
-   *  key: the PEND key, or several. */
-  function shiftCall(fn, args, key, ok, bad) {
-    var keys = [].concat(key);
+   *  key: the PEND key, or several. after: an earlier shiftCall's result; this one is sent only once that one was
+   *  taken (the server may run two calls in either order), and not at all if it was refused.
+   *  Resolves true when the server took it. */
+  function shiftCall(fn, args, key, ok, bad, after) {
+    var keys = [].concat(key), store = sid();
     busy(1); keys.forEach(function (k) { PEND[k] = (PEND[k] || 0) + 1; });
-    run.apply(null, [fn].concat(args, [tok()])).then(function (res) {
-      keys.forEach(unpend); busy(-1); setOnline(true);
+    function send(first) {
+      if (first === false) return false;
+      if (sid() !== store) return new Promise(function () {});   // as run() does for a store we left
+      return run.apply(null, [fn].concat(args, [tok()]));
+    }
+    return (after ? after.then(send) : send()).then(function (res) {
+      keys.forEach(unpend); busy(-1);
+      if (res === false) { if (S.busy === 0) load(true); else render(); return false; }
+      setOnline(true);
       if (ok) ok(res);
       if (S.busy === 0) take(res, true); else render();
+      return true;
     }, function (e) {
       keys.forEach(unpend); busy(-1);
       if (bad) bad(e);
       render();
       if (isAuthErr(e)) openPw("login", S.me);
       if (S.busy === 0) load(true);
+      return false;
     });
   }
   var ED = null;
