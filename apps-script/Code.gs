@@ -134,6 +134,7 @@ var SH_CLOSE = '월별 마감';
 var SH_HANDOVER = '인수인계';   // who did each 인수인계 receipt (내가 했어요): 영수증 (yyyy-MM-dd|POS|NO), 직원, 등록시각
 var SH_HONOTE = '인수인계 메모';   // workers' notes on 인수인계 receipts: 영수증, 메모번호, 직원, 시각, 내용, 정정 과부족
 var SH_SHARE = '지분 이체';   // 지분 tab: every entry, change and deletion of a transfer between the two partners (never rewritten)
+var SH_OFF = '비번';   // stretches the store was closed because no one could work: 날짜, 시작, 끝 (up to 24:00, one day per row), 직원 (who marked it), 등록시각
 
 // 폐기목록 columns (1-based)
 var C = { KEY: 1, DATE: 2, TIME: 3, NAME: 4, CODE: 5, CAT: 6, QTY: 7, WPRICE: 8, WAMT: 9, MPRICE: 10, MAMT: 11, CHIT: 12, TYPE: 13, WHO: 14, MEMBER: 15, AT: 16, MONTH: 17, NOTE: 18, SRC: 19 };
@@ -433,7 +434,7 @@ function onEdit(e) {
     if (movedTo_()) return;   // the archive copy: nothing reads it any more
     var name = e.range.getSheet().getName();
     onStores_().forEach(function (st) {
-      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER, SH_HONOTE].some(function (b) { return sheetName_(b, st) === name; })) return;
+      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER, SH_HONOTE, SH_OFF].some(function (b) { return sheetName_(b, st) === name; })) return;
       var v = nextVer_(st);
       pset_('VER', v, st);
       if (name !== sheetName_(SH_MEMBERS, st)) pset_('SVER', v, st);
@@ -1654,7 +1655,7 @@ function menuAccessRevokeAll() {
 function apiFns_() {
   return {
     getBoot: getBoot, getInit: getInit, getMonth: getMonth, setTag: setTag, addMember: addMember,
-    saveShift: saveShift, deleteShift: deleteShift,
+    saveShift: saveShift, deleteShift: deleteShift, setOff: setOff,
     login: login, setPassword: setPassword, refreshNow: refreshNow, getPage: getPage, gLogin: gLogin, gPoll: gPoll,
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
     setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
@@ -2273,7 +2274,8 @@ function monthData_(month, v, ckey) {
   var lines = monthLines_(month);
   var closed = month && month <= pget_('CLOSED') ? readClose_(month) : null;
   var all = readShifts_();
-  var out = { version: v, store: st.id, month: month, rows: lines.rows, cancels: lines.cancels, closed: closed, shifts: shiftsFor_(month, all), usual: usualShifts_(all), usualEnd: usualEnds_(all), members: members_(), others: otherShifts_(month) };
+  var out = { version: v, store: st.id, month: month, rows: lines.rows, cancels: lines.cancels, closed: closed, shifts: shiftsFor_(month, all), usual: usualShifts_(all), usualEnd: usualEnds_(all), members: members_(), others: otherShifts_(month),
+    offs: offsFor_(month) };
   bigPut_(ckey, out, MONTH_CACHE_S);
   return out;
 }
@@ -3340,6 +3342,92 @@ function deleteShift(key, memberFull, month, token) {
     if (cur.member !== mem.full && !ownerCaller_()) throw new Error('다른 직원의 기록은 지울 수 없어요.');
     sh.deleteRow(cur.row);
     bumpVersion_(true);
+  });
+  noteActor_(memberFull);
+  return getMonth(month || '', '', false, memberFull, token);
+}
+
+/* ---- 비번 ----
+ * A stretch the store was closed because no one could work (owner: "give us an option of absence (비번) to the empty
+ * period"). It is not a worker and not a 출근일지 row, so it counts in no 근무 시간, usual shift, 교대 맞춤 or 자동 퇴근.
+ * One row = one stretch inside one day: 시작 '00:00'..'23:30', 끝 up to '24:00'. Any signed-in worker marks or takes back
+ * one; the row shows who marked it. A shift recorded over it later simply wins on screen. */
+function offSheet_() {
+  var name = sheetName_(SH_OFF), sh = doc_().getSheetByName(name);
+  if (sh) return sh;
+  sh = doc_().insertSheet(name, doc_().getNumSheets());
+  sh.getRange(1, 1, 1, 5).setValues([['날짜', '시작', '끝', '직원', '등록시각']]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  sh.getRange('A:E').setNumberFormat('@');
+  return sh;
+}
+/** This store's 비번 rows [{ row, date, start, end, by, at }]; broken rows are left out. A read never makes the sheet. */
+function readOffs_() {
+  var sh = doc_().getSheetByName(sheetName_(SH_OFF)), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, 5).getDisplayValues().map(function (r, i) {
+    return { row: i + 2, date: r[0], start: r[1], end: r[2], by: r[3], at: r[4] };
+  }).filter(function (o) { return /^\d{4}-\d\d-\d\d$/.test(o.date) && /^\d\d:\d\d$/.test(o.start) && /^\d\d:\d\d$/.test(o.end) && o.start < o.end; });
+}
+/** 비번 of a month's answer: [[date, start, end, markedBy], ...] (same days as shiftsFor_). */
+function offsFor_(month) {
+  if (!/^\d{4}-\d\d$/.test(month)) return [];
+  return readOffs_().filter(monthWindow_(month)).map(function (o) { return [o.date, o.start, o.end, o.by]; });
+}
+/**
+ * on = true: the store was closed in parts [[date, start, end], ...] (1 or 2: a night over midnight is one closing);
+ * false: take those stretches back (what is left of a row stays, with its own name and time). Returns the month again.
+ */
+function setOff(parts, on, memberFull, month, token) {
+  access_();
+  var bad = '비번으로 적을 시간이 이상해요. 새로고침해 주세요.';
+  if (!Array.isArray(parts) || !parts.length || parts.length > 2) throw new Error(bad);
+  var today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  parts = parts.map(function (p) {
+    var date = String(p && p[0] || ''), start = String(p && p[1] || ''), end = String(p && p[2] || '');
+    if (!/^\d{4}-\d\d-\d\d$/.test(date) || minDate_(toMin_(date, '00:00')) !== date) throw new Error(bad);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(end) || end <= start) throw new Error(bad);
+    if (date >= today) throw new Error('지난 날만 비번으로 적을 수 있어요.');
+    return { date: date, start: start, end: end };
+  });
+  withLock_(function () {
+    var mem = authMember_(memberFull, token), nowM = nowMin_(), changed = false;
+    if (on) {
+      var shifts = readShifts_();
+      parts.forEach(function (p) {
+        var a = toMin_(p.date, p.start), b = toMin_(p.date, p.end);
+        if (shifts.some(function (s) {
+          var sp = shiftSpan_(s);
+          if (sp[1] === null) {   // a forgotten 퇴근 has no known end: that time counts as empty (the page's gapsOf)
+            if (!isLive_(s, nowM)) return false;
+            sp[1] = Math.max(sp[0], nowM);
+          }
+          return sp[0] < b && a < sp[1];
+        })) throw new Error('그 시간에 근무 기록이 있어요. 새로고침해 주세요.');
+      });
+    }
+    var at = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    parts.forEach(function (p) {
+      var hit = readOffs_().filter(function (o) { return o.date === p.date && o.start < p.end && p.start < o.end; });
+      if (on && hit.some(function (o) { return o.start <= p.start && p.end <= o.end; })) return;   // already 비번: the first name stays
+      if (!on && !hit.length) return;
+      var add = [];
+      if (on) {
+        var u = { start: p.start, end: p.end };
+        hit.forEach(function (o) { if (o.start < u.start) u.start = o.start; if (o.end > u.end) u.end = o.end; });
+        add.push([p.date, u.start, u.end, mem.full, at]);
+      } else {
+        hit.forEach(function (o) {
+          if (o.start < p.start) add.push([p.date, o.start, p.start, o.by, o.at]);
+          if (p.end < o.end) add.push([p.date, p.end, o.end, o.by, o.at]);
+        });
+      }
+      var sh = offSheet_();
+      hit.map(function (o) { return o.row; }).sort(function (x, y) { return y - x; }).forEach(function (row) { sh.deleteRow(row); });
+      if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 5).setValues(add);
+      changed = true;
+    });
+    if (changed) bumpVersion_(true);
   });
   noteActor_(memberFull);
   return getMonth(month || '', '', false, memberFull, token);

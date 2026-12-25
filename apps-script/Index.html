@@ -545,6 +545,13 @@ button.srow:focus-visible { outline-offset: -2px; }
 .srow.gap .who, .srow.gap .tm { color: var(--void); }
 .srow.gap .sub { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .srow.gap .linkbtn { margin: -4px 0 -4px -6px; }
+.srow.off { background: var(--band); }
+.srow.off .who, .srow.off .tm { color: var(--muted); }
+.srow.off .track { background: var(--rule); }
+.srow.off .sub { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.srow.off .linkbtn { margin: -4px 0 -4px -6px; }
+.srow .linkbtn:disabled { opacity: .45; cursor: default; }
+.track i.off { background: var(--muted); opacity: .55; }
 .srow .ovnote { font-size: 12px; font-weight: 500; }
 .srow .ovnote.ov2 { color: var(--ov2-ink); }
 .srow .ovnote.ov3 { color: var(--ov3); }
@@ -820,7 +827,7 @@ body.gated { overflow: hidden; }
      "chwisik.me.<id>"; the first store (LEGACY_STORE) keeps the old keys without a store part ("chwisik.me"),
      so phones from before stores existed carry on as that store. "" = no store chosen on this phone yet. */
   var LEGACY_STORE = "25377", K_STORE = "chwisik.store", K_STORES = "chwisik.stores";
-  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, share: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
+  var S = { store: "", stores: [], months: [], month: "", version: "", rows: [], cancels: [], shifts: [], offs: [], others: [], own: null, usual: {}, usualEnd: {}, members: [], me: "", view: "shift", who: "", q: "", busy: 0, live: null, share: null, refreshing: false, online: true, ready: false, failed: false, pend: 0 };
   var $ = function (id) { return document.getElementById(id); };
   var HO = {}, HO_AT = {}, HO_ERR = {}, HO_BUSY = {}, HO_OPEN = {}, HO_NEW = {}, HO_AGAIN = "", HO_WN = 0, HO_WHO = "";   // 인수인계 tab per month (renderHandover), for the viewer HO_WHO
   var HO_POLL_MS = 60000, HO_SHOW_MS = 5 * 60000;   // this month's 인수인계 list is asked again (quietly) after each refreshLive answer once it is this old; an answer older than HO_SHOW_MS is never drawn while a new one is on its way
@@ -1055,7 +1062,7 @@ body.gated { overflow: hidden; }
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(st, fn, args, dev);
     });
     p = p.then(null, function (e) { if (isAccessErr(e)) gate(); throw e; });
-    var write = /^(setTag|saveShift|deleteShift|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote|setShare)$/.test(fn);
+    var write = /^(setTag|saveShift|deleteShift|setOff|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote|setShare)$/.test(fn);
     if (write) writesInFlight++;
     // Page code is shared by all stores. Other replies for a store we left are dropped.
     return new Promise(function (resolve, reject) {
@@ -1174,8 +1181,19 @@ body.gated { overflow: hidden; }
       return sp.a - grace <= hi && lo <= sp.e + grace;
     });
   }
-  /** Stretches of a past day nobody recorded: [[fromMin, toMin], …] (minutes on the toMin() line). */
-  function gapsOf(d, nowM) {
+  /** The parts of [lo, hi] that no segment of segs covers (GAP_MIN or longer): [[fromMin, toMin], …]. */
+  function freeOf(segs, lo, hi) {
+    var out = [], at = lo;
+    segs.slice().sort(function (x, y) { return x[0] - y[0]; }).forEach(function (g) {
+      if (g[1] <= lo || g[0] >= hi) return;
+      if (g[0] - at >= GAP_MIN) out.push([at, g[0]]);
+      at = Math.max(at, g[1]);
+    });
+    if (hi - at >= GAP_MIN) out.push([at, hi]);
+    return out;
+  }
+  /** Recorded 근무 on day d (also the night running over from the day before): [[fromMin, toMin], …]. */
+  function shiftSegs(d, nowM) {
     var d0 = toMin(d, "00:00"), d1 = d0 + 1440, prev = addDays(d, -1);
     var segs = [];
     S.shifts.forEach(function (s) {
@@ -1185,11 +1203,21 @@ body.gated { overflow: hidden; }
       var a = Math.max(sp.a, d0), b = Math.min(sp.e, d1);
       if (b > a) segs.push([a, b]);
     });
-    segs.sort(function (x, y) { return x[0] - y[0]; });
-    var gaps = [], at = d0;
-    segs.forEach(function (g) { if (g[0] - at >= GAP_MIN) gaps.push([at, g[0]]); at = Math.max(at, g[1]); });
-    if (d1 - at >= GAP_MIN) gaps.push([at, d1]);
-    return gaps;
+    return segs;
+  }
+  /** Stretches of a past day nobody recorded and nobody marked 비번: [[fromMin, toMin], …] (minutes on the toMin() line). */
+  function gapsOf(d, nowM) {
+    var d0 = toMin(d, "00:00"), off = S.offs.filter(function (o) { return o[0] === d; }).map(function (o) { return [toMin(d, o[1]), toMin(d, o[2])]; });
+    return freeOf(shiftSegs(d, nowM).concat(off), d0, d0 + 1440);
+  }
+  /** 비번 rows of day d, from the stored ones (S.offs: [date, start, end up to 24:00, markedBy]); a shift recorded over a part hides it. */
+  function offsOf(d, nowM) {
+    var segs = shiftSegs(d, nowM), out = [];
+    S.offs.forEach(function (o) {
+      if (o[0] !== d) return;
+      freeOf(segs, toMin(d, o[1]), toMin(d, o[2])).forEach(function (p) { out.push({ a: p[0], b: p[1], off: o }); });
+    });
+    return out;
   }
   /** Past days of this month that should be checked: from the first recorded day to yesterday. */
   function checkDays() {
@@ -1864,8 +1892,14 @@ body.gated { overflow: hidden; }
     });
     var gapsBy = {}, gapDays = 0;
     if (!who) checkDays().forEach(function (d) { var g = gapsOf(d, nowM); if (g.length) { gapsBy[d] = g; gapDays++; } });
+    var offsBy = {};
+    if (!who) S.offs.forEach(function (o) {
+      if (o[0].slice(0, 7) !== S.month || offsBy[o[0]]) return;
+      var rows = offsOf(o[0], nowM);
+      if (rows.length) offsBy[o[0]] = rows;
+    });
     if (gapDays) {
-      var nt = mk("div", "gapnote", "지난 " + gapDays + "일에 아무도 기록하지 않은 시간이 있어요. 그때 근무했으면 ‘내가 근무했어요’를 눌러 적어 주세요.");
+      var nt = mk("div", "gapnote", "지난 " + gapDays + "일에 아무도 기록하지 않은 시간이 있어요. 그때 근무했으면 ‘내가 근무했어요’, 문을 닫았으면 ‘비번’을 눌러 주세요.");
       box.appendChild(nt);
     }
     // 날마다 합계: 이어 적은 밤 근무(00:00 –)는 시작한 날 몫
@@ -1876,7 +1910,7 @@ body.gated { overflow: hidden; }
       if (!sp.open) dayTot[k] = (dayTot[k] || 0) + sp.b - sp.a;
     });
     var dateSet = {};
-    [byDate, gapsBy, carry].forEach(function (o) { Object.keys(o).forEach(function (d) { dateSet[d] = 1; }); });
+    [byDate, gapsBy, offsBy, carry].forEach(function (o) { Object.keys(o).forEach(function (d) { dateSet[d] = 1; }); });
     var dates = Object.keys(dateSet).sort().reverse();
     dates.forEach(function (d) {
       var list = (byDate[d] || []).sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
@@ -1888,10 +1922,10 @@ body.gated { overflow: hidden; }
       prevs.forEach(function (s) { ppl[s[3]] = 1; });
       var np = Object.keys(ppl).length;
       head.appendChild(dayEl(d));
-      head.appendChild(mk("span", "num", np ? np + "명" + (total ? " · " + dur(total) : "") : "기록 없음"));
+      var gaps = gapsBy[d] || [], offs = offsBy[d] || [];
+      head.appendChild(mk("span", "num", np ? np + "명" + (total ? " · " + dur(total) : "") : offs.length && !gaps.length ? "비번" : "기록 없음"));
       sec.appendChild(head);
-      var gaps = gapsBy[d] || [];
-      if (list.length || prevs.length || gaps.length) {
+      if (list.length || prevs.length || gaps.length || offs.length) {
         var rows = mk("div", "rows");
         // 근무 하나에 한 줄, 아무도 기록하지 않은 시간도 한 줄 (빨간 줄). 늦게 시작한 줄이 위로 (날짜 목록처럼 최신이 위):
         // 야간(당일 밤 출근) → 오후 → 오전 → 야간(전날 밤에서 이어진 00:00 –)
@@ -1902,6 +1936,8 @@ body.gated { overflow: hidden; }
           return { a: Math.max(day0, sp.a), e: sp.e, el: function () { return shiftEl(s, nowM, d); } };
         }).concat(gaps.map(function (g) {
           return { a: Math.max(day0, g[0]), e: g[1], el: function () { return gapRowEl(d, g, whole); } };
+        }), offs.map(function (p) {
+          return { a: p.a, e: p.b, el: function () { return offRowEl(d, p); } };
         }));
         items.sort(function (x, y) { return y.a - x.a || y.e - x.e; })
           .forEach(function (it) { rows.appendChild(it.el()); });
@@ -1915,7 +1951,8 @@ body.gated { overflow: hidden; }
   }
 
   /** 아무도 기록하지 않은 시간 g = [from, to] of day d as a row among the shifts (owner, 2026-12-12): shaped like a shift row,
-   *  red where a shift is green (name, time, bar), with 내가 근무했어요 as before. Replaces the warning box on top of the day. */
+   *  red where a shift is green (name, time, bar), with 내가 근무했어요 as before, and 비번 (the store was closed).
+   *  Replaces the warning box on top of the day. */
   function gapRowEl(d, g, whole) {
     var day0 = toMin(d, "00:00"), a = Math.max(day0, g[0]), b = Math.min(day0 + 1440, g[1]);
     var el = mk("div", "srow gap");
@@ -1925,15 +1962,83 @@ body.gated { overflow: hidden; }
     var btn = mk("button", "linkbtn", "내가 근무했어요"); btn.type = "button";
     btn.addEventListener("click", function () { openEditor(null, gapFill(d, g, whole)); });
     sub.appendChild(btn);
+    var off = mk("button", "linkbtn", "비번"); off.type = "button";
+    off.disabled = !!PEND[offKey(offPart(d, a, b))];
+    off.addEventListener("click", function () { markOff(d, g, whole); });
+    sub.appendChild(off);
     left.appendChild(sub);
+    fillOffOrGap(el, left, "gap", day0, a, b, whole);
+    return el;
+  }
+  /** Time, length and bar of a 기록 없음 / 비번 row. */
+  function fillOffOrGap(el, left, cls, day0, a, b, whole) {
     var right = mk("div");
     right.appendChild(mk("div", "tm num", hm(a) + " – " + (b - day0 >= 1440 ? "24:00" : hm(b))));
     right.appendChild(mk("div", "dur num", whole ? "하루 종일" : dur(b - a)));
-    var track = mk("div", "track"), bar = mk("i", "gap");
+    var track = mk("div", "track"), bar = mk("i", cls);
     var from = (a - day0) / 1440, to = (b - day0) / 1440;
     bar.style.left = (from * 100).toFixed(2) + "%"; bar.style.width = Math.max(0.5, (to - from) * 100).toFixed(2) + "%";
     track.appendChild(bar);
     el.appendChild(left); el.appendChild(right); el.appendChild(track);
+  }
+
+  /* ---------- 비번 ----------
+     A stretch the store was closed because no one could work (owner: "give us an option of absence (비번) to the empty
+     period"). One tap on a red row marks it, without a dialog; any picked name can mark or take back. It is no one's
+     근무: it counts in no hours or people. */
+  /** [date, start, end] of the stretch [a, b] of day d, as setOff takes it (end up to 24:00). */
+  function offPart(d, a, b) { return [d, hm(a), b - toMin(d, "00:00") >= 1440 ? "24:00" : hm(b)]; }
+  function offKey(p) { return "off|" + p[0] + "|" + p[1] + "|" + p[2]; }
+  /** What one tap on the red row g of day d marks. A night is one closing: the red row it touches across midnight
+   *  goes with it, when that day is checked too and neither row is a whole day. */
+  function offParts(d, g, whole) {
+    var d0 = toMin(d, "00:00"), d1 = d0 + 1440, nowM = nowMin(), days = checkDays();
+    var parts = [offPart(d, g[0], g[1])];
+    if (whole) return parts;
+    function other(k, nd) {
+      var n0 = toMin(nd, "00:00");
+      if (days.indexOf(nd) < 0) return;
+      var gs = gapsOf(nd, nowM), x = k > 0 ? gs[0] : gs[gs.length - 1];
+      if (!x || x[1] - x[0] >= 1440) return;
+      if (k > 0 ? x[0] <= n0 : x[1] >= n0 + 1440) parts.push(offPart(nd, x[0], x[1]));
+    }
+    if (g[1] >= d1) other(1, addDays(d, 1));
+    else if (g[0] <= d0) other(-1, addDays(d, -1));
+    return parts;
+  }
+  function markOff(d, g, whole) {
+    if (!memberOf(S.me)) { openPicker(); return; }
+    var parts = offParts(d, g, whole), store = sid();
+    offCall(parts, true);
+    snack("비번으로 적었어요.", function () { if (sid() === store) offCall(parts, false); });
+  }
+  /** Lazy like a shift save: shown at once, put back if the server refuses. */
+  function offCall(parts, on) {
+    function hit(o) { return parts.some(function (p) { return o[0] === p[0] && o[1] < p[2] && p[1] < o[2]; }); }
+    var added = on ? parts.map(function (p) { return [p[0], p[1], p[2], S.me]; }) : [];
+    var gone = on ? [] : S.offs.filter(hit);
+    S.offs = on ? S.offs.concat(added) : S.offs.filter(function (o) { return !hit(o); });
+    render();
+    shiftCall("setOff", [parts, on, S.me, S.month], parts.map(offKey), null, function (err) {
+      S.offs = S.offs.filter(function (o) { return added.indexOf(o) < 0; }).concat(gone);
+      snack((on ? "비번으로 적지 못했어요: " : "되돌리지 못했어요: ") + errMsg(err));
+    });
+  }
+  /** A 비번 row: shaped like the red one, grey; p = { a, b, off: the stored row }. 되돌리기 takes that stored row back. */
+  function offRowEl(d, p) {
+    var day0 = toMin(d, "00:00"), o = p.off, part = [o[0], o[1], o[2]], saving = !!PEND[offKey(part)];
+    var el = mk("div", "srow off" + (saving ? " pending" : ""));
+    var left = mk("div");
+    left.appendChild(mk("div", "who", "비번"));
+    var sub = mk("div", "sub", "문을 닫은 시간" + (o[3] ? " · " + o[3] : ""));
+    var btn = mk("button", "linkbtn", "되돌리기"); btn.type = "button"; btn.disabled = saving;
+    btn.addEventListener("click", function () {
+      if (!memberOf(S.me)) { openPicker(); return; }
+      offCall([part], false);
+    });
+    sub.appendChild(btn);
+    left.appendChild(sub);
+    fillOffOrGap(el, left, "off", day0, p.a, p.b, p.b - p.a >= 1440);
     return el;
   }
 
@@ -2408,15 +2513,17 @@ body.gated { overflow: hidden; }
   function unpend(key) { if (PEND[key] > 1) PEND[key]--; else delete PEND[key]; }
   function pendingShift(s) { return /^tmp:/.test(s[1]) || !!PEND[s[1]]; }
   function shiftAt(key) { for (var i = 0; i < S.shifts.length; i++) if (S.shifts[i][1] === key) return i; return -1; }
-  /** Shift calls; the token is always the last argument. ok(res) once the server took it, bad(e) if it refused. */
+  /** Shift calls; the token is always the last argument. ok(res) once the server took it, bad(e) if it refused.
+   *  key: the PEND key, or several. */
   function shiftCall(fn, args, key, ok, bad) {
-    busy(1); PEND[key] = (PEND[key] || 0) + 1;
+    var keys = [].concat(key);
+    busy(1); keys.forEach(function (k) { PEND[k] = (PEND[k] || 0) + 1; });
     run.apply(null, [fn].concat(args, [tok()])).then(function (res) {
-      unpend(key); busy(-1); setOnline(true);
+      keys.forEach(unpend); busy(-1); setOnline(true);
       if (ok) ok(res);
       if (S.busy === 0) take(res, true); else render();
     }, function (e) {
-      unpend(key); busy(-1);
+      keys.forEach(unpend); busy(-1);
       if (bad) bad(e);
       render();
       if (isAuthErr(e)) openPw("login", S.me);
@@ -3328,7 +3435,7 @@ body.gated { overflow: hidden; }
     if (!force && S.busy) return;
     var first = !S.ready;
     S.ready = true; S.failed = false;
-    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
+    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.offs = res.offs || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
     MONTHS[res.month] = res;
     render();
     if (first) arrive();
@@ -3437,7 +3544,7 @@ body.gated { overflow: hidden; }
     S.store = id;
     loadIdentity();
     S.busy = 0; PEND = {}; S.refreshing = false; pend(-S.pend);
-    S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
+    S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
     S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {}; HO_NEW = {}; HO_AGAIN = "";
     S.share = null; SH_SEQ++; SHE = null;
@@ -3566,7 +3673,7 @@ body.gated { overflow: hidden; }
   function showMonth(m, fresh) {
     S.month = m;
     if (MONTHS[m]) { take(MONTHS[m], true); window.scrollTo(0, 0); return load(!!fresh, fresh); }
-    S.rows = []; S.cancels = []; S.shifts = []; S.others = []; S.closed = null; S.version = ""; S.ready = false; render();
+    S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.others = []; S.closed = null; S.version = ""; S.ready = false; render();
     return load(true, fresh);
   }
   function goMonth(delta) {
@@ -3849,7 +3956,7 @@ body.gated { overflow: hidden; }
       id = String(id || "");
       if (id && !lsGet(K_STORE) && /^[\w-]{1,24}$/.test(id)) {
         lsSet(K_STORE, id); S.store = id; loadIdentity();
-        S.ready = false; S.rows = []; S.cancels = []; S.shifts = []; S.months = []; S.month = "";
+        S.ready = false; S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.months = []; S.month = "";
         if (!loadCache()) render();
       }
       go();

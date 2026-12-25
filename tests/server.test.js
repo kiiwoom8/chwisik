@@ -1235,7 +1235,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   props.ACCESS_OFF = '1';
   exec('GRADES = {}');
   const G = 'gs-sinjeong', gs = (fn, args) => exec(`api(${JSON.stringify(G)}, ${JSON.stringify(fn)}, ${JSON.stringify(args)})`);
-  const d = day(0), m = d.slice(0, 7);
+  const d = day(1), m = d.slice(0, 7);
   const rest = () => JSON.stringify(sheets.filter(x => !x.name.startsWith('신정중앙점 ')).map(x => [x.name, x.data]));
   const b = gs('getBoot', ['', '']);
   ok('Y gs boot: no 전산 (adapter), pos false; the CU stores pos true', b.init.store === G && b.init.live.wait === 'adapter' && b.month.rows.length === 0 &&
@@ -1361,6 +1361,72 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   delete props['SHARE_' + G];
   exec('GRADES = {}');
   if (accOff !== undefined) props.ACCESS_OFF = accOff;
+}
+
+// ----- AA. 비번: a stretch the store was closed; no one's 근무 -----
+{
+  const accOff = props.ACCESS_OFF;
+  props.ACCESS_OFF = '1';
+  const A = '비번하나', B = '비번두리', st = '25377', d1 = day(1), d2 = day(2), d3 = day(3), offMon = d1.slice(0, 7);
+  const call = (fn, args, store) => exec('api(' + JSON.stringify(store || st) + ', ' + JSON.stringify(fn) + ', ' + JSON.stringify(args) + ')');
+  const off = (parts, on, who, tok, store) => call('setOff', [parts, on, who, offMon, tok], store);
+  const refused = (fn, re) => { try { fn(); } catch (e) { return re.test(e.message); } return false; };
+  const month = store => exec(`getMonthFresh_ = 0; api(${JSON.stringify(store || st)}, 'getMonth', [${JSON.stringify(offMon)}, '', true])`);
+  const offRows = () => (doc.getSheetByName('비번') ? doc.getSheetByName('비번').data.slice(1).filter(r => r[0]) : []);
+  const flat = () => offRows().map(r => r.slice(0, 4).join(' ')).sort().join(' / ');
+  call('addMember', [A]); call('addMember', [B]);
+  const tA = call('setPassword', [A, '', 'off-test']).token, tB = call('setPassword', [B, '', 'off-test']).token;
+  const shiftSheet = doc.getSheetByName('출근일지'), keep = shiftSheet.data.slice();
+  shiftSheet.data.length = 1;
+  ok('AA reading a month makes no 비번 sheet, offs = []', Array.isArray(month().offs) && month().offs.length === 0 && !doc.getSheetByName('비번'));
+  call('saveShift', ['', d2, A, '08:00', '13:00', '', offMon, tA]);
+  const other = month('31949').version;
+  const before = month();
+  let r = off([[d2, '13:00', '18:00']], true, B, tB);
+  ok('AA set: the row shows who marked it', r.offs.length === 1 && r.offs[0].join() === [d2, '13:00', '18:00', B].join() && r.version !== before.version, r.offs);
+  ok('AA other store does not see it', month('31949').offs.length === 0);
+  ok('AA 비번 changes no shift, usual shift or other store data', JSON.stringify([r.shifts, r.usual, r.usualEnd, r.others]) === JSON.stringify([before.shifts, before.usual, before.usualEnd, before.others]));
+  let v = month().version;
+  off([[d2, '13:00', '18:00']], true, A, tA);
+  off([[d2, '14:00', '15:00']], true, A, tA);
+  ok('AA set twice / inside: no change, first name kept, version stays', flat() === [d2, '13:00', '18:00', B].join(' ') && month().version === v, flat());
+  off([[d2, '17:00', '20:00']], true, A, tA);
+  ok('AA overlapping stretches join', flat() === [d2, '13:00', '20:00', A].join(' '), flat());
+  off([[d2, '20:00', '24:00']], true, B, tB);
+  ok('AA one that only meets it stays its own row', offRows().length === 2, flat());
+  off([[d2, '15:00', '16:00']], false, B, tB);
+  ok('AA undo a middle part: both sides stay with their name', flat() === [[d2, '13:00', '15:00', A].join(' '), [d2, '16:00', '20:00', A].join(' '), [d2, '20:00', '24:00', B].join(' ')].join(' / '), flat());
+  v = month().version;
+  off([[d2, '15:00', '16:00']], false, B, tB);
+  ok('AA undo of nothing: version stays', month().version === v);
+  off([[d2, '13:00', '24:00']], false, B, tB);
+  ok('AA undo all', offRows().length === 0, flat());
+  ok('AA a time with 근무 is refused', refused(() => off([[d2, '12:00', '14:00']], true, A, tA), /근무 기록이 있어요/) && offRows().length === 0);
+  off([[d3, '22:00', '24:00'], [d2, '00:00', '08:00']], true, A, tA);
+  ok('AA a night over midnight is two rows', offRows().length === 2, flat());
+  ok('AA one refused part refuses both', refused(() => off([[d3, '00:00', '02:00'], [d2, '09:00', '10:00']], true, A, tA), /근무 기록이 있어요/) && offRows().length === 2, flat());
+  ok('AA today and bad input refused', [[[day(0), '00:00', '01:00']], [[d1, '10:00', '10:00']], [[d1, '12:00', '10:00']], [[d1, '24:00', '24:00']], [['2026-02-30', '01:00', '02:00']], [], [[d1, '01:00', '02:00'], [d1, '03:00', '04:00'], [d1, '05:00', '06:00']]]
+    .every(p => refused(() => off(p, true, A, tA), /비번/)) && offRows().length === 2, flat());
+  ok('AA no password, no 비번', refused(() => off([[d1, '01:00', '02:00']], true, A, ''), /비밀번호/) && offRows().length === 2);
+  // a 퇴근 left empty long ago has no known end, so its time counts as empty (the page's red row)
+  shiftSheet.appendRow(['aaold', d3, A, '03:00', '', '', '', '', d3.slice(0, 7)]);
+  off([[d3, '03:00', '05:00']], true, B, tB);
+  ok('AA a forgotten 퇴근 does not block it', offRows().length === 3, flat());
+  off([[d3, '03:00', '05:00']], false, B, tB);
+  shiftSheet.data = shiftSheet.data.filter(x => x[0] !== 'aaold');
+  // a shift entered over 비번 later: saved, and hours / usual come only from shifts
+  r = call('saveShift', ['', d2, B, '00:00', '06:00', '', offMon, tB]);
+  ok('AA a shift can be entered over 비번', r.shifts.some(s => s[3] === B && s[4] === '00:00') && r.offs.length === 2, r.offs);
+  off([[d2, '00:00', '08:00']], false, A, tA);
+  ok('AA ...and the 비번 under it can still be taken back', flat() === [d3, '22:00', '24:00', A].join(' '), flat());
+  const v2 = month().version;
+  exec("onEdit({ range: { getSheet: function () { return { getName: function () { return '비번'; } }; } } })");
+  ok('AA a hand edit of the 비번 sheet moves the version', month().version !== v2);
+  call('addMember', [A], '31949');
+  off([[d3, '10:00', '11:00']], true, A, tA, '31949');
+  ok('AA the other store has its own sheet', !!doc.getSheetByName('두왕점 비번') && month('31949').offs.length === 1 && month().offs.length === 1);
+  shiftSheet.data = keep;
+  if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
 }
 
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

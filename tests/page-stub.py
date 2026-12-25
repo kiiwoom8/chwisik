@@ -12,6 +12,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
+비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
 (calls without a g:… key get [접근]); ?deny=1 answers no instead of ok.
 인수인계 tab (any picked name): four made-up final 인수인계 receipts in 둘리점 this month, 전*훈 marked one (내가 했어요; setHandoverBy marks / takes back,
@@ -112,7 +113,7 @@ stub = r'''
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100, 10000], ["전병훈", 1, 1200, 2, 2400, 0, 0, 4000]], todo: [4, 4800] } : null;
-    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
+    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), offs: (o.offs || []).filter(function (x) { return win(m)([0, 0, x[0], 0, x[1]]); }), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
     return Q.get("own") && (!Q.get("admin") || VIEW === "name") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */
@@ -246,6 +247,15 @@ stub = r'''
       var o = DB[st], hit = null;
       o.shifts.forEach(function (s) { if (key && s[1] === key) hit = s; });
       if (hit) { hit[2] = date; hit[4] = a; hit[5] = b; hit[6] = memo; } else o.shifts.push([99, "n" + Date.now(), date, member, a, b, memo]);
+      o.ver++; return month(st, m);
+    },
+    setOff: function (st, parts, on, member, m) {
+      if (Q.get("offfail")) throw new Error("그 시간에 근무 기록이 있어요. (stub)");
+      var o = DB[st]; o.offs = o.offs || [];
+      parts.forEach(function (p) {
+        o.offs = o.offs.filter(function (x) { return !(x[0] === p[0] && x[1] < p[2] && p[1] < x[2]); });
+        if (on) o.offs.push([p[0], p[1], p[2], member]);
+      });
       o.ver++; return month(st, m);
     },
     deleteShift: function (st, key, member, m) {
