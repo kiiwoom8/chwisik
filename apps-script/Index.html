@@ -42,6 +42,21 @@
     --shadow-pop: 0 14px 36px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .05);
   }
 }
+/* GS25 skin (data-skin on <html>, set by skin()): the same tokens in GS25's blue. The dark block must set every token the light one sets, or the light value leaks into dark. */
+:root[data-skin="gs25"] {
+  --paper: #f4f7fb; --ink: #16202b; --muted: #56626f; --rule: #dde4ec; --line: #e8edf3; --band: #edf2f8;
+  --accent: #006fba; --accent-soft: #e7f2fb; --sel: #0b3a66;
+  --cost: #6b46c8; --cost-soft: #f1edfc; --cost-btn: #f0eef9; --cost-btn-ink: #5b45a0;
+  --scrim: rgba(12, 20, 30, .45); --ph: #74808d; --focus: #006fba; --snack-act: #5ccbe6;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="gs25"] {
+    --paper: #10161d; --sheet: #18202a; --ink: #e8edf2; --muted: #a2adb9; --rule: #2c3743; --line: #2c3743; --band: #232d38; --raise: #2f3b48;
+    --accent: #62c0f0; --accent-ink: #06192a; --accent-soft: #123650; --sel: #155382; --sel-ink: #e8edf2;
+    --cost: #b9a2ff; --cost-soft: #2a2348; --cost-ink: #140b2e; --cost-btn: #2d2946; --cost-btn-ink: #c5b5f5;
+    --pop: #1c2631; --pop-edge: #344250; --scrim: rgba(0, 0, 0, .55); --ph: #8e9aa7; --focus: #62c0f0; --snack-act: #0064b4;
+  }
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; overscroll-behavior-y: contain; }
 /* never wider than the screen: phones with big text / screen zoom (e.g. Galaxy Flip 4) had to scroll sideways.
@@ -846,11 +861,19 @@ body.gated { overflow: hidden; }
   }
   S.store = lsGet(K_STORE) || "";
   try { S.stores = JSON.parse(lsGet(K_STORES) || "[]") || []; } catch (e) { S.stores = []; }
+  skin();   // before the first paint: a phone on a GS25 store is blue from the start
   function sid() { return S.store || LEGACY_STORE; }
   function K(k) { return "chwisik." + k + (sid() === LEGACY_STORE ? "" : "." + sid()); }
   function curStore() { for (var i = 0; i < S.stores.length; i++) if (S.stores[i].id === sid()) return S.stores[i]; return null; }
   /** A 근무 일지 only store (no 전산: stores[].pos false). A store list cached before `pos` existed has no flag = a normal store. */
   function logOnly() { var cs = curStore(); return !!cs && cs.pos === false; }
+  /** The page wears the colours of the chain of the store this phone is on: GS25 blue, else (CU, no store yet) the green look. */
+  function skin() {
+    var cs = curStore(), gs = !!cs && cs.chain === "GS25", root = document.documentElement;
+    if (gs) root.setAttribute("data-skin", "gs25"); else root.removeAttribute("data-skin");
+    var bar = document.querySelector('meta[name="theme-color"][media*="dark"]');   // only the app loader's head has it
+    if (bar) bar.setAttribute("content", gs ? "#18202a" : "#1c1f21");
+  }
   var oldTokens = {}, sessionTokens = Object.create(null);
   function tokenKey(name) { return "chwisik.staffToken." + name; }
   /** Load the remembered name and the old per-store token map for upgrades. */
@@ -1237,6 +1260,7 @@ body.gated { overflow: hidden; }
     $("shTab").hidden = !sh;   // 지분: only when the server sent it (the two partners)
     if (S.view === "share" ? !sh : log && S.view !== "sum") S.view = "shift";
     document.body.classList.toggle("logonly", log);
+    skin();
     if (hoWho() !== HO_WHO) { HO = {}; HO_AT = {}; HO_ERR = {}; HO_OPEN = {}; HO_NEW = {}; HO_WHO = hoWho(); }
     if (hoOn && S.ready && !needPw(memberOf(S.me)) && !HO_BUSY[curMonth()] && !HO_ERR[curMonth()]) {
       if (!HO[curMonth()]) hoLoad(curMonth(), false, true);   // the tab's count; the tab itself shows placeholders until this answer is in

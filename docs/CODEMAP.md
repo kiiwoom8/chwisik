@@ -1,6 +1,6 @@
 # Code map — 직원 취식 목록
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 A guide to where things are in the code and how they connect. Functions are listed by name (search for `function <name>`), not by line number, so this file stays right when code moves. Keep it in sync with every change (see `CLAUDE.md`).
 
@@ -162,7 +162,7 @@ Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mam
 ### Functions by area
 
 - Tag kinds: `T_EAT` / `T_COST` / `T_VOID`, `TCLS` (kind → CSS class), `isLead(m)`, `canCost()` (the picked name is 관리자 / 매니저), `eatM()` (the picked name's 취식 금액 기준 is 매가: `members[].mp`), `seeCost()` (`canCost()` or the owner's account on Google 계정 기준: shows the 원가 tab and 월별 합계 원가 views), `kinds()` (the stamps a line gets: 취식 · 원가 · 폐기 or 취식 · 폐기).
-- Helpers: `$`, `fmt`, `lsGet`/`lsSet`/`lsDel`, `mk(tag, cls, text)`, `sid()` (store id), `K(name)` (localStorage key of this store), `curStore()`, `logOnly()` (this store's `pos` is false: 출근일지 only), `loadIdentity()`, `tok`/`setTok`, `isAuthErr`, `run(fn, …args)` (Promise, always with the store: `fetch` to `API` = `window.CHWISIK_API` in the app, else `google.script.run.api`; an answer for a store the phone has left never arrives), `pend(±1)` (top progress bar), `errMsg`, `status`, `memberOf`, `shortOf`.
+- Helpers: `$`, `fmt`, `lsGet`/`lsSet`/`lsDel`, `mk(tag, cls, text)`, `sid()` (store id), `K(name)` (localStorage key of this store), `curStore()`, `logOnly()` (this store's `pos` is false: 출근일지 only), `skin()` (`data-skin="gs25"` on `<html>` and the dark `theme-color` for a GS25 store; called once before the first paint and in `render()`), `loadIdentity()`, `tok`/`setTok`, `isAuthErr`, `run(fn, …args)` (Promise, always with the store: `fetch` to `API` = `window.CHWISIK_API` in the app, else `google.script.run.api`; an answer for a store the phone has left never arrives), `pend(±1)` (top progress bar), `errMsg`, `status`, `memberOf`, `shortOf`.
 - Time: `toMin`, `nowMin`, `todayStr`, `curMonth`, `addMonths(m, n)`, `monthRange()` (oldest − `MONTHS_BACK` … newest month the ‹ › switcher reaches), `dur`, `dowOf`, `dayLabel`, `dayEl` (red 일 / blue 토), `addDays`, `hm`, `shiftDays(list)` (`[[date, member, start, end]]` → `dayOf(date, member, start)`: the day a shift's hours count on; a 00:00 row after the same person's row ending 00:00 the day before counts on that day; used by `hoursTable()` and `renderShifts()`' day totals).
 - Shifts logic: `span(s, nowM)` (`{a, b, open, live, on, stale, e}`; `on` = working now, incl. a 퇴근 written ahead), `openShift` (my shift that is `on`), `workedAt(member, ts, grace)`, `workersAt(ts)`, `gapsOf(d, nowM)`, `gapFill(d, g, whole)` (내가 근무했어요's preset: the gap shaped by `S.usual[S.me]`, joined across midnight; `HANDOVER_MIN`), `checkDays()`, `overlapsOf(…)`.
 - Name filter: `whoNames()` (per view), `curWho()`, `renderWho()`.
