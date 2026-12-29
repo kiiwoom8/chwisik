@@ -558,8 +558,15 @@ export async function main() {
         stats.calls++;
         if (mode !== 'local' || !cfg.photoKey) { req.resume(); send(res, 200, JSON.stringify({ ok: false, err: '지금은 사진을 올릴 수 없어요.' })); return; }
         const len = Number(req.headers['content-length']) || 0;
-        if (len > PHOTO.body) {   // said by its length: refused before an upload slot or a buffer, the rest read and dropped
-          send(res, 413, JSON.stringify({ ok: false, err: PHOTO_BIG }), undefined, len > PHOTO.body * 3 ? { Connection: 'close' } : {});
+        if (len > PHOTO.body) {   // said by its length: refused without an upload slot or a buffer
+          const refuse = (extra) => send(res, 413, JSON.stringify({ ok: false, err: PHOTO_BIG }), undefined, extra);
+          if (len > PHOTO.body * 3) refuse({ Connection: 'close' });
+          else {   // read to its end and dropped first: an answer in mid-upload can reach the phone as a connection error
+            const slow = setTimeout(() => req.destroy(), PHOTO.readMs);
+            req.on('end', () => refuse());
+            req.on('close', () => clearTimeout(slow));
+            req.on('error', () => { /* the phone went away */ });
+          }
           req.resume();
           return;
         }
