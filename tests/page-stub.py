@@ -11,6 +11,9 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
+사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
+uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?galerr=1: the list
+can't be read, ?galempty=1: no sample pictures.
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
@@ -25,7 +28,7 @@ off = the account sees everything even with ?own=1, on = ?own=1 applies to the p
 header > 취식 금액 [원가 | 매가] (any picked name): setEatPrice keeps it on that name in both stores (members[].mp); ?pricefail=1 refuses it.
 The page keeps its data in localStorage: run localStorage.clear() in the console to start as a new phone.
 """
-import io, sys, re
+import io, os, struct, sys, re, zlib
 src, out = sys.argv[1], sys.argv[2]
 s = io.open(src, encoding='utf-8').read()
 stub = r'''
@@ -278,6 +281,53 @@ stub = r'''
       return { s: "ok", email: "staff@gmail.com", dev: "g:staff@gmail.com:" + "s".repeat(32) };
     }
   };
+  // 사진첩: Code.gs getPhotos / setPhotoTitle / deletePhoto and the VM's POST /api/photo (a fake XMLHttpRequest)
+  var PH = { "25377": Q.get("galempty") ? [] : [
+    { id: "a1".repeat(16), t: "튀김 조리 시간", by: "김성휘", at: d(1) + " 09:12" },
+    { id: "b2".repeat(16), t: "즉석 커피 기계 청소하는 방법 (아침 근무자)", by: "전병훈", at: d(3) + " 14:40" },
+    { id: "c3".repeat(16), t: "", by: "이국환", at: d(9) + " 22:05" }] };
+  var GONE = {}, FAILED = {};
+  function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
+  function photos(st, me) {
+    return { base: location.origin, list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
+  }
+  F.getPhotos = function (st, me) { if (Q.get("galerr")) throw new Error("사진 목록을 읽지 못했어요 (stub)"); return photos(st, me); };
+  F.setPhotoTitle = function (st, id, t, me) {
+    var p = (PH[st] || []).filter(function (x) { return x.id === id; })[0];
+    if (!p) throw new Error("없는 사진이에요.");
+    p.t = t; return photos(st, me).list.filter(function (x) { return x.id === id; })[0];
+  };
+  F.deletePhoto = function (st, id, on, me) {
+    var l = PH[st] = PH[st] || [];
+    if (on) l.forEach(function (p, i) { if (p.id === id) { GONE[id] = { p: p, i: i }; l.splice(i, 1); } });
+    else if (GONE[id]) l.splice(GONE[id].i, 0, GONE[id].p);
+    return photos(st, me);
+  };
+  window.XMLHttpRequest = function () {
+    var x = this, url = "";
+    x.upload = {};
+    x.open = function (m, u) { url = u; };
+    x.setRequestHeader = function () {};
+    x.send = function (body) {
+      body.text().then(function (s) {
+        var h = JSON.parse(s.slice(0, s.indexOf("\n"))), step = 0;
+        calls.push(h.store + ":upload:" + h.thumb + "/" + body.size + " " + h.w + "x" + h.h + " " + url);
+        var t = setInterval(function () {
+          step += 1;
+          if (x.upload.onprogress) x.upload.onprogress({ lengthComputable: true, loaded: step, total: 5 });
+          if (step < 5) return;
+          clearInterval(t);
+          var out;
+          if (Q.get("galfail") && !FAILED[h.id]) { FAILED[h.id] = 1; out = { ok: false, err: "올리지 못했어요 (stub)" }; }
+          else {
+            (PH[h.store] = PH[h.store] || []).unshift({ id: h.id, t: h.t, by: h.member, at: d(0) + " 10:00" });
+            out = { ok: true, r: { photo: photos(h.store, h.member).list[0] } };
+          }
+          x.status = 200; x.responseText = JSON.stringify(out); x.onload();
+        }, DELAY / 3);
+      });
+    };
+  };
   var calls = window.STUB_CALLS = [];
   function runner() {
     var ok = function () {}, bad = function () {};
@@ -325,4 +375,23 @@ stub = r'''
 '''
 s = s.replace('<base target="_top">', stub, 1)
 io.open(out, 'w', encoding='utf-8').write(s)
+
+def png(w, h, color):
+    """A tall sheet with dark lines, like a printed manual."""
+    rows = b''
+    for y in range(h):
+        row = bytearray(color * w)
+        if y % 90 < 26 and 80 < y < h - 80:
+            row[60 * 3:(w - 60 - (y // 90 % 4) * 90) * 3] = bytes((40, 40, 40)) * (w - 120 - (y // 90 % 4) * 90)
+        rows += b'\0' + bytes(row)
+    def chunk(k, v): return struct.pack('>I', len(v)) + k + v + struct.pack('>I', zlib.crc32(k + v))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+
+for pid, color in (('a1', (255, 236, 179)), ('b2', (200, 230, 255)), ('c3', (214, 245, 214))):
+    d = os.path.join(os.path.dirname(os.path.abspath(out)), 'photo', '25377', pid * 16)
+    os.makedirs(d, exist_ok=True)
+    data = png(900, 1200, bytes(color))
+    for kind in ('t', 'f'):
+        with open(os.path.join(d, kind), 'wb') as f:
+            f.write(data)
 print('stub page written')
