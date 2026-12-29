@@ -195,8 +195,8 @@ const BGF_URL = 'http://127.0.0.1:' + bgf.address().port;
 
 // ---------------- the server as a child process ----------------
 async function freePort() { const s = http.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; }
-async function startServer(dataDir, cfg) {
-  const port = await freePort();
+async function startServer(dataDir, cfg, fixedPort) {
+  const port = fixedPort || await freePort();
   const child = spawn(process.execPath, [path.join(HERE, 'chwisik-api.mjs')], {
     env: Object.assign({}, process.env, { CHWISIK_API_PORT: String(port), CHWISIK_API_DATA: dataDir, CHWISIK_API_CONFIG: path.join(TMP, 'none.json'),
       CHWISIK_API_SERVER: APP, CHWISIK_API_APP: APP, CHWISIK_API_TEST_CFG: JSON.stringify(cfg), TZ: 'Asia/Seoul' }),
@@ -567,6 +567,23 @@ if (bad) console.log(srv.log().slice(-3000));
     ok('H after a restart the key is the same and old links still work', fs.readFileSync(keyFile, 'utf8').trim() === key && g.status === 200, g.status);
   } finally { await s.stop(); }
   if (bad) console.log(s.log().slice(-2000));
+  // the nightly backup copies the pictures into the backup repo (here a local bare one); backup.mjs asks port 8793
+  const free = await new Promise(res => { const t = http.createServer(); t.once('error', () => res(false)); t.listen(8793, '127.0.0.1', () => t.close(() => res(true))); });
+  if (!free) console.log('skip  H backup mirror: port 8793 is taken');
+  else {
+    const repo = path.join(TMP, 'backup.git'), work = path.join(TMP, 'backup-work');
+    const git = args => new Promise(res => { let o = ''; const c = spawn('git', args); c.stdout.on('data', d => { o += d; }); c.on('exit', () => res(o)); });
+    await git(['init', '-q', '--bare', '-b', 'main', repo]);
+    s = await startServer(DATA, cfg, 8793);
+    try {
+      const run = () => new Promise(res => { let o = ''; const c = spawn(process.execPath, [path.join(HERE, 'backup.mjs')], { env: Object.assign({}, process.env, { CHWISIK_API_DATA: DATA, CHWISIK_BACKUP_DIR: work, CHWISIK_BACKUP_REPO: repo }) }); c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { o += d; }); c.on('exit', code => res([code, o])); });
+      const [code, out] = await run();
+      const names = (await git(['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'main'])).split('\n').filter(Boolean);
+      ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
+      const again = await run();
+      ok('H backup: a second run copies nothing twice', again[0] === 0 && !/[1-9]\d* new photo files/.test(again[1]), again);
+    } finally { await s.stop(); }
+  }
 }
 
 bgf.close();
