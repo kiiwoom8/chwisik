@@ -43,7 +43,7 @@ Start with `docs/DEVNOTES.md`, then `docs/CODEMAP.md` for the code you are about
 - `apps-script/Move.html`: what the old `/exec` link shows now: sends people to the one staff link (GitHub Pages) with their store and names (`?stay=1` = the old page).
 - `apps-script/Index.html`: the staff page (one-tap 취식 / 폐기, 저회전, 취소, 출근일지, monthly totals). The same file runs inside the Android app (it fetches it from the server), so keep it working in both modes: calls only through `run()`, new server functions listed in `apiFns_()`.
 - `app/`: Android app shell (Capacitor) + installable page. `.github/workflows/android.yml` builds the APK on push to `app/**`. The signing key is never committed.
-- `tests/`: `node tests/server.test.js` runs the server code against a mock of Apps Script (no Google, no BGF); `page-stub.py` makes a browser copy of the page with a fake server.
+- `tests/`: `node tests/server.test.js` runs the server code against a mock of Apps Script (no Google, no BGF); `page-stub.py` makes a browser copy of the page with a fake server; `python tests/gallery_drag_test.py` drags photos in it (run it after changing 사진첩).
 - `docs/DEVNOTES.md`: what it does, live resources, sheets and columns, Script Properties, BGF protocol, API shapes, page behavior, operations, gotchas.
 - `docs/CODEMAP.md`: function-by-function map of both files, data flows, recipes for common changes.
 - `docs/HISTORY.md`: every change with commit id and reason.

@@ -221,8 +221,9 @@ Row shape (from `getMonth`): `[sheetRow, key, time, name, qty, wprice, wamt, mam
 ## tests/
 
 - `mock.js` — loads `Code.gs` + `Oct2026.gs` into a Node `vm` with in-memory SpreadsheetApp (several files: `SpreadsheetApp.create` / `openById` for backups), PropertiesService, CacheService, LockService, ScriptApp, Utilities and a fake BGF behind `UrlFetchApp`. `exec(src)` = one Apps Script execution (resets the per-execution globals).
-- `server.test.js` — `node tests/server.test.js`: stores, caches, imports, nightly, passwords, backups and restore, access, 등급, 원가, 보기 기준, the 출근일지-only store, 지분 and 비번 (431 checks).
+- `server.test.js` — `node tests/server.test.js`: stores, caches, imports, nightly, passwords, backups and restore, access, 등급, 원가, 보기 기준, the 출근일지-only store, 지분, 비번 and the 사진첩 order (492 checks).
 - `page-stub.py` — writes a copy of `Index.html` with a fake `google.script.run.api` (two stores; `?gs=1` adds the 출근일지-only one, `?gs=1&share=1` its 지분 tab with made-up partners, `?share=pw`, `?sharefail=1`; 비번 is kept per store, `?offfail=1` refuses it) for the browser.
+- `gallery_drag_test.py` — `python tests/gallery_drag_test.py`: dragging photos in 사진첩 with real mouse and touch input in headless Chrome on the page stub (51 checks, under 2 minutes; needs playwright, not run by CI).
 
 ## Recipes
 
