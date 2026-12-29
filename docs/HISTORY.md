@@ -693,3 +693,11 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - Decision: 복사 is shown only to 관리자 / 매니저 and the owner's account. This is an agent's reading of the 캡처방지 rule, not something the owner said about copying; say so if staff should have it too.
 - Found in review and fixed: the 월별 합계 titles broke inside a word beside 복사 (`직원별 취 / 식`); they now wrap only between words.
 - Checked: `node tests/server.test.js`, `node vm/test.mjs`, `tests/gallery_drag_test.py`, and the page stub in headless Chrome at 360 px. Not verified: a real phone, the Android / iPhone apps, and `sw.js` / the loader while really offline.
+
+## 2026-12-30 — CI: the iPhone build takes a Mac only when one is needed
+
+- `iPhone app` failed again (run 52568647452, both attempts; before that 2026-12-01 and 12-04): "The job was not acquired by Runner of type hosted". GitHub had no free macOS runner within 15 minutes, so no step ran. The app and the code were fine. A rerun was no fix: the workflow still asked for a Mac on every push under `app/`.
+- There are no Apple secrets, so the job is only a compile check, and two of the three failed pushes changed nothing it compiles (`app/www` only; Android Java only). New Linux job `gate` in `ios.yml` skips the Mac for those and for the unsigned monthly run; `app/android-java/**` no longer starts the workflow. With the secrets set, every run builds and uploads as before.
+- `concurrency` moved from the workflow to the `build` job, so a page-only push can't cancel a native build that is still waiting.
+- Not solved, and not in our hands: a push that does change a native file can still find no Mac. Rerun it later. Other macOS labels are dropped too, so the label stays `macos-26`.
+- Checked: the gate's script on the real commits of the failed runs and on schedule / by hand / signing on (10 cases); actionlint.
