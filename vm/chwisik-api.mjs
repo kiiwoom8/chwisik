@@ -323,7 +323,7 @@ async function photoUpload(buf, script, key) {
   try { h = JSON.parse(buf.toString('utf8', 0, nl)); } catch (e) { return fail(PHOTO_BAD); }
   if (!h || typeof h.store !== 'string' || !PHOTO_STORE.test(h.store) || typeof h.id !== 'string' || !PHOTO_ID.test(h.id) ||
     !Number.isInteger(h.thumb) || h.thumb < 1 || !Number.isInteger(h.w) || !Number.isInteger(h.h)) return fail(PHOTO_BAD);
-  const thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb);
+  let thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb);
   if (thumb.length !== h.thumb || !orig.length) return fail(PHOTO_BAD);
   if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig) return fail(PHOTO_BIG);
   const x = imageExt(orig);
@@ -335,6 +335,7 @@ async function photoUpload(buf, script, key) {
     await fs.promises.writeFile(tmpOrig, orig, { mode: 0o600 });
     await fs.promises.writeFile(tmpThumb, thumb, { mode: 0o600 });
     const meta = { id: h.id, t: String(h.t || ''), w: h.w, h: h.h, n: orig.length, x };
+    buf = thumb = orig = null;   // the call below may wait behind a BGF read: 4 uploads of 6 MB must not stay in memory
     const sig = photoSign(key, ['add', h.store, meta.id, meta.w, meta.h, meta.n, x].join('|'));
     const body = JSON.stringify({ fn: 'addPhoto', args: [meta, sig, String(h.member || ''), String(h.token || '')], store: h.store, dev: String(h.dev || '') });
     const ts = Date.now(), job = { type: 'post', fn: 'addPhoto', body }, m = await script.call(job);
@@ -465,17 +466,20 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
 /** the request body as bytes. drain: read an over-long one to its end (up to 3 x max) so the refusal reaches the phone */
 function readRaw(req, max, drain) {
   return new Promise((resolve, reject) => {
-    let chunks = [], n = 0;
+    // req lives on after the body is read: once settled, its listeners must keep neither the body nor the promise that
+    // carries it, so they reach resolve / reject only through ok / no, which done() drops
+    let chunks = [], n = 0, ok = resolve, no = reject;
+    const done = (err, body) => { const f = err ? no : ok; ok = no = null; chunks = []; if (f) f(err || body); };
     const tooBig = () => Object.assign(new Error('too large'), { code: 413 });
     req.on('data', c => {
       n += c.length;
       if (n <= max) { chunks.push(c); return; }
       chunks = [];
-      if (!drain || n > max * 3) { reject(tooBig()); req.destroy(); }
+      if (!drain || n > max * 3) { done(tooBig()); req.destroy(); }
     });
-    req.on('end', () => (n > max ? reject(tooBig()) : resolve(Buffer.concat(chunks))));
-    req.on('error', reject);
-    req.on('close', () => { if (!req.complete) reject(new Error('closed')); });
+    req.on('end', () => done(n > max ? tooBig() : null, n > max ? null : Buffer.concat(chunks)));
+    req.on('error', e => done(e));
+    req.on('close', () => { if (!req.complete) done(new Error('closed')); });
   });
 }
 const readBody = (req, max) => readRaw(req, max).then(b => b.toString('utf8'));
@@ -544,7 +548,9 @@ export async function main() {
             send(res, 413, JSON.stringify({ ok: false, err: PHOTO_BIG }));
             return;
           } finally { clearTimeout(slow); }
-          const out = await photoUpload(buf, script, cfg.photoKey);
+          const answer = photoUpload(buf, script, cfg.photoKey);
+          buf = null;
+          const out = await answer;
           if (!out.ok) stats.errors++;
           send(res, 200, JSON.stringify(out));
         } finally { uploading--; }

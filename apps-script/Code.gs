@@ -3496,12 +3496,12 @@ function photoStamp_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-M
  *  or old password only turns `ed` and `mv` off. */
 function getPhotos(member, token) {
   access_();
-  if (!photoKey_()) return { base: '', list: [] };
+  if (!photoKey_()) return { base: '', list: [], max: PHOTO_MAX };
   var who = '';
   if (member) { try { who = authMember_(member, token).full; } catch (e) { who = ''; } }
   var live = photoLive_(photoRows_()).reverse().slice(0, PHOTO_MAX);
   return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''), mv: ownerCaller_() || !!who,
-    list: live.map(function (p) { return photoOut_(p, photoMay_(p, who)); }) };
+    list: live.map(function (p) { return photoOut_(p, photoMay_(p, who)); }), max: PHOTO_MAX };
 }
 
 /** Only the VM host calls this, after it has checked and stored the files: sig proves it. The same id again = a retry:
