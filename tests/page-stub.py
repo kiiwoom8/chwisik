@@ -10,10 +10,10 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?sharefail=1: setShare refuses),
 ?closed=1 (adds last month as a closed month: 월별 합계 shows its 월별 마감 numbers),
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
-?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
+?nightfail=2 (관리: 두왕점's nightly import failed that many nights in a row), ?autoout=1 (saveShift answers autoClosed: 전병훈 clocked out at the saved start), ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
 uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?movefail=1: movePhoto refuses (the order is kept over a reload, per tab), ?galerr=1: the list
-can't be read, ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login.
+can't be read, ?galmax=3: the photo cap the list reports (300 without it), ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login.
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
@@ -176,10 +176,22 @@ stub = r'''
     // 관리 (더보기 > 관리, ?admin=1): fake answers of the adminXxx calls (?admfail=1: every action refuses)
     adminInfo: function () {
       if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요.");
-      return { host: "vm", liveOff: ADM.liveOff, devPw: ADM.devPw,
+      // per store, like the server: 미등록 count this month (no 전산 = 0), full names on shift now, live photos, nights failed in a row
+      function tel(x) {
+        var o = DB[x.id], n = new Date(Date.now() + 540 * 60000).getUTCHours() * 60 + new Date().getUTCMinutes();
+        function min(h) { return +h.slice(0, 2) * 60 + +h.slice(3, 5); }
+        x.todoCount = o ? o.rows.filter(function (r) { return !r[8] && !r[13] && String(r[2]).slice(0, 7) === mon; }).length : 0;
+        x.workingNow = (o ? o.shifts : []).filter(function (s) { return s[2] === today && min(s[4]) <= n + 15 && (!s[5] || n < min(s[5])); }).map(function (s) { return s[3]; });
+        x.photoCount = (PH[x.id] || []).length;
+        x.nightlyFail = Q.get("nightfail") && x.id === "31949" ? Number(Q.get("nightfail")) : 0;
+        return x;
+      }
+      var info = { host: "vm", liveOff: ADM.liveOff, devPw: ADM.devPw,
         stores: [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", wait: "", system: "BGF 점포시스템", liveOk: Date.now() - 120000, liveErr: "", closed: prevMon },
                  { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", wait: ADM.pw2 ? "" : "pw", system: "BGF 점포시스템", liveOk: ADM.pw2 ? Date.now() : 0, liveErr: Q.get("liveerr") ? "로그인에 실패했어요" : "", closed: "" }].concat(Q.get("gs") ? [{ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", wait: "adapter", system: "GS25 점포 전산", liveOk: 0, liveErr: "", closed: "" }] : []),
         backups: ADM.backups, log: [["2026-12-04 00:01:12", "20261202~20261203", "12", "3", "OK"], ["2026-12-03 00:01:09", "[두왕점] 20261201~20261202", "4", "0", "OK"]] };
+      info.stores.forEach(tel);
+      return info;
     },
     adminSetBgfPw: function (st, id, pw) {
       if (Q.get("admfail")) throw new Error("하지 못했어요 (stub)");
@@ -250,7 +262,7 @@ stub = r'''
       var o = DB[st], hit = null;
       o.shifts.forEach(function (s) { if (key && s[1] === key) hit = s; });
       if (hit) { hit[2] = date; hit[4] = a; hit[5] = b; hit[6] = memo; } else o.shifts.push([99, "n" + Date.now(), date, member, a, b, memo]);
-      o.ver++; return month(st, m);
+      o.ver++; var res = month(st, m); if (Q.get("autoout")) res.autoClosed = [["전병훈", a]]; return res;
     },
     setOff: function (st, parts, on, member, m) {
       if (Q.get("offfail")) throw new Error("그 시간에 근무 기록이 있어요. (stub)");
@@ -291,7 +303,7 @@ stub = r'''
   function keep() { sessionStorage.setItem("stubPH", JSON.stringify(PH)); }
   function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
   function photos(st, me) {
-    return { base: location.origin, mv: !!me || !!Q.get("admin"), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
+    return { base: location.origin, mv: !!me || !!Q.get("admin"), max: Number(Q.get("galmax") || 300), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
   }
   F.getPhotos = function (st, me) { if (Q.get("galerr")) throw new Error("사진 목록을 읽지 못했어요 (stub)"); return photos(st, me); };
   F.movePhoto = function (st, id, next, me) {
