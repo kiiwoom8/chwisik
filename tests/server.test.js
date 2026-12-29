@@ -1522,7 +1522,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   const sh = sheetOf('갤러리'), keep = sh.data.map(x => x.slice());
   for (let i = 0; i < 299; i++) sh.appendRow([i.toString(16).padStart(32, '0'), '', U, '2026-01-01 00:00', '1', '1', '1', 'jpg', '', '']);
   r = list(U, tU);
-  ok('BB 300 live photos listed', r.ok && r.r.list.length === 300, r.ok ? r.r.list.length : r);
+  ok('BB 300 live photos listed', r.ok && r.r.list.length === 300 && r.r.max === 300, r.ok ? r.r.list.length : r);
   r = add(meta('d'), U, tU);
   ok('BB the 301st is refused', !r.ok && !rows('갤러리').some(x => x[0] === id('d')), r);
   r = call('deletePhoto', [id('a'), false, U, tU]);
@@ -1643,6 +1643,54 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('BC a phone that is not signed in cannot move', !r.ok && /^\[접근\]/.test(r.err) && snap() === before, r);
   exec("GRADES = {}");
   exec('delete globalThis.CHWISIK_VM');
+  if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
+}
+
+// ----- CC. 자동 퇴근 beside 월별 마감, live store lines for 관리, nights failed in a row -----
+{
+  const B = '31949', own = exec("accDev_('o@x')");
+  const call = (fn, args, dev) => JSON.parse(exec('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify({ fn, args, store: B, dev })) + ' } })').text);
+  const accOff = props.ACCESS_OFF; props.ACCESS_OFF = '1'; exec('GRADES = {}'); exec('delete globalThis.CHWISIK_VM');
+  const shB = doc.getSheetByName('두왕점 출근일지'), keepShifts = shB.data.map(x => x.slice());
+  const at = h => { const t = new Date(now.getTime() + h * 3600000); return [fmt(t, 'KST', 'yyyy-MM-dd'), fmt(t, 'KST', 'HH') + ':00']; };
+  shB.data = [keepShifts[0]];
+  call('addMember', ['차은우']); call('addMember', ['차은비']); call('addMember', ['차은서']);
+  const itB = doc.getSheetByName('두왕점 폐기목록'), keepItems = itB.data.map(x => x.slice());
+  itB.appendRow(['CC-old', '2020-01-31', '2020-01-31 10:00:00', '빵', 'c9', '간편식', 1, 500, 500, 900, 900, 'CC', '', '', '', '', '2020-01', '', '']);
+  call('adminReclose', [B, '2020-01'], own);
+  call('saveShift', ['', at(-9)[0], '차은우', at(-9)[1], '', '', mon, '']);
+  let r = call('saveShift', ['', at(-1)[0], '차은비', at(-1)[1], '', '', '2020-01', '']);
+  ok('CC 자동 퇴근 comes as autoClosed', r.ok && Array.isArray(r.r.autoClosed) && r.r.autoClosed.length === 1 && r.r.autoClosed[0][0] === '차은우', r.ok ? r.r.autoClosed : r);
+  ok("CC ...and the month's 마감 is still there", r.ok && r.r.closed && !Array.isArray(r.r.closed) && Array.isArray(r.r.closed.rows), r.ok ? r.r.closed : r);
+  // a closed shift that began yesterday and runs past now
+  shB.appendRow(['cc-night', at(-22)[0], '차은서', at(-22)[1], at(1)[1], '']);
+  const gal = doc.getSheetByName('두왕점 갤러리'), keepGal = gal.data.map(x => x.slice());
+  const line = () => call('adminInfo', [], own).r.stores.find(x => x.id === B);
+  const photos0 = line().photoCount;
+  gal.appendRow(['c'.repeat(32), '', '차은비', '2026-01-01 00:00', '1', '1', '1', 'jpg', '', '']);
+  gal.appendRow(['d'.repeat(32), '', '차은비', '2026-01-01 00:00', '1', '1', '1', 'jpg', '2026-01-02 00:00', '']);
+  let st = line();
+  ok('CC 관리: who is at work now, a night from yesterday too', st.workingNow.indexOf('차은비') >= 0 && st.workingNow.indexOf('차은서') >= 0 && st.workingNow.indexOf('차은우') < 0, st.workingNow);
+  ok('CC 관리: live photos counted, deleted ones not', st.photoCount === photos0 + 1, [photos0, st.photoCount]);
+  const month = day(0).slice(0, 7), rows = call('getMonth', [month, '', true, '']).r.rows;
+  ok("CC 관리: 미등록 count = this month's untagged non-저회전 lines", st.todoCount === rows.filter(x => !x[8] && !x[13]).length, [st.todoCount, rows.length]);
+  const v = call('getMonth', [mon, '']).r.version;
+  exec("onEdit({ range: { getSheet: function () { return { getName: function () { return '두왕점 갤러리'; } }; } } })");
+  ok('CC a hand edit of 갤러리 moves the version', call('getMonth', [mon, v]).r !== null);
+  ok('CC getPhotos says the cap without the host too', call('getPhotos', ['', '']).r.max === 300);
+  gal.data = keepGal; shB.data = keepShifts; itB.data = keepItems;
+
+  // nights failed in a row
+  const night = () => { delete cache['bgf_session|' + B]; try { exec("nightly({ triggerUid: 'id-nightly' })"); } catch (e) {} };
+  BGF.pw['25377'] = props.BGF_PW; BGF.pw[B] = 'changed-again';
+  delete props['NIGHTLY_FAIL_STREAK_' + B];
+  log.mail.length = 0; night();
+  ok('CC one failed night: counted, not urgent', line().nightlyFail === 1 && log.mail.some(m => /울산두왕점/.test(m)) && !log.mail.some(m => /긴급/.test(m)), [line().nightlyFail, log.mail]);
+  log.mail.length = 0; night();
+  ok('CC the 2nd in a row: urgent mail', line().nightlyFail === 2 && log.mail.some(m => /긴급 · 2일 연속 실패/.test(m)), log.mail);
+  ok('CC the other store has no streak', call('adminInfo', [], own).r.stores[0].nightlyFail === 0);
+  BGF.pw[B] = props.BGF_PW_31949; night();
+  ok('CC a good night clears it', line().nightlyFail === 0, line().nightlyFail);
   if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
 }
 
