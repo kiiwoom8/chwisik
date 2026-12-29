@@ -1510,7 +1510,7 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   r = call('setPhotoTitle', [id('a'), '가'.repeat(80), U, tU]);
   ok('BB the uploader renames it; a title is cut at 40 characters or refused', r.ok ? r.r.t.length === 40 : list(U, tU).r.list[1].t === '튀김 시간', r);
   r = call('setPhotoTitle', [id('a'), '=1+1', U, tU]);
-  ok('BB a title that looks like a formula stays text', r.ok && r.r.t === '=1+1', r);
+  ok('BB a title that looks like a formula loses its leading =, like other free text', r.ok && r.r.t === '1+1', r);
   r = call('deletePhoto', [id('a'), true, U, tU]);
   ok('BB delete: gone from the list, the row is kept for 되돌리기', r.ok && titles(r) === '새 것' && rows('갤러리').length === 2, r);
   r = call('deletePhoto', [id('a'), false, U, tU]);
