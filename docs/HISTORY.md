@@ -648,3 +648,11 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
   - From 지현's review: the snack's 되돌리기 is sent after the mark was saved (two calls at once could run in either order and bring the row back); hand-edited rows are read with the same checks as new ones; the two buttons' tap areas no longer overlap; section AA uses fixed June dates (days counted back from today failed on the 2nd of a month).
   - `tests/server.test.js`: new section AA. Its section Y now dates its test shift yesterday: a 09:00 shift dated today was refused as a future time when the tests ran before 08:00 KST. `tests/page-stub.py`: fake `setOff` (`?offfail=1`).
   - Checked: `node --check`, server tests 431 passed, `node vm/test.mjs` 70 passed, the page stub at 360 px (light, dark, GS25 skin): mark, take back, refused save, no sideways scroll, no page errors; 되돌리기 tapped while the save was still on its way (`?delay=1500`); section AA with the clock on the 1st, 2nd and 31st. **Not verified:** on a real phone or against the live sheet.
+
+## 2026-12-30 — 사진첩: a picture gallery per store
+
+- **Why** (owner): "in many cases we have to upload some images to chiwisik such as fry cocking duration manual etc. implement the function to chwisik. each store should have separate gallery and then we should be able to save those images to a devices. implement it smart so ux doesn't get disturbed".
+- One 사진첩 button in the header; nothing is loaded until it is tapped, so the other screens are unchanged. Rows in a 갤러리 sheet per store, image files on the VM behind signed links (docs/DEVNOTES.md → 사진첩). No new APK.
+- Choices: any signed-in worker with a picked name uploads; only the uploader, a 관리자 / 매니저 or the owner's account renames or deletes; a delete can be taken back and the files stay 30 days; the nightly backup keeps every picture.
+- A leading `=` is dropped from a title, as in other free text.
+- Tests: `tests/server.test.js` section BB, `vm/test.mjs` section H (with the backup copy).
