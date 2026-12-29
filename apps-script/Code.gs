@@ -135,6 +135,7 @@ var SH_HANDOVER = '인수인계';   // who did each 인수인계 receipt (내가
 var SH_HONOTE = '인수인계 메모';   // workers' notes on 인수인계 receipts: 영수증, 메모번호, 직원, 시각, 내용, 정정 과부족
 var SH_SHARE = '지분 이체';   // 지분 tab: every entry, change and deletion of a transfer between the two partners (never rewritten)
 var SH_OFF = '비번';   // stretches the store was closed because no one could work: 날짜, 시작, 끝 (up to 24:00, one day per row), 직원 (who marked it), 등록시각
+var SH_PHOTO = '갤러리';   // 사진첩: one row a photo (the image files live on the VM, vm/chwisik-api.mjs)
 
 // 폐기목록 columns (1-based)
 var C = { KEY: 1, DATE: 2, TIME: 3, NAME: 4, CODE: 5, CAT: 6, QTY: 7, WPRICE: 8, WAMT: 9, MPRICE: 10, MAMT: 11, CHIT: 12, TYPE: 13, WHO: 14, MEMBER: 15, AT: 16, MONTH: 17, NOTE: 18, SRC: 19 };
@@ -1660,6 +1661,7 @@ function apiFns_() {
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
     setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
     getShare: getShare, setShare: setShare,
+    getPhotos: getPhotos, addPhoto: addPhoto, setPhotoTitle: setPhotoTitle, deletePhoto: deletePhoto,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -1710,7 +1712,7 @@ function api(store, fn, args, dev) {
 
 /* ======================= VM 이사 (leaving Apps Script) =======================
  * docs/DEVNOTES.md → The VM. This same file runs on Apps Script and on the owner's Oracle VM (vm/: node:vm over durable
- * stand-ins of the Apps Script services); there the host defines CHWISIK_VM = { execUrl, apiUrl } before this file runs.
+ * stand-ins of the Apps Script services); there the host defines CHWISIK_VM = { execUrl, apiUrl, photoKey } before this file runs.
  * tools/vm_move.py moves the data with these switches (Script Properties):
  *   FROZEN = '1'      every write answers VM_FROZEN_MSG (staff tap again a minute later), refreshNow imports nothing,
  *                     the triggers and hand-edit versions do nothing: the data holds still while it is copied
@@ -1721,7 +1723,7 @@ function api(store, fn, args, dev) {
  */
 var VM_KEY_HASH = 'oLFk1IkJGdITkNo65e09QLdJODnPVEsZ4LxXcLxZIiU';
 var VM_FROZEN_MSG = '잠시 점검 중이에요. 1분 뒤 다시 눌러 주세요.';
-var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow', 'getHandover', 'getShare'];   // answered while frozen
+var VM_READ_FNS_ = ['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'adminInfo', 'adminExport', 'refreshNow', 'getHandover', 'getShare', 'getPhotos'];   // answered while frozen
 var DOC_TITLE = '직원 취식 목록';
 function onVm_() { return typeof CHWISIK_VM === 'object' && !!CHWISIK_VM; }
 function frozen_() { return gget_('FROZEN') === '1'; }
@@ -3435,6 +3437,130 @@ function setOff(parts, on, memberFull, month, token) {
   });
   noteActor_(memberFull);
   return getMonth(month || '', '', false, memberFull, token);
+}
+
+/* ---- 사진첩 ----
+ * A store's own pictures (manuals, cooking times, ...). This script keeps one row a photo in that store's sheet; the image
+ * files are the VM host's (vm/chwisik-api.mjs: POST /api/photo, GET /photo/<store>/<id>/t|f). Anyone signed in sees the
+ * store's photos; a picked name uploads; the uploader, a 관리자 / 매니저 or the owner's account renames and deletes. A
+ * delete only marks the row (it can be taken back) and the files go PHOTO_KEEP_DAYS later, at the next upload. */
+var PHOTO_HEADERS = ['id', '제목', '올린 사람', '올린 시각', '가로', '세로', '크기', '형식', '지운 시각', '지운 사람'];
+var PHOTO_MAX = 300, PHOTO_TITLE_MAX = 40, PHOTO_BYTES_MAX = 5 * 1024 * 1024, PHOTO_SIDE_MAX = 20000, PHOTO_KEEP_DAYS = 30;
+var PHOTO_ID_RE = /^[0-9a-f]{32}$/;
+var PHOTO_URL_STEP_MS = 12 * 3600000;   // view links live 12-24 h and stay the same for 12 h, so the phone's cache works
+var PHOTO_GONE_MSG = '없는 사진이에요. 새로고침해 주세요.';
+var PHOTO_FULL_MSG = '사진이 ' + PHOTO_MAX + '장이에요. 안 쓰는 사진을 지운 뒤 해 주세요.';
+
+/** The host's signing key ('' on Apps Script: no 사진첩 there). */
+function photoKey_() { return (onVm_() && CHWISIK_VM.photoKey) || ''; }
+function photoSig_(msg) { return b64_(Utilities.computeHmacSha256Signature(msg, photoKey_())); }
+function photoNeedKey_() { if (!photoKey_()) throw new Error('사진첩은 지금 쓸 수 없어요.'); }
+function photoSheet_() {
+  var name = sheetName_(SH_PHOTO), sh = doc_().getSheetByName(name);
+  if (sh) return sh;
+  sh = doc_().insertSheet(name, doc_().getNumSheets());
+  sh.getRange('A:J').setNumberFormat('@');
+  sh.getRange(1, 1, 1, PHOTO_HEADERS.length).setValues([PHOTO_HEADERS]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  return sh;
+}
+/** This store's photo rows, oldest first, deleted ones too. A read never makes the sheet. */
+function photoRows_() {
+  var sh = doc_().getSheetByName(sheetName_(SH_PHOTO)), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, PHOTO_HEADERS.length).getDisplayValues().map(function (r, i) {
+    return { row: i + 2, id: r[0], t: r[1], by: r[2], at: r[3], w: Number(r[4]) || 0, h: Number(r[5]) || 0, n: Number(r[6]) || 0, x: r[7], delAt: r[8], delBy: r[9] };
+  }).filter(function (p) { return PHOTO_ID_RE.test(p.id); });
+}
+function photoLive_(rows) { return rows.filter(function (p) { return !p.delAt; }); }
+function photoTitle_(t) {
+  t = String(t || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^=+/, '');
+  return Array.from(t).slice(0, PHOTO_TITLE_MAX).join('').trim();   // by characters: never half an emoji
+}
+/** May `who` (a full name whose password is good, '' = nobody) rename or delete p? */
+function photoMay_(p, who) { return ownerCaller_() || (!!who && (who === p.by || seesAll_(gradeOf_(who)))); }
+/** The acting name for a change. The owner's account may act with no name picked; everyone else needs a good name. */
+function photoActor_(member, token) {
+  if (!ownerCaller_()) return authMember_(member, token).full;
+  try { return authMember_(member, token).full; } catch (e) { return ''; }
+}
+function photoOut_(p, mayEdit) {
+  var exp = (Math.floor(Date.now() / PHOTO_URL_STEP_MS) + 2) * PHOTO_URL_STEP_MS;
+  return { id: p.id, t: p.t, by: p.by, at: p.at, w: p.w, h: p.h, n: p.n, x: p.x, ed: mayEdit,
+    q: 'e=' + exp + '&s=' + photoSig_('get|' + store_().id + '|' + p.id + '|' + exp).slice(0, 32) };
+}
+function photoStamp_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd HH:mm'); }
+
+/** { base: the VM's address, list: this store's photos, newest first }. A wrong or old password only turns `ed` off. */
+function getPhotos(member, token) {
+  access_();
+  if (!photoKey_()) return { base: '', list: [] };
+  var who = '';
+  if (member) { try { who = authMember_(member, token).full; } catch (e) { who = ''; } }
+  var live = photoLive_(photoRows_()).reverse().slice(0, PHOTO_MAX);
+  return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''),
+    list: live.map(function (p) { return photoOut_(p, photoMay_(p, who)); }) };
+}
+
+/** Only the VM host calls this, after it has checked and stored the files: sig proves it. The same id again = a retry:
+ *  { photo, dup: true }, no second row. purge: ids deleted over PHOTO_KEEP_DAYS ago, their rows gone, files the host's. */
+function addPhoto(meta, sig, member, token) {
+  access_();
+  photoNeedKey_();
+  var m = meta || {}, id = String(m.id || ''), w = Number(m.w), h = Number(m.h), n = Number(m.n), x = String(m.x || '');
+  if (String(sig || '') !== photoSig_(['add', store_().id, id, w, h, n, x].join('|'))) throw new Error('올리기 요청이 이상해요.');
+  var side = function (v) { return v % 1 === 0 && v >= 1 && v <= PHOTO_SIDE_MAX; };
+  if (!PHOTO_ID_RE.test(id) || !side(w) || !side(h) || !(n % 1 === 0 && n >= 1 && n <= PHOTO_BYTES_MAX) || !/^(jpg|png|webp)$/.test(x)) throw new Error('올리기 요청이 이상해요.');
+  var out = withLock_(function () {
+    var who = authMember_(member, token).full;
+    var rows = photoRows_(), had = rows.filter(function (p) { return p.id === id; })[0];
+    if (had) return { photo: photoOut_(had, photoMay_(had, who)), dup: true, purge: [] };
+    if (photoLive_(rows).length >= PHOTO_MAX) throw new Error(PHOTO_FULL_MSG);
+    var sh = photoSheet_(), cut = photoStamp_(Date.now() - PHOTO_KEEP_DAYS * 86400000), purge = [];
+    rows.slice().reverse().forEach(function (p) {   // from the bottom: the rows above keep their numbers
+      if (p.delAt && p.delAt < cut) { sh.deleteRow(p.row); purge.push(p.id); }
+    });
+    var p = { id: id, t: photoTitle_(m.t), by: who, at: photoStamp_(Date.now()), w: w, h: h, n: n, x: x };
+    var at = sh.getLastRow() + 1;
+    sh.getRange(at, 1, 1, PHOTO_HEADERS.length).setNumberFormat('@').setValues([[p.id, p.t, p.by, p.at, String(w), String(h), String(n), x, '', '']]);
+    return { photo: photoOut_(p, true), dup: false, purge: purge };
+  });
+  noteActor_(member);
+  return out;
+}
+
+/** Rename ('' = no title). Returns the photo. */
+function setPhotoTitle(id, title, member, token) {
+  access_();
+  photoNeedKey_();
+  var out = withLock_(function () {
+    var who = photoActor_(member, token);
+    var p = photoLive_(photoRows_()).filter(function (x) { return x.id === id; })[0];
+    if (!p) throw new Error(PHOTO_GONE_MSG);
+    if (!photoMay_(p, who)) throw new Error('올린 사람이나 관리자 · 매니저만 바꿀 수 있어요.');
+    p.t = photoTitle_(title);
+    photoSheet_().getRange(p.row, 2).setNumberFormat('@').setValue(p.t);
+    return photoOut_(p, true);
+  });
+  noteActor_(member);
+  return out;
+}
+
+/** on = true: delete (only marked), false: take the delete back. Returns getPhotos. */
+function deletePhoto(id, on, member, token) {
+  access_();
+  photoNeedKey_();
+  withLock_(function () {
+    var who = photoActor_(member, token);
+    var rows = photoRows_(), p = rows.filter(function (x) { return x.id === id; })[0];
+    if (!p) throw new Error(PHOTO_GONE_MSG);
+    if (!photoMay_(p, who)) throw new Error('올린 사람이나 관리자 · 매니저만 지울 수 있어요.');
+    if (!!p.delAt === !!on) return;   // already as asked
+    if (!on && photoLive_(rows).length >= PHOTO_MAX) throw new Error(PHOTO_FULL_MSG);
+    photoSheet_().getRange(p.row, 9, 1, 2).setNumberFormat('@').setValues([on ? [photoStamp_(Date.now()), who || '사장님'] : ['', '']]);
+  });
+  noteActor_(member);
+  return getPhotos(member, token);
 }
 
 function addMember(full) {

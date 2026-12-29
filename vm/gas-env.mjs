@@ -369,7 +369,7 @@ function evaluateTemplate(src, data) {
 
 /**
  * The context with Code.gs loaded. dataDir holds props/ and docs/; appDir the .html files; serverFiles the .gs files in
- * load order; cfg {ownerEmail, execUrl, apiUrl, fetchHosts, allowHttp}; hooks {fetch(req) -> res (synchronous), mail(m),
+ * load order; cfg {ownerEmail, execUrl, apiUrl, photoKey, fetchHosts, allowHttp}; hooks {fetch(req) -> res (synchronous), mail(m),
  * now()}. run(expr or fn) = one execution: the server files run again first, so every global starts fresh like a new
  * Apps Script execution, then the call; both stores are fsynced before it returns.
  */
@@ -523,7 +523,7 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
   const makeCtx = () => vm.createContext({
     console: { log: none, info: none, warn: none, error: (...a) => (hooks.log || none)('console.error', ...a) },
     Logger: { log: none },
-    CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },
+    CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '', photoKey: cfg.photoKey || '' },
     PropertiesService: { getScriptProperties: () => propsApi, getUserProperties: () => propsApi },
     CacheService: { getScriptCache: () => cacheApi, getUserCache: () => cacheApi },
     LockService: { getScriptLock: () => lockApi },

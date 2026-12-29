@@ -7,6 +7,7 @@
 // Modes, from <data>/mode at start (restart to change): `local` serves from the stores; anything else is `proxy`:
 // every POST is forwarded unchanged to Apps Script (config `upstream`) and GET /exec redirects there, so clients can
 // use this address before the data moves (tools/vm_move.py moves it).
+// 사진첩 (local mode): POST /api/photo takes a picture, GET /photo/<store>/<id>/t|f serves it through a signed link.
 // The host also runs the time triggers the server code made (ScriptApp stand-in: nightly 00:01 KST, liveTick every
 // 5 min), sends MailApp's mails (smtp.mjs; none without config smtp) and mails the owner when a trigger run fails.
 //   node chwisik-api.mjs                 the service
@@ -16,7 +17,8 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker, MessageChannel } from 'node:worker_threads';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { sendMail } from './smtp.mjs';
 import { formatDate } from './gas-env.mjs';
@@ -93,7 +95,7 @@ class Script {
     this.worker = new Worker(path.join(HERE, 'script-worker.mjs'), {
       workerData: {
         dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir), fetchPort: port1, nestPort: nest.port1, flag,
-        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', props: this.cfg.props || null, propsReplace: this.cfg.propsReplace || null, fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
+        cfg: { ownerEmail: this.cfg.ownerEmail || '', execUrl: this.cfg.execUrl || '', apiUrl: this.cfg.apiUrl || '', photoKey: this.cfg.photoKey || '', props: this.cfg.props || null, propsReplace: this.cfg.propsReplace || null, fetchHosts: this.cfg.fetchHosts, allowHttp: !!this.cfg.allowHttp }
       },
       transferList: [port1, nest.port1],
       resourceLimits: { maxOldGenerationSizeMb: this.cfg.workerHeapMb || 160 }
@@ -274,6 +276,119 @@ class Mailer {
   }
 }
 
+// ---- 사진첩: the image files (docs/DEVNOTES.md → 사진첩). The script keeps the rows (Code.gs addPhoto, getPhotos, ...), the
+// bytes never go through it: <data>/photos/<store>/<id>.<jpg|png|webp> + <id>.t.jpg. <data>/photos/.key (made once, never
+// backed up or answered) signs the upload for addPhoto and the view links getPhotos hands out.
+const PHOTO = { orig: 5 * 1024 * 1024, thumb: 300 * 1024, body: 6 * 1024 * 1024, header: 4096, atOnce: 4, readMs: 180000 };
+const PHOTO_ID = /^[0-9a-f]{32}$/, PHOTO_STORE = /^[A-Za-z0-9-]{1,40}$/;
+const PHOTO_TYPE = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const PHOTO_BAD = '올리기 요청이 이상해요.', PHOTO_BIG = '사진이 너무 커요 (5MB까지).';
+const photoDir = () => path.join(CFG.data, 'photos');
+const photoSign = (key, msg) => createHmac('sha256', key).update(msg, 'utf8').digest('base64url');
+
+/** the signing key in <dir>/.key, made on the first start; also drops half-written uploads left by a stop */
+function photoKey(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const f of fs.readdirSync(dir)) if (f.endsWith('.tmp')) fs.rmSync(path.join(dir, f), { force: true });
+  const file = path.join(dir, '.key');
+  try {
+    const k = fs.readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/.test(k)) return k;
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const k = randomBytes(32).toString('hex');
+  fs.writeFileSync(file + '.tmp', k, { mode: 0o600 });
+  fs.renameSync(file + '.tmp', file);
+  return k;
+}
+
+/** 'jpg' | 'png' | 'webp' from the first bytes, else '' (what the phone says the file is doesn't count) */
+function imageExt(b) {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return '';
+}
+
+/**
+ * One upload: a JSON header line {store, dev, member, token, id, t, w, h, thumb: <bytes>}, then the thumbnail (jpeg), then
+ * the picture. The files wait as .tmp until the script has accepted the row (it checks the account, the name and the
+ * store); the same id again is a retry and only fills in a file that is missing. -> the /api answer
+ */
+async function photoUpload(buf, script, key) {
+  const fail = (err) => ({ ok: false, err });
+  const nl = buf.indexOf(10);
+  if (nl < 2 || nl > PHOTO.header) return fail(PHOTO_BAD);
+  let h;
+  try { h = JSON.parse(buf.toString('utf8', 0, nl)); } catch (e) { return fail(PHOTO_BAD); }
+  if (!h || typeof h.store !== 'string' || !PHOTO_STORE.test(h.store) || typeof h.id !== 'string' || !PHOTO_ID.test(h.id) ||
+    !Number.isInteger(h.thumb) || h.thumb < 1 || !Number.isInteger(h.w) || !Number.isInteger(h.h)) return fail(PHOTO_BAD);
+  const thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb);
+  if (thumb.length !== h.thumb || !orig.length) return fail(PHOTO_BAD);
+  if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig) return fail(PHOTO_BIG);
+  const x = imageExt(orig);
+  if (!x || imageExt(thumb) !== 'jpg') return fail('jpg · png · webp 사진만 올릴 수 있어요.');
+
+  const dir = photoDir(), part = path.join(dir, randomBytes(12).toString('hex'));
+  const tmpOrig = part + '.f.tmp', tmpThumb = part + '.t.tmp';
+  try {
+    await fs.promises.writeFile(tmpOrig, orig, { mode: 0o600 });
+    await fs.promises.writeFile(tmpThumb, thumb, { mode: 0o600 });
+    const meta = { id: h.id, t: String(h.t || ''), w: h.w, h: h.h, n: orig.length, x };
+    const sig = photoSign(key, ['add', h.store, meta.id, meta.w, meta.h, meta.n, x].join('|'));
+    const body = JSON.stringify({ fn: 'addPhoto', args: [meta, sig, String(h.member || ''), String(h.token || '')], store: h.store, dev: String(h.dev || '') });
+    const ts = Date.now(), job = { type: 'post', fn: 'addPhoto', body }, m = await script.call(job);
+    timeFn('addPhoto', ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
+    if (m.err) return fail(m.err);
+    const out = JSON.parse(m.text);
+    if (!out.ok) return out;   // [접근] / [비밀번호] / the script's own refusals, as they are
+    const r = out.r, sdir = path.join(dir, h.store);
+    await fs.promises.mkdir(sdir, { recursive: true, mode: 0o700 });
+    const place = async (tmp, name) => {
+      const to = path.join(sdir, name);
+      if (r.dup && fs.existsSync(to)) return;
+      await fs.promises.rename(tmp, to);
+    };
+    if (!r.dup || r.photo.x === x) await place(tmpOrig, h.id + '.' + x);
+    await place(tmpThumb, h.id + '.t.jpg');
+    for (const id of r.purge || []) {
+      if (!PHOTO_ID.test(id)) continue;
+      for (const end of ['.t.jpg', '.jpg', '.png', '.webp']) await fs.promises.rm(path.join(sdir, id + end), { force: true });
+    }
+    return { ok: true, r: { photo: r.photo } };
+  } finally {
+    await fs.promises.rm(tmpOrig, { force: true });
+    await fs.promises.rm(tmpThumb, { force: true });
+  }
+}
+
+/** the link's signature (getPhotos made it) is good and not expired */
+function photoLinkOk(key, store, id, params) {
+  const e = params.get('e') || '', s = Buffer.from(params.get('s') || '');
+  if (!key || !/^\d{10,16}$/.test(e) || Number(e) <= Date.now()) return false;
+  const want = Buffer.from(photoSign(key, ['get', store, id, e].join('|')).slice(0, 32));
+  return s.length === want.length && timingSafeEqual(s, want);
+}
+
+/** GET /photo/<store>/<id>/t|f, the signature already checked; &dl=1&n=<title> saves it under that name */
+async function photoFile(res, store, id, kind, params) {
+  const base = path.join(photoDir(), store, id);
+  let file = '', ext = 'jpg', size = 0;
+  for (const x of kind === 't' ? ['jpg'] : Object.keys(PHOTO_TYPE)) {
+    const f = base + (kind === 't' ? '.t.jpg' : '.' + x);
+    try { size = (await fs.promises.stat(f)).size; file = f; ext = x; break; } catch (e) { /* not this one */ }
+  }
+  if (!file) { send(res, 404, JSON.stringify({ ok: false, err: 'not found' })); return; }
+  const headers = Object.assign({ 'Content-Type': PHOTO_TYPE[ext], 'Content-Length': size, 'Cache-Control': 'private, max-age=43200, immutable', 'X-Content-Type-Options': 'nosniff' }, CORS);
+  if (params.get('dl') === '1') {
+    const title = (params.get('n') || '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').trim();
+    const name = Array.from(title).slice(0, 60).join('') || '사진';   // by characters: half an emoji can't be encoded
+    const enc = encodeURIComponent(name + '.' + ext).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    headers['Content-Disposition'] = 'attachment; filename="photo.' + ext + '"; filename*=UTF-8\'\'' + enc;
+  }
+  res.writeHead(200, headers);
+  pipeline(fs.createReadStream(file), res, () => { /* the phone went away */ });
+}
+
 // ---- HTTP
 const GSR_POLYFILL = '<script>(function(){var api=location.pathname.replace(/\\/exec$/,"")+"/gsr";' +
   'function runner(ok,fail){var o={withSuccessHandler:function(f){return runner(f,fail)},withFailureHandler:function(f){return runner(ok,f)},withUserObject:function(){return p}};' +
@@ -346,14 +461,23 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store' }, CORS, extra));
   res.end(body);
 }
-function readBody(req, max) {
+/** the request body as bytes. drain: read an over-long one to its end (up to 3 x max) so the refusal reaches the phone */
+function readRaw(req, max, drain) {
   return new Promise((resolve, reject) => {
-    const chunks = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > max) { reject(Object.assign(new Error('too large'), { code: 413 })); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    let chunks = [], n = 0;
+    const tooBig = () => Object.assign(new Error('too large'), { code: 413 });
+    req.on('data', c => {
+      n += c.length;
+      if (n <= max) { chunks.push(c); return; }
+      chunks = [];
+      if (!drain || n > max * 3) { reject(tooBig()); req.destroy(); }
+    });
+    req.on('end', () => (n > max ? reject(tooBig()) : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
+    req.on('close', () => { if (!req.complete) reject(new Error('closed')); });
   });
 }
+const readBody = (req, max) => readRaw(req, max).then(b => b.toString('utf8'));
 
 export async function main() {
   const cfg = readJson(CFG.config, {});
@@ -362,8 +486,10 @@ export async function main() {
   try { mode = fs.readFileSync(path.join(CFG.data, 'mode'), 'utf8').trim() === 'local' ? 'local' : 'proxy'; } catch (e) { /* proxy */ }
   const t0 = Date.now();
   const mailer = new Mailer(cfg);
-  let script = null, sched = null;
+  let script = null, sched = null, uploading = 0;
+  cfg.photoKey = '';   // made here only, whatever config.json says
   if (mode === 'local') {
+    try { cfg.photoKey = photoKey(photoDir()); } catch (e) { log('사진첩 off, no key:', errText(e)); }
     script = new Script(cfg);
     script.onMail = (m) => mailer.send(m);
     sched = new Scheduler(script, path.join(CFG.data, 'sched.json'), (fn, err) => mailer.send({
@@ -395,7 +521,34 @@ export async function main() {
     try {
       if (req.method === 'OPTIONS') { send(res, 204, ''); return; }
       if (p === '/api/ping') { send(res, 200, JSON.stringify({ ok: true, mode, now: Date.now() })); return; }
-      if (!allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }
+      const pic = req.method === 'GET' && /^\/photo\/([A-Za-z0-9-]{1,40})\/([0-9a-f]{32})\/(t|f)$/.exec(p);
+      // a good link doesn't count against the rate bucket: one gallery page asks for hundreds of thumbnails
+      const signed = !!pic && photoLinkOk(cfg.photoKey, pic[1], pic[2], url.searchParams);
+      if (!signed && !allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }
+      if (pic) {
+        if (!signed) { send(res, 403, JSON.stringify({ ok: false, err: '사진 주소가 지났어요. 사진첩을 다시 열어 주세요.' })); return; }
+        await photoFile(res, pic[1], pic[2], pic[3], url.searchParams);
+        return;
+      }
+      if (p === '/api/photo' && req.method === 'POST') {
+        stats.calls++;
+        if (mode !== 'local' || !cfg.photoKey) { req.resume(); send(res, 200, JSON.stringify({ ok: false, err: '지금은 사진을 올릴 수 없어요.' })); return; }
+        if (uploading >= PHOTO.atOnce) { req.resume(); send(res, 503, JSON.stringify({ ok: false, err: '사진을 올리는 사람이 많아요. 잠시 후 다시 해 주세요.' })); return; }
+        uploading++;
+        const slow = setTimeout(() => req.destroy(), PHOTO.readMs);
+        try {
+          let buf;
+          try { buf = await readRaw(req, PHOTO.body, true); } catch (e) {
+            if (e.code !== 413) throw e;
+            send(res, 413, JSON.stringify({ ok: false, err: PHOTO_BIG }));
+            return;
+          } finally { clearTimeout(slow); }
+          const out = await photoUpload(buf, script, cfg.photoKey);
+          if (!out.ok) stats.errors++;
+          send(res, 200, JSON.stringify(out));
+        } finally { uploading--; }
+        return;
+      }
       if (p === '/api/backup' && req.method === 'GET') {   // vm/backup.mjs on the VM itself only (Caddy always adds X-Forwarded-For)
         const local = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
         if (!local || mode !== 'local') { send(res, 404, JSON.stringify({ ok: false, err: 'not found' })); return; }
@@ -479,7 +632,7 @@ async function runOnce(expr) {
   const fetched = await import('node:child_process');
   const env = createGasEnv({
     dataDir: CFG.data, appDir: CFG.appDir, serverFiles: serverFiles(CFG.serverDir),
-    cfg: { ownerEmail: cfg.ownerEmail || '', execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },
+    cfg: { ownerEmail: cfg.ownerEmail || '', execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '' },   // no photoKey: 사진첩 calls are the service's
     hooks: {
       fetch: (req) => {   // synchronous, through curl (the command line only)
         const args = ['-sS', '-m', '30', '-X', req.method, '-D', '-', '-o', '-'];
