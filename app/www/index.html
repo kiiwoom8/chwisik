@@ -17,6 +17,15 @@
   html, body { margin: 0; background: #f6f7f6; color: #5c6660; font: 15px system-ui, sans-serif; }
   @media (prefers-color-scheme: dark) { html, body { background: #141618; color: #a5adaa; } }
   .boot { min-height: 100vh; display: grid; place-items: center; }
+  .boot div { padding: 24px; text-align: center; word-break: keep-all; }
+  .boot button { min-height: 48px; padding: 0 20px; border: 0; border-radius: 8px; background: #32634f; color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  html[data-skin="gs25"], html[data-skin="gs25"] body { background: #f4f7fb; color: #56626f; }
+  html[data-skin="gs25"] .boot button { background: #006fba; }
+  @media (prefers-color-scheme: dark) {
+    .boot button { background: #8ac8a9; color: #0f1f18; }
+    html[data-skin="gs25"], html[data-skin="gs25"] body { background: #10161d; color: #a2adb9; }
+    html[data-skin="gs25"] .boot button { background: #62c0f0; color: #06192a; }
+  }
 </style>
 <script>
 /* App loader (Android app and installable page).
@@ -42,13 +51,31 @@
     html = html.replace(/<base[^>]*>/i, "").replace(/<head>/i, "<head>" + head);
     document.open(); document.write(html); document.close();
   }
+  function bootFail() {
+    var box = document.createElement("div"), msg = document.createElement("p"), again = document.createElement("button");
+    msg.textContent = "앱 파일을 읽지 못했어요. 다시 해 보고, 계속 안 되면 앱을 다시 설치해 주세요.";
+    again.type = "button"; again.textContent = "다시 시도";
+    again.onclick = function () { location.reload(); };
+    box.appendChild(msg); box.appendChild(again);
+    var boot = document.querySelector(".boot") || document.body;
+    boot.textContent = ""; boot.appendChild(box);
+  }
   function shipped() {
     var x = new XMLHttpRequest();
     x.open("GET", "page.html");
-    x.onload = function () { show(x.responseText, ""); };
-    x.onerror = function () { document.body.textContent = "앱 파일을 읽지 못했어요. 앱을 다시 설치해 주세요."; };
+    x.timeout = 20000;
+    x.onload = function () {   // status 0: a file read without HTTP
+      if ((x.status === 0 || (x.status >= 200 && x.status < 300)) && /<body/i.test(x.responseText)) show(x.responseText, "");
+      else bootFail();
+    };
+    x.onerror = x.ontimeout = bootFail;
     x.send();
   }
+  // A phone last on a GS25 store is blue already while the page loads (the page's own skin() takes over).
+  try {
+    var last = ls("chwisik.store");
+    if (JSON.parse(ls("chwisik.stores") || "[]").some(function (s) { return s.id === last && s.chain === "GS25"; })) document.documentElement.setAttribute("data-skin", "gs25");
+  } catch (e) {}
   // Came from the old /exec link (Move.html): it passes that address's store and names in #move=… (the two
   // addresses keep separate storage). Fill only what this copy doesn't have yet, then drop it from the address.
   if (/^#move=/.test(location.hash)) {

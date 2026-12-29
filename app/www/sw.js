@@ -7,7 +7,7 @@
    - Other same-origin files: from the store, refreshed in the background. Everything else goes to the network.
    - login.html (Google sign-in) always from the network. (Until v4 every navigation got the page, so it would have
      opened the page instead of login.html.) */
-var CACHE = "chwisik-v4";
+var CACHE = "chwisik-v5";
 var FILES = ["./", "page.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); })); self.skipWaiting(); });
 self.addEventListener("activate", function (e) {
@@ -36,7 +36,8 @@ self.addEventListener("fetch", function (e) {
   }
   e.respondWith(caches.open(CACHE).then(function (c) {
     return c.match(e.request, { ignoreSearch: true }).then(function (hit) {
-      var net = fetch(e.request).then(function (r) { if (r.ok) c.put(e.request, r.clone()); return r; });
+      var net = fetch(e.request).then(function (r) { if (r.ok) c.put(e.request, r.clone()); return r; })
+        .catch(function () { return hit || Response.error(); });   // offline: the refresh in the background just fails
       return hit || net;
     });
   }));

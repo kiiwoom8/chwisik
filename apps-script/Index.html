@@ -254,6 +254,21 @@ body.logonly .storebtn span { white-space: normal; word-break: keep-all; overflo
   transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
 input::placeholder, textarea::placeholder { color: var(--ph); opacity: 1; }
 .search:focus { outline: none; background-color: var(--sheet); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }   /* our own × (#qClear), the same everywhere */
+.qwrap { position: relative; min-width: 0; }
+.qwrap .search { display: block; padding-right: 44px; }
+.qclear { position: absolute; top: 1px; right: 1px; width: 40px; height: 40px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.qclear:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+html.sheet-open { overflow: hidden; }   /* the page under a sheet doesn't scroll (on html: body's overflow-x is already not visible) */
+/* 월별 합계 복사, 근무 직접 입력's time chips, 관리's per-store warning */
+.sumhead.hascopy { align-items: center; }
+.sumhead .copyb { flex: none; margin-left: auto; margin-right: 0; }
+.sumhead .copyb:last-child { margin-right: -8px; }
+.pchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ghost.pchip { min-height: 40px; padding: 8px 12px; font-size: 14px; }
+.admfail { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--void-soft); color: var(--void); font-weight: 700; }
+.admgo { justify-self: start; }
+.admmore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 main .wrap { padding-block: 8px calc(110px + env(safe-area-inset-bottom, 0px)); }
 .notice { margin: 12px 0; padding: 12px 14px; border-radius: var(--r); background: var(--void-soft); font-size: 14px; }
@@ -602,6 +617,12 @@ body.gated { overflow: hidden; }
 .ghd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ghd h2 { min-width: 0; overflow-wrap: anywhere; }
 .gx { flex: none; width: 40px; height: 40px; border: 0; border-radius: 8px; background: var(--band); font-size: 22px; line-height: 1; cursor: pointer; }
+.gcount { flex: 1; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.gcount.near { color: var(--void); }
+.gfull { font-size: 13px; color: var(--void); }
+.sheet .card.gal.drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+.gtile.gerr .gpic img { visibility: hidden; }
+.gtile.gerr .gpic::after { content: "사진을 못 불러왔어요"; position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; text-align: center; font-size: 12px; color: var(--muted); }
 .gtile:focus-visible, .gx:focus-visible, .gview button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .gnote { padding: 28px 8px; text-align: center; color: var(--muted); font-size: 14px; }
 .gnote:empty { display: none; }
@@ -633,6 +654,9 @@ body.gated { overflow: hidden; }
 .gvfoot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
 .gview button { min-height: 44px; padding: 8px 14px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; cursor: pointer; }
 .gview button:disabled { opacity: .45; }
+.gview button.gvpos { background: none; }
+.gview button.gvpos.on { background: rgba(255, 255, 255, .14); }
+.gview button.gvpos:disabled { opacity: 1; cursor: default; }
 .gvstage { flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: zoom-in; }
 .gvstage.free { touch-action: auto; }
 .gvstage img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; -webkit-user-select: none; user-select: none; }
@@ -705,7 +729,10 @@ body.gated { overflow: hidden; }
     <button type="button" class="mi" role="menuitem" id="admItem" hidden><span class="mil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.6M12 18.4V21M3 12h2.6M18.4 12H21M5.6 5.6l1.9 1.9M16.5 16.5l1.9 1.9M18.4 5.6l-1.9 1.9M7.5 16.5l-1.9 1.9"/></svg><span><b>관리</b><small>전산 · 가져오기 · 백업 · 비밀번호</small></span></span></button>
   </div>
   </div>
+  <div class="qwrap" id="qwrap">
   <input class="search" id="q" type="search" placeholder="상품명 검색" autocomplete="off">
+  <button type="button" class="qclear" id="qClear" aria-label="검색 지우기" hidden>×</button>
+  </div>
   <div class="pin" id="pin" hidden><div id="pinTot"></div></div>
 </div></div>
 
@@ -732,8 +759,10 @@ body.gated { overflow: hidden; }
 <div class="sheet" id="gal" hidden>
   <div class="card gal" role="dialog" aria-modal="true" aria-labelledby="galTitle">
     <div class="gtop">
-    <div class="ghd"><h2 id="galTitle">사진첩</h2><button type="button" class="gx" id="galX" aria-label="닫기">×</button></div>
+    <div class="ghd"><h2 id="galTitle">사진첩</h2><span class="gcount num" id="galCount"></span><button type="button" class="gx" id="galX" aria-label="닫기">×</button></div>
     <button type="button" class="primary" id="galAdd">사진 올리기</button>
+    <div class="gfull" id="galFull" role="status" hidden></div>
+    <input class="search" id="galQ" type="search" placeholder="사진 이름 · 올린 사람 검색" aria-label="사진 검색" autocomplete="off" hidden>
     </div>
     <input type="file" id="galFile" accept="image/jpeg,image/png,image/webp" multiple hidden>
     <div><div class="ghint" id="galHint" hidden></div><div class="ggrid" id="galGrid"></div><div class="gnote" id="galMsg" role="status"></div></div>
@@ -741,7 +770,7 @@ body.gated { overflow: hidden; }
 </div>
 <div class="sheet" id="galView" hidden>
   <div class="gview" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
-    <div class="gvbar"><button type="button" id="gvX">← 목록</button><span class="num" id="gvPos"></span><button type="button" id="gvSave">저장</button></div>
+    <div class="gvbar"><button type="button" id="gvX">← 목록</button><button type="button" class="num gvpos" id="gvPos" disabled></button><button type="button" id="gvSave">저장</button></div>
     <div class="gvstage" id="gvStage"><img id="gvImg" alt="" draggable="false"></div>
     <button type="button" class="gvnav prev" id="gvPrev" aria-label="이전 사진">‹</button>
     <button type="button" class="gvnav next" id="gvNext" aria-label="다음 사진">›</button>
@@ -774,6 +803,7 @@ body.gated { overflow: hidden; }
     <h2 id="sfTitle">근무 기록</h2>
     <p id="sfWho"></p>
     <label class="fld">날짜 (출근한 날)<input type="date" id="sfDate" required></label>
+    <div class="pchips" id="sfChips" role="group" aria-label="자주 하던 근무 시간" hidden></div>
     <div class="two">
       <label class="fld">출근<input type="time" id="sfStart" step="1800" required></label>
       <label class="fld">퇴근<input type="time" id="sfEnd" step="1800"></label>
@@ -891,7 +921,7 @@ body.gated { overflow: hidden; }
         <div class="adms">모든 폰이 Google 계정으로 다시 들어와야 해요. 허용된 계정은 그대로예요.</div>
         <button type="button" class="sbtn cut" id="admRevoke">하기</button>
       </div></section>
-      <section class="admsec"><h3>가져오기 기록</h3><div class="admbox"><div class="admlog" id="admLog"></div></div></section>
+      <section class="admsec"><h3>가져오기 기록</h3><div class="admbox"><div class="admlog" id="admLog"></div><div class="admmore" id="admMore" hidden><span class="adms num" id="admLogN"></span><button type="button" class="ghost pchip" id="admLogMore">더 보기</button></div></div></section>
     </div>
   </div>
 </div>
@@ -1434,6 +1464,7 @@ body.gated { overflow: hidden; }
 
     var isSum = S.view === "sum", isShift = S.view === "shift", isHo = S.view === "handover";
     $("list").hidden = isSum || isShift || isShare; $("sum").hidden = !isSum; $("shifts").hidden = !isShift; $("share").hidden = !isShare; $("q").hidden = isSum || isShift || isHo || isShare;
+    $("qwrap").hidden = $("q").hidden; $("qClear").hidden = !$("q").value;
     if (isShare) { renderShare(); $("emptyMsg").hidden = true; }
     else if (isSum) { renderSum(); $("emptyMsg").hidden = true; }
     else if (isShift) renderShifts();
@@ -2481,6 +2512,13 @@ body.gated { overflow: hidden; }
   function table(title, heads, rows, foot, note, sort) {
     var wrap = mk("div"), head = mk("div", "sumhead");
     head.appendChild(mk("h2", "", title));
+    if (sort && rows.length && seeCost()) {   // 복사 (관리자 / 매니저, owner): the rows as sorted now, tab-separated
+      var cp = mk("button", "fchip copyb", "복사"); cp.type = "button"; cp.setAttribute("aria-label", "표 복사");
+      cp.onclick = function () {
+        copyText(tsv(), function () { snack("표를 복사했어요. 엑셀이나 카톡에 붙여 넣으세요."); }, function () { snack("복사하지 못했어요."); });
+      };
+      head.classList.add("hascopy"); head.appendChild(cp);
+    }
     wrap.appendChild(head);
     var tw = mk("div", "tbl"), t = mk("table");
     var th = mk("thead"), htr = mk("tr"), ths = [];
@@ -2500,6 +2538,15 @@ body.gated { overflow: hidden; }
       var saved = sumSort()[sort.id], sc = saved ? heads.indexOf(saved.h) : -1;
       if (saved && sc < 0) setSumSort(sort.id, null);   // 고른 열이 이 보기에 없으면 기본 정렬로 돌아감
       cur = sc >= 0 && (saved.d === "asc" || saved.d === "desc") ? { col: sc, dir: saved.d } : { col: sort.col, dir: sort.dir };
+    }
+    function tsv() {
+      var lines = [heads.join("\t")];
+      [].forEach.call(tb.children, function (tr) {
+        var i = trs.indexOf(tr);   // the store lines under a row (subrow) are left out
+        if (i >= 0) lines.push(rows[i].cells.map(function (v, c) { return v && v.nodeType ? String(rows[i].keys[c]) : String(v); }).join("\t"));
+      });
+      if (foot) lines.push(foot.map(function (v) { return v && v.nodeType ? "합계" : String(v); }).join("\t"));
+      return lines.join("\n");
     }
     function apply() {
       ths.forEach(function (c, i) { if (i === cur.col) c.setAttribute("aria-sort", cur.dir === "asc" ? "ascending" : "descending"); else c.removeAttribute("aria-sort"); });
@@ -2541,6 +2588,21 @@ body.gated { overflow: hidden; }
     var p = mk("p", "meta", note); p.style.color = "var(--muted)"; p.style.fontSize = "13px";
     wrap.appendChild(p);
     return wrap;
+  }
+
+  /** Put text on the clipboard; the old way where the new one is missing or refused (Android WebView). */
+  function copyText(text, ok, bad) {
+    function old() {
+      var t = mk("textarea"), back = document.activeElement, done = false;
+      t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0"; t.style.top = "0";
+      document.body.appendChild(t); t.focus(); t.select();
+      try { done = document.execCommand("copy"); } catch (e) {}
+      t.remove();
+      if (back && back.focus) back.focus({ preventScroll: true });
+      (done ? ok : bad)();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, old);
+    else old();
   }
 
   /* ---------- 취식 / 폐기 ---------- */
@@ -2658,9 +2720,26 @@ body.gated { overflow: hidden; }
     edAuto = false; edHand = !!s;   // an existing record keeps its date
     edWho = who; edEndHand = !!(s || preset.start);   // an existing record or a gap fill keeps its 퇴근 as given
     if (!edEndHand) { edDate(slotHm($("sfStart").value, false)); edAutoEnd(); if (edEndAuto && useUsual) $("sfWho").textContent = who + " 님의 기록 · 자주 하던 출근 · 퇴근 시간으로 채웠어요"; }
+    paintChips(!s && !preset.start ? who : "");
     edHint();
     $("shiftEd").hidden = false;
     setTimeout(function () { (s ? $("sfEnd") : $("sfStart")).focus(); }, 50);
+  }
+  /** A new record: up to 3 of the worker's own 출근 – 퇴근 pairs as buttons (only when they have more than one). */
+  function paintChips(who) {
+    var box = $("sfChips"), t = (who && S.usualEnd[who]) || {}, usual = S.usual[who];
+    var starts = Object.keys(t).filter(function (a) { return t[a]; }).sort();
+    box.textContent = ""; box.hidden = starts.length < 2;
+    if (box.hidden) return;
+    if (usual && starts.indexOf(usual[0]) >= 0) starts = [usual[0]].concat(starts.filter(function (a) { return a !== usual[0]; }));   // the most usual is always one of them
+    starts.slice(0, 3).sort().forEach(function (a) {
+      var b = mk("button", "ghost pchip num", a + "–" + t[a]); b.type = "button";
+      b.addEventListener("click", function () {
+        $("sfStart").value = a; $("sfEnd").value = t[a];
+        edEndHand = true; edEndAuto = false; edHint();
+      });
+      box.appendChild(b);
+    });
   }
   /** "09:13" → "09:00" (30분 단위; up = :15/:45 올림, 퇴근) */
   function slotHm(t, up) {
@@ -2748,7 +2827,8 @@ body.gated { overflow: hidden; }
     shiftCall("saveShift", [key, d, who, a, b, memo, S.month], row[1], function (res) {
       var msg = "";
       ((res && res.trimmed) || []).forEach(function (x) { msg += " · " + x[0] + " 퇴근 " + x[1] + "로 맞춤"; });
-      ((res && res.closed) || []).forEach(function (x) { msg += " · " + x[0] + " " + x[1] + " 자동 퇴근"; });
+      var closed = (res && (res.autoClosed || (Array.isArray(res.closed) ? res.closed : null))) || [];   // res.closed: an older server
+      closed.forEach(function (x) { msg += " · " + x[0] + " " + x[1] + " 자동 퇴근"; });
       if (msg) snack("저장했어요" + msg);
     }, function (err) {
       var j = shiftAt(row[1]);
@@ -3278,7 +3358,7 @@ body.gated { overflow: hidden; }
      disabled while its call runs; results are shown under the button. Nothing here keeps a password: the field is emptied
      once it is sent. */
   var ADM = null, admSeq = 0, admPwOpen = "", admPwVal = {}, admPwText = {};
-  var admStores = [], admMonths = [];
+  var admStores = [], admMonths = [], admLogMax = 0;   // 0 = the server's default count of 가져오기 기록
   function admClock(ms) {
     if (!ms) return "";
     var d = new Date(ms + 540 * 60000).toISOString();
@@ -3315,6 +3395,12 @@ body.gated { overflow: hidden; }
       var it = mk("div", "admitem"), row = mk("div", "admrow"), t = mk("div", ""), s = admStatus(st);
       t.appendChild(mk("div", "admt", st.name));
       t.appendChild(mk("div", "adms" + (s[1] ? " bad" : ""), s[0]));
+      var kept = S.stores.filter(function (x) { return x.id === st.id; })[0], live = [];
+      if (Array.isArray(st.workingNow)) live.push("지금 근무: " + (st.workingNow.join(", ") || "없음"));
+      if (typeof st.todoCount === "number" && !(kept && kept.pos === false)) live.push("미등록 " + st.todoCount + "건");
+      if (typeof st.photoCount === "number") live.push("사진 " + st.photoCount + "장");
+      if (live.length) t.appendChild(mk("div", "adms", live.join(" · ")));
+      if (st.nightlyFail >= 2) t.appendChild(mk("div", "adms")).appendChild(mk("span", "admfail", "가져오기 " + st.nightlyFail + "일 연속 실패"));
       row.appendChild(t);
       if (st.wait !== "adapter") row.appendChild(sbtn(admPwOpen === st.id ? "닫기" : "비밀번호 넣기", "", function () { admPwOpen = admPwOpen === st.id ? "" : st.id; admPaintStores(); }));
       it.appendChild(row);
@@ -3339,6 +3425,7 @@ body.gated { overflow: hidden; }
       }
       var tx = admPwText[st.id];
       if (tx) it.appendChild(mk("div", "adms" + (tx.ok ? "" : " bad"), tx.text));
+      if (kept && st.id !== sid()) it.appendChild(sbtn("이 점포 보기", "admgo", function () { closeAdm(); setStore(st.id); }));
       box.appendChild(it);
     });
   }
@@ -3386,12 +3473,16 @@ body.gated { overflow: hidden; }
     var lg = $("admLog"); lg.textContent = "";
     (ADM.log || []).forEach(function (r) { lg.appendChild(mk("div", "", [r[0], r[1], r[2] !== "" ? "전표 " + r[2] : "", r[3] !== "" ? "새 " + r[3] : "", r[4]].filter(String).join(" · "))); });
     if (!lg.firstChild) lg.appendChild(mk("div", "", "아직 기록이 없어요."));
+    var got = (ADM.log || []).length, total = ADM.logTotal;
+    $("admMore").hidden = !(total > 0);
+    $("admLogN").textContent = total > 0 ? "최근 " + got + " / 총 " + total + "건" : "";
+    $("admLogMore").hidden = !(total > got && got < 200);
     $("admHost").textContent = ADM.host === "vm" ? "서버: 새 서버 (VM)" : "서버: Google Apps Script";
   }
   function admFetch(quiet) {
     var seq = ++admSeq;
     if (!quiet) { $("admFail").hidden = true; $("admBody").hidden = !ADM; }
-    return run("adminInfo").then(function (r) {
+    return run.apply(null, admLogMax ? ["adminInfo", admLogMax] : ["adminInfo"]).then(function (r) {
       if (seq !== admSeq) return;
       ADM = r; admPaint();
     }, function (e) {
@@ -3404,6 +3495,7 @@ body.gated { overflow: hidden; }
   }
   function openAdm() {
     closeMore();
+    admLogMax = 0;
     $("admSheet").hidden = false;
     if (ADM) admPaint();
     admFetch();
@@ -3412,6 +3504,10 @@ body.gated { overflow: hidden; }
   function closeAdm() { $("admSheet").hidden = true; }
   $("admItem").addEventListener("click", openAdm);
   $("admX").addEventListener("click", closeAdm);
+  $("admLogMore").addEventListener("click", function () {
+    var max = Math.min(200, ADM.log.length + 35);
+    admAct(this, "adminInfo", [max], function (r) { admLogMax = max; admSeq++; ADM = r; admPaint(); });
+  });
   $("admSheet").addEventListener("click", function (e) { if (e.target === this) closeAdm(); });
   function admImport(btn, out, kind, store, from, to) {
     admOut(out, "");
@@ -3540,7 +3636,7 @@ body.gated { overflow: hidden; }
     if (!force && S.busy) return;
     var first = !S.ready;
     S.ready = true; S.failed = false;
-    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.offs = res.offs || []; S.others = res.others || []; S.closed = res.closed || null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
+    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.offs = res.offs || []; S.others = res.others || []; S.closed = res.closed && !Array.isArray(res.closed) && Array.isArray(res.closed.rows) ? res.closed : null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
     MONTHS[res.month] = res;
     render();
     if (first) arrive();
@@ -3586,7 +3682,9 @@ body.gated { overflow: hidden; }
       hoPoll();
     }, function () { S.refreshing = false; renderSync(); });
   }
-  function setOnline(ok) { S.online = ok; renderSync(); }
+  var OFF_TEXT = "오프라인 상태예요. 연결되면 다시 동기화해요.";
+  function clearOffline() { if ($("status").textContent === OFF_TEXT) status(""); }
+  function setOnline(ok) { S.online = ok; if (ok) clearOffline(); renderSync(); }
   function renderSync() {
     if (!S.online) { setSync("bad", "연결 끊김 · 다시 시도 중"); return; }
     if (S.busy > 0) { setSync("ok go", "저장 중…"); return; }
@@ -3751,7 +3849,7 @@ body.gated { overflow: hidden; }
      List, name, delete and order go through run() (getPhotos, setPhotoTitle, deletePhoto, movePhoto); the picture is sent to the
      VM's POST /api/photo and read from /photo/<store>/<id>/t|f?<signature>. Nothing is fetched until the button is
      tapped. Uploads go one at a time and keep going with the sheet closed; store and name are fixed when picked. */
-  var GAL = { store: "", list: null, err: "", seq: 0, base: API.replace(/\/api\/?$/, "") };
+  var GAL = { store: "", list: null, err: "", seq: 0, mv: false, moves: 0, chain: null, max: 300, base: API.replace(/\/api\/?$/, "") };
   var UP = [];        // uploads waiting, going or failed
   var LOCAL = {};     // photo id -> the thumbnail made on this phone (not downloaded back)
   var TILE = {};      // photo id -> its grid button (kept, so a refresh doesn't blink)
@@ -3770,19 +3868,20 @@ body.gated { overflow: hidden; }
   function galFail(e, dflt) { if (isAuthErr(e) && memberOf(S.me)) openPw("login", S.me); snack(errMsg(e, dflt)); }
 
   function openGal() {
-    if (GAL.store !== sid()) { GAL.store = sid(); GAL.list = null; TILE = {}; GAL.moves = 0; GAL.chain = null; }
+    if (GAL.store !== sid()) { GAL.store = sid(); GAL.list = null; TILE = {}; GAL.moves = 0; GAL.chain = null; GAL.max = 300; $("galQ").value = ""; }
     GAL.err = "";
     $("gal").hidden = false;
     drawGal(); loadGal();
   }
   function closeGal() {
-    endDrag(); closeView(); $("gal").hidden = true;
+    endDrag(); closeView(); $("gal").hidden = true; $("galQ").value = "";
     pruneTop();
   }
   /** Finished uploads leave TOP: they sit where GAL.list has them. */
   function pruneTop() { TOP = TOP.filter(function (id) { return UP.some(function (u) { return u.id === id; }); }); }
   function takeGal(r) {
-    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.err = "";
+    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.err = ""; GAL.max = r.max || 300;
+    Object.keys(TILE).forEach(function (id) { if (TILE[id].classList.contains("gerr")) delete TILE[id]; });   // try those pictures again
     drawGal();
     if (GV) drawView();
   }
@@ -3795,8 +3894,9 @@ body.gated { overflow: hidden; }
     var src = LOCAL[p.id] || photoUrl(p, "t"), b = TILE[p.id];
     if (!b || b.getAttribute("data-src") !== src) {
       b = TILE[p.id] = mk("button", "gtile"); b.type = "button"; b.setAttribute("data-src", src);
-      var img = mk("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = ""; img.src = src;
+      var img = mk("img"), tile = b; img.loading = "lazy"; img.decoding = "async"; img.alt = "";
       img.draggable = false; b.setAttribute("data-id", p.id);
+      img.onerror = function () { tile.classList.add("gerr"); }; img.src = src;
       b.appendChild(mk("span", "gpic")).appendChild(img); b.appendChild(mk("span", "gcap"));
       b.addEventListener("click", function () { openView(p.id); });
     }
@@ -3840,18 +3940,37 @@ body.gated { overflow: hidden; }
       .forEach(function (x) { x.pct = 0; setUp(x, "wait"); });
     drawGal(); pump();
   }
+  /** How many more pictures this store takes (the ones on their way count too). */
+  function galRoom() {
+    if (!GAL.list || GAL.store !== sid()) return Infinity;
+    return GAL.max - GAL.list.length - UP.filter(function (u) { return u.store === GAL.store && active(u) && photoIndex(u.id) < 0; }).length;
+  }
+  function fullText() { return "사진이 " + GAL.max + "장이에요. 안 쓰는 사진을 지운 뒤 올려 주세요."; }
+  /** The search box's words: every one has to be in the picture's name or its uploader's. */
+  function galWords() { return $("galQ").value.toLowerCase().split(/\s+/).filter(Boolean); }
+  function galMatch(p, words) {
+    var text = ((p.t || "") + " " + (p.by || "")).toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  }
   function drawGal() {
     if ($("gal").hidden) return;
     if (DRAG && DRAG.on) { DRAG.redraw = true; return; }   // a redraw would take the dragged tile off the page
     var cs = curStore(), msg = $("galMsg"), nodes = [], hint = $("galHint");
-    hint.hidden = !(GAL.list && GAL.list.length > 1);
-    hint.textContent = window.matchMedia && matchMedia("(pointer: coarse)").matches ? "사진을 꾹 눌러 끌면 순서가 바뀌어요." : "사진을 끌면 순서가 바뀌어요.";
     $("galTitle").textContent = (cs ? (cs.short || cs.name) + " " : "") + "사진첩";
+    var n = GAL.list ? GAL.list.length : 0, near = n >= GAL.max * 0.8, full = n >= GAL.max;
+    $("galCount").textContent = !n ? "" : near ? n + " / " + GAL.max + "장" : n + "장";
+    $("galCount").classList.toggle("near", near);
+    $("galAdd").disabled = full; $("galFull").hidden = !full; $("galFull").textContent = full ? fullText() : "";
+    var q = $("galQ"), many = n >= 6;
+    q.hidden = !many; if (!many) q.value = "";
+    var words = galWords();
+    hint.hidden = !(GAL.list && GAL.list.length > 1) || words.length > 0;
+    hint.textContent = window.matchMedia && matchMedia("(pointer: coarse)").matches ? "사진을 꾹 눌러 끌면 순서가 바뀌어요." : "사진을 끌면 순서가 바뀌어요.";
     TOP.forEach(function (id) {
       var u = UP.filter(function (x) { return x.id === id && x.store === GAL.store; })[0], p = (GAL.list || [])[photoIndex(id)];
-      if (u) nodes.push(upTile(u)); else if (p) nodes.push(photoTile(p));
+      if (u) nodes.push(upTile(u)); else if (p && galMatch(p, words)) nodes.push(photoTile(p));
     });
-    (GAL.list || []).forEach(function (p) { if (TOP.indexOf(p.id) < 0) nodes.push(photoTile(p)); });
+    (GAL.list || []).forEach(function (p) { if (TOP.indexOf(p.id) < 0 && galMatch(p, words)) nodes.push(photoTile(p)); });
     var grid = $("galGrid"); grid.textContent = "";
     nodes.forEach(function (n) { grid.appendChild(n); });
     msg.textContent = "";
@@ -3860,7 +3979,7 @@ body.gated { overflow: hidden; }
       var b = msg.appendChild(mk("button", "linkbtn", "다시 시도")); b.type = "button";
       b.addEventListener("click", function () { GAL.err = ""; drawGal(); loadGal(); });
     } else if (!GAL.list) msg.textContent = "불러오는 중…";
-    else if (!nodes.length) msg.textContent = "아직 사진이 없어요. 조리 시간표 같은 안내 사진을 올려 주세요.";
+    else if (!nodes.length) msg.textContent = words.length ? "‘" + q.value.trim() + "’ 사진이 없어요." : "아직 사진이 없어요. 조리 시간표 같은 안내 사진을 올려 주세요.";
   }
 
   /* ----- upload ----- */
@@ -3887,6 +4006,12 @@ body.gated { overflow: hidden; }
     return t.slice(0, 40);
   }
   function addFiles(files) {
+    var room = galRoom();
+    if (files.length > room) {
+      if (room <= 0) { snack(fullText()); return; }
+      snack("사진은 " + GAL.max + "장까지예요. " + room + "장만 올려요.");
+      files = files.slice(0, room);
+    }
     for (var i = 0; i < files.length; i++) {
       var u = { id: newPhotoId(), file: files[i], store: sid(), member: S.me, title: titleFrom(files[i].name), state: "new", pct: 0, err: "", url: "" };
       UP.push(u); TOP.unshift(u.id); setUp(u, "wait");
@@ -3995,12 +4120,30 @@ body.gated { overflow: hidden; }
     $("galView").hidden = true;
     $("gvImg").removeAttribute("src");
   }
+  function indexIn(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return i; return -1; }
+  /** What the viewer steps through: the search's pictures while the open one is among them, else all. */
+  function viewList() {
+    var all = GAL.list || [], words = galWords();
+    if (!words.length) return all;
+    var some = all.filter(function (p) { return galMatch(p, words); });
+    return GV && indexIn(some, GV.id) >= 0 ? some : all;
+  }
+  /** "2 / 10", with the zoom while zoomed in; then a tap on it shows the picture whole again. */
+  function paintPos() {
+    if (!GV) return;
+    var list = viewList(), i = indexIn(list, GV.id), b = $("gvPos"), zoomed = Z.s > 1;
+    if (i < 0) return;
+    b.textContent = (i + 1) + " / " + list.length + (zoomed ? " · " + Math.round(Z.s * 10) / 10 + "×" : "");
+    b.disabled = !zoomed; b.classList.toggle("on", zoomed);
+    if (zoomed) b.setAttribute("aria-label", b.textContent + ", 눌러서 원래 크기로"); else b.removeAttribute("aria-label");
+  }
   function drawView() {
-    var i = photoIndex(GV.id), p = curPhoto();
+    var p = curPhoto();
     if (!p) { closeView(); return; }
     if (GV.drawn !== p.id) { GV.drawn = p.id; zoomTo(1, 0, 0); }   // another picture starts whole
-    $("gvPos").textContent = (i + 1) + " / " + GAL.list.length;
-    $("gvPrev").hidden = i === 0; $("gvNext").hidden = i === GAL.list.length - 1;
+    var list = viewList(), i = indexIn(list, p.id);
+    paintPos();
+    $("gvPrev").hidden = i === 0; $("gvNext").hidden = i === list.length - 1;
     var title = $("gvTitle");
     title.textContent = p.t || (p.ed ? "이름 적기" : "");
     title.className = p.t ? "" : "none"; title.disabled = !p.ed; title.hidden = !p.t && !p.ed;
@@ -4008,27 +4151,44 @@ body.gated { overflow: hidden; }
     $("gvDel").hidden = !p.ed || !$("gvForm").hidden;
     showPhoto(p);
   }
-  /** The thumbnail at once, then the original, downloaded once: the same bytes are shown and saved. */
+  /** Kept originals: the open picture and up to two on each side. */
+  function prunePhotos() {
+    var list = viewList(), i = indexIn(list, GV.id);
+    Object.keys(GV.blobs).forEach(function (id) {
+      var j = indexIn(list, id);
+      if (j >= 0 && Math.abs(j - i) <= 2) return;
+      if (GV.blobs[id]) URL.revokeObjectURL(GV.blobs[id].url);
+      delete GV.blobs[id];
+    });
+  }
+  function fetchPhoto(gv, p) {
+    if (gv.blobs[p.id] !== undefined || gv.loading[p.id]) return;
+    gv.loading[p.id] = true;
+    function done(value) {
+      delete gv.loading[p.id];
+      if (GV !== gv) { if (value) URL.revokeObjectURL(value.url); return; }
+      gv.blobs[p.id] = value;
+      if (gv.id === p.id && curPhoto()) showPhoto(curPhoto()); else prunePhotos();
+    }
+    fetch(photoUrl(p, "f")).then(function (r) { if (!r.ok) throw new Error(); return r.blob(); })
+      .then(function (b) { done({ blob: b, url: URL.createObjectURL(b) }); }, function () { done(null); });   // null: show and save by address
+  }
+  /** The thumbnail at once, then the original, downloaded once: the same bytes are shown and saved. The pictures next
+   *  to it are downloaded after it, so a step shows them at once. */
   function showPhoto(p) {
     var gv = GV, img = $("gvImg"), got = gv.blobs[p.id];
     var src = got ? got.url : got === null ? photoUrl(p, "f") : LOCAL[p.id] || photoUrl(p, "t");
     if (img.getAttribute("src") !== src) img.src = src;
     img.alt = p.t || "사진";
     $("gvSave").disabled = got === undefined;
-    if (got !== undefined || gv.loading[p.id]) return;
-    gv.loading[p.id] = true;
-    function done(value) {
-      delete gv.loading[p.id];
-      if (GV !== gv) { if (value) URL.revokeObjectURL(value.url); return; }
-      gv.blobs[p.id] = value;
-      if (curPhoto() && gv.id === p.id) showPhoto(curPhoto());
-    }
-    fetch(photoUrl(p, "f")).then(function (r) { if (!r.ok) throw new Error(); return r.blob(); })
-      .then(function (b) { done({ blob: b, url: URL.createObjectURL(b) }); }, function () { done(null); });   // null: show and save by address
+    prunePhotos();
+    if (got === undefined) { fetchPhoto(gv, p); return; }
+    var list = viewList(), i = indexIn(list, p.id);
+    [list[i + 1], list[i - 1]].forEach(function (n) { if (n) fetchPhoto(gv, n); });
   }
   function stepView(d) {
     if (!GV) return;
-    var p = (GAL.list || [])[photoIndex(GV.id) + d];
+    var list = viewList(), p = list[indexIn(list, GV.id) + d];
     if (!p) return;
     GV.id = p.id; endRename(); drawView();
   }
@@ -4047,6 +4207,7 @@ body.gated { overflow: hidden; }
     Z = { s: s, x: keep(x, W, nw * fit), y: keep(y, H, nh * fit) };
     st.classList.toggle("ease", !!ease); st.classList.toggle("zoom", s > 1);
     img.style.transform = s > 1 ? "translate(" + Z.x + "px, " + Z.y + "px) scale(" + s + ")" : "";
+    paintPos();
   }
   /** Zoom so that what is under `from` ends up under `to` (stage px). */
   function zoomAt(s, from, to, ease) {
@@ -4246,7 +4407,7 @@ body.gated { overflow: hidden; }
     var grid = $("galGrid");
     grid.addEventListener("pointerdown", function (e) {
       var b = e.target.closest && e.target.closest(".gtile[data-id]");
-      if (DRAG || !b || !e.isPrimary || e.button !== 0) return;
+      if (DRAG || !b || !e.isPrimary || e.button !== 0 || galWords().length) return;
       DRAG = { id: b.getAttribute("data-id"), el: b, pid: e.pointerId, type: e.pointerType, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false };
       if (e.pointerType !== "mouse") DRAG.timer = setTimeout(liftDrag, HOLD_MS);
     });
@@ -4298,6 +4459,39 @@ body.gated { overflow: hidden; }
     this.value = "";
     addFiles(files);
   });
+  $("galQ").addEventListener("input", drawGal);
+  /* A picture dropped on the 사진첩, or pasted (Ctrl+V), uploads like one picked with 사진 올리기. */
+  function galOpenOnTop() {
+    return !DRAG && !$("gal").hidden && $("galView").hidden && !document.querySelector("#pwSheet:not([hidden]), #picker:not([hidden]), #confirm:not([hidden]), #storeSheet:not([hidden])");
+  }
+  function galTake(files) {
+    var ok = Array.prototype.filter.call(files, function (f) { return /^image\/(jpeg|png|webp)$/.test(f.type); });
+    if (!ok.length) { snack("JPG · PNG · WEBP 사진만 올릴 수 있어요."); return; }
+    var m = memberOf(S.me);
+    if (!m) openPicker();
+    else if (needPw(m)) openPw("login", m.full);
+    else addFiles(ok);
+  }
+  function hasFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, "Files") >= 0; }
+  function dropMark(on) { $("gal").firstElementChild.classList.toggle("drop", on); }
+  // on the document: while the gallery is open a dropped file must never replace the page, wherever it lands
+  document.addEventListener("dragover", function (e) {
+    if ($("gal").hidden || !hasFiles(e)) return;
+    e.preventDefault();
+    var ok = galOpenOnTop();
+    e.dataTransfer.dropEffect = ok ? "copy" : "none"; dropMark(ok);
+  });
+  document.addEventListener("dragleave", function (e) { if (!e.relatedTarget) dropMark(false); });
+  document.addEventListener("drop", function (e) {
+    if ($("gal").hidden || !hasFiles(e)) return;
+    e.preventDefault(); dropMark(false);
+    if (galOpenOnTop()) galTake(e.dataTransfer.files);
+  });
+  document.addEventListener("paste", function (e) {
+    var files = e.clipboardData && e.clipboardData.files;
+    if (!files || !files.length || !galOpenOnTop()) return;
+    e.preventDefault(); galTake(files);
+  });
   $("gvX").addEventListener("click", closeView);
   $("gvPrev").addEventListener("click", function () { stepView(-1); });
   $("gvNext").addEventListener("click", function () { stepView(1); });
@@ -4305,6 +4499,8 @@ body.gated { overflow: hidden; }
   $("gvTitle").addEventListener("click", startRename);
   $("gvNo").addEventListener("click", endRename);
   $("gvForm").addEventListener("submit", function (e) { e.preventDefault(); saveTitle(); });
+  $("gvPos").addEventListener("click", function () { zoomTo(1, 0, 0, true); });
+  $("gvImg").addEventListener("load", function () { if (GV && Z.s > 1) zoomTo(Z.s, Z.x, Z.y); });   // the original has its own size
   $("gvDel").addEventListener("click", deletePhoto);
   // two fingers or the wheel = zoom, double tap (mouse: one click) = closer / whole again, one finger = move the zoomed
   // picture, or a sideways swipe to the next one while it is whole
@@ -4375,8 +4571,39 @@ body.gated { overflow: hidden; }
   function closeMore() { $("moreMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
   $("moreBtn").addEventListener("click", function () {
     if (!$("moreMenu").hidden) { closeMore(); return; }
-    moreY = window.scrollY; $("moreMenu").hidden = false; this.setAttribute("aria-expanded", "true");
+    openMore();
+    if (this.matches(":focus-visible")) moreItems()[0].focus();   // opened from a keyboard
   });
+  function openMore() { moreY = window.scrollY; $("moreMenu").hidden = false; $("moreBtn").setAttribute("aria-expanded", "true"); }
+  function moreItems() { return [].filter.call($("moreMenu").querySelectorAll(".mi"), function (m) { return m.getClientRects().length > 0; }); }
+  $("moreBtn").addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault(); if ($("moreMenu").hidden) openMore();
+    var its = moreItems(); its[e.key === "ArrowDown" ? 0 : its.length - 1].focus();
+  });
+  $("moreMenu").addEventListener("keydown", function (e) {
+    var its = moreItems(), n = its.length, k = its.indexOf(document.activeElement);
+    var to = e.key === "ArrowDown" ? (k + 1) % n : e.key === "ArrowUp" ? (k < 1 ? n - 1 : k - 1) : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (to < 0 || !n) return;
+    e.preventDefault(); its[to].focus();
+  });
+  // Every sheet: the page under it doesn't scroll, and closing it puts the focus back where it was.
+  (function () {
+    function paint() { document.documentElement.classList.toggle("sheet-open", !!document.querySelector(".sheet:not([hidden])")); }
+    [].forEach.call(document.querySelectorAll(".sheet"), function (sh) {
+      var open = !sh.hidden, from = null;
+      new MutationObserver(function () {
+        if (open === !sh.hidden) return;
+        open = !sh.hidden; paint();
+        var a = document.activeElement;
+        if (open) { from = a && a.closest && a.closest("#moreMenu") ? $("moreBtn") : a; return; }
+        if (a && a !== document.body && !sh.contains(a)) return;   // something else has the focus already
+        // never back into a text box: a phone's keyboard would come up by itself
+        if (from && from.isConnected && from.getClientRects().length && !/^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName)) from.focus({ preventScroll: true });
+        from = null;
+      }).observe(sh, { attributes: true, attributeFilter: ["hidden"] });
+    });
+  })();
   document.addEventListener("pointerdown", function (e) {
     if (!$("moreMenu").hidden && !(e.target.closest && e.target.closest("#moreMenu, #moreBtn"))) closeMore();
     if (SF && !(e.target.closest && e.target.closest(".fwrap"))) closeSumMenu();
@@ -4386,6 +4613,15 @@ body.gated { overflow: hidden; }
     if (SF && Math.abs(window.scrollY - SF.y) > 12) closeSumMenu();
   }, { passive: true });
   $("q").addEventListener("input", function () { S.q = this.value; render(); });
+  function clearSearch() { $("q").value = ""; S.q = ""; render(); }
+  $("qClear").addEventListener("click", function () { clearSearch(); $("q").focus(); });
+  // a computer's "/" goes to the search box
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || $("q").hidden || !$("gate").hidden) return;
+    var a = document.activeElement;
+    if ((a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || document.querySelector(".sheet:not([hidden])")) return;
+    e.preventDefault(); $("q").focus();
+  });
   /** Open month m. One already seen this session draws at once, then only asks whether it changed;
    *  fresh = a refresh: always ask, past the server's kept answer. Returns the load's promise. */
   function showMonth(m, fresh) {
@@ -4517,6 +4753,7 @@ body.gated { overflow: hidden; }
     if (e.key !== "Escape") return;
     if (SF) closeSumMenu(true);
     else if (!$("moreMenu").hidden) { closeMore(); $("moreBtn").focus(); }
+    else if (document.activeElement === $("q")) { e.preventDefault(); if ($("q").value) clearSearch(); else $("q").blur(); }
     else if (!$("confirm").hidden) closeConfirm();
     else if (!$("accSheet").hidden) closeAcc();
     else if (!$("admSheet").hidden) closeAdm();
@@ -4527,11 +4764,15 @@ body.gated { overflow: hidden; }
     else if (!$("shareEd").hidden) closeShare();
     else if (!$("picker").hidden) { if (memberOf(S.me)) $("picker").hidden = true; }
     else if (!$("galView").hidden) { if ($("gvForm").hidden) closeView(); else endRename(); }
-    else if (!$("gal").hidden) closeGal();
+    else if (!$("gal").hidden) { if ($("galQ").value) { e.preventDefault(); $("galQ").value = ""; drawGal(); } else closeGal(); }
   });
   document.addEventListener("keydown", function (e) {
-    if (!GV || !$("gvForm").hidden) return;
+    if (!GV || !$("gvForm").hidden || !$("confirm").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+    var mid = { x: $("gvStage").clientWidth / 2, y: $("gvStage").clientHeight / 2 };
     if (e.key === "ArrowLeft") stepView(-1); else if (e.key === "ArrowRight") stepView(1);
+    else if (e.key === "+" || e.key === "=") zoomAt(Z.s * 1.5, mid, mid, true);
+    else if (e.key === "-") zoomAt(Z.s / 1.5, mid, mid, true);
+    else if (e.key === "0") zoomTo(1, 0, 0, true);
   });
   var hiddenAt = 0;
   document.addEventListener("visibilitychange", function () {
@@ -4666,9 +4907,22 @@ body.gated { overflow: hidden; }
   }
   $("failRetry").addEventListener("click", function () { bootTries = 0; boot(); });
   window.addEventListener("online", function () {
+    clearOffline();
     if (!S.ready || !S.month) { bootTries = 0; boot(); }
     else { load(false); refreshLive(); }
+    offerRetry();
   });
+  window.addEventListener("offline", function () { setOnline(false); status(OFF_TEXT); });
+  /** Back online with pictures that didn't get through (not stopped by a password or the account): one tap sends them. */
+  function offerRetry() {
+    function lost(u) { return u.state === "fail" && !u.stop; }
+    var n = UP.filter(lost).length;
+    if (!n) return;
+    snack("연결됐어요. 못 올린 사진 " + n + "장을 다시 올릴까요?", function () {
+      UP.filter(lost).forEach(function (u) { u.pct = 0; setUp(u, "wait"); });
+      drawGal(); pump();
+    }, "다시 올리기");
+  }
 
   if (!loadCache()) render();
   /* A link can name the store for a phone that has none yet: …/exec?store=31949 (first open only; after that the
