@@ -559,7 +559,10 @@ if (bad) console.log(srv.log().slice(-3000));
     ok('H the backup export has the list and not the key', dump2.ok && dump2.r.sheets.some(x => x.name === '갤러리') && !JSON.stringify(dump2).includes(key), dump2.ok ? dump2.r.sheets.map(x => x.name) : dump2);
     ok('H getPhotos never carries the key', !JSON.stringify(await list()).includes(key));
     await s.stop();
+    const stray = path.join(PH, A, pid('9') + '.jpg.tmp');   // as a restart in the middle of an upload leaves it
+    fs.writeFileSync(stray, 'half');
     s = await startServer(DATA, cfg);
+    ok('H a leftover .tmp is removed at start', !fs.existsSync(stray) && fs.existsSync(path.join(PH, A, pid('a') + '.jpg')));
     g = await get(A, pid('a'), 'f', p.q);
     ok('H after a restart the key is the same and old links still work', fs.readFileSync(keyFile, 'utf8').trim() === key && g.status === 200, g.status);
   } finally { await s.stop(); }
