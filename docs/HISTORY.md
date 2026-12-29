@@ -84,6 +84,9 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 **캡처방지 (screenshot block)**
 - **Block screenshots where the platform allows it** (owner, 2026-12-02: "implement 캡처방지 function the app an web if possible"). The Android app blocks them for real (`FLAG_SECURE`). A web page can't stop a phone screenshot, so the page (browser, iPhone home-screen app) only covers itself while it is not in front, wipes the clipboard after PrintScreen and prints blank. Don't claim the web part blocks screenshots.
 
+**사진첩 (picture gallery)**
+- **Pictures zoom in and out** (owner, 2026-12-30: "works great though i can't zoom in and out the pictures"). Wrong: one tap for one fixed size, pinching left to the browser. Right: pinch, double tap and mouse wheel, done by the page itself, so it is the same in the Android app, on the iPhone and on a PC.
+
 **UI design**
 - **The page wears the chain's representative colour** (owner, 2026-12-25: "current skin for cu, and blue theme for gs for immersion (their representative colors)"): CU = the green look, GS25 = blue. It follows the store the phone is on; don't recolour the CU look or make the skin a per-phone setting.
 - **Every 월별 합계 table sorts by any column** (owner, 2026-11-20: "add small reversed triangle after each table name so i can sort ascendant or descendant", read as each column header): a small ▼ after each header label (9 px, clearly visible even when not the sort column: no fainter than ~45-60 %); tap = descending (직원 = 가나다순), again = reversed.
@@ -658,3 +661,11 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - A leading `=` is dropped from a title, as in other free text.
 - Found on the live server: an upload slower than 60 s was cut off (Caddy log: `readfrom … i/o timeout`, 504). Caddy 2.6.2 counts the proxy's `write_timeout` over the whole body, although its docs read as per write. Now 200 s, above the host's own 180 s. Rule: try a slow upload on the live server, don't trust the proxy's docs.
 - Tests: `tests/server.test.js` section BB, `vm/test.mjs` section H (with the backup copy).
+
+## 2026-12-30 — 사진첩: pictures zoom in and out
+
+- **Why** (owner): "works great though i can't zoom in and out the pictures".
+- The viewer had one tap = 2.5x and left pinching to the browser. A double tap cancelled itself (in, then out), and an Android WebView has no pinch zoom unless the app turns it on, which ours doesn't. Now the page does the zoom (1–8x): pinch, double tap, wheel, mouse click; drag to move; another picture starts whole (docs/DEVNOTES.md → Page behavior → 사진첩). Page only: no new APK.
+- One tap with a finger does nothing now, so moving a zoomed picture can't close the zoom by accident.
+- Checked in headless Chromium with real multi-touch input on the page stub, 360 × 740 and 740 × 360, and with mouse and wheel at 1280 px; server tests 461 passed. **Not verified:** a real iPhone or the Android app.
+- Rule: a gesture the app needs is tried with real touch input before release; "the browser does it" is not true inside the app's WebView.

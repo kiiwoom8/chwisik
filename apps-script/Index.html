@@ -626,10 +626,13 @@ body.gated { overflow: hidden; }
 .gvfoot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
 .gview button { min-height: 44px; padding: 8px 14px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; cursor: pointer; }
 .gview button:disabled { opacity: .45; }
-.gvstage { flex: 1; min-height: 0; overflow: hidden; touch-action: pinch-zoom; cursor: zoom-in; }
-.gvstage img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.gvstage.zoom { overflow: auto; touch-action: auto; cursor: zoom-out; }
-.gvstage.zoom img { width: 250%; height: auto; max-width: none; }
+.gvstage { flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: zoom-in; }
+.gvstage.free { touch-action: auto; }
+.gvstage img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; -webkit-user-select: none; user-select: none; }
+.gvstage.ease img { transition: transform .2s ease-out; }
+.gvstage.zoom { cursor: zoom-out; }
+.gvstage.zoom ~ .gvnav { display: none; }
+@media (prefers-reduced-motion: reduce) { .gvstage.ease img { transition: none; } }
 .gview .gvnav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; padding: 0; font-size: 26px; background: rgba(0, 0, 0, .5); }
 .gvnav.prev { left: 6px; }
 .gvnav.next { right: 6px; }
@@ -732,7 +735,7 @@ body.gated { overflow: hidden; }
 <div class="sheet" id="galView" hidden>
   <div class="gview" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
     <div class="gvbar"><button type="button" id="gvX">← 목록</button><span class="num" id="gvPos"></span><button type="button" id="gvSave">저장</button></div>
-    <div class="gvstage" id="gvStage"><img id="gvImg" alt=""></div>
+    <div class="gvstage" id="gvStage"><img id="gvImg" alt="" draggable="false"></div>
     <button type="button" class="gvnav prev" id="gvPrev" aria-label="이전 사진">‹</button>
     <button type="button" class="gvnav next" id="gvNext" aria-label="다음 사진">›</button>
     <div class="gvfoot">
@@ -3970,6 +3973,7 @@ body.gated { overflow: hidden; }
   function openView(id) {
     GV = { id: id, blobs: {}, loading: {} };
     $("galView").hidden = false;
+    pageZoomed();
     endRename(); drawView();
   }
   function closeView() {
@@ -3981,6 +3985,7 @@ body.gated { overflow: hidden; }
   function drawView() {
     var i = photoIndex(GV.id), p = curPhoto();
     if (!p) { closeView(); return; }
+    if (GV.drawn !== p.id) { GV.drawn = p.id; zoomTo(1, 0, 0); }   // another picture starts whole
     $("gvPos").textContent = (i + 1) + " / " + GAL.list.length;
     $("gvPrev").hidden = i === 0; $("gvNext").hidden = i === GAL.list.length - 1;
     var title = $("gvTitle");
@@ -4012,7 +4017,35 @@ body.gated { overflow: hidden; }
     if (!GV) return;
     var p = (GAL.list || [])[photoIndex(GV.id) + d];
     if (!p) return;
-    GV.id = p.id; $("gvStage").classList.remove("zoom"); endRename(); drawView();
+    GV.id = p.id; endRename(); drawView();
+  }
+  /* Zoom is the page's own: the Android app's WebView has no pinch zoom. The picture fills the stage and only its
+   * transform changes: Z = scale and shift in stage px. */
+  var Z = { s: 1, x: 0, y: 0 }, ZMAX = 8, ZTAP = 2.5;
+  function zoomTo(s, x, y, ease) {
+    var st = $("gvStage"), img = $("gvImg"), W = st.clientWidth, H = st.clientHeight, nw = img.naturalWidth || W, nh = img.naturalHeight || H;
+    var fit = Math.min(W / nw, H / nh);
+    /** Centred while the picture is smaller than the stage, else no empty edge. */
+    function keep(v, box, drawn) {
+      if (drawn * s <= box) return box * (1 - s) / 2;
+      var left = (box - drawn) / 2 * s;
+      return Math.max(box - drawn * s - left, Math.min(-left, v));
+    }
+    Z = { s: s, x: keep(x, W, nw * fit), y: keep(y, H, nh * fit) };
+    st.classList.toggle("ease", !!ease); st.classList.toggle("zoom", s > 1);
+    img.style.transform = s > 1 ? "translate(" + Z.x + "px, " + Z.y + "px) scale(" + s + ")" : "";
+  }
+  /** Zoom so that what is under `from` ends up under `to` (stage px). */
+  function zoomAt(s, from, to, ease) {
+    s = Math.max(1, Math.min(ZMAX, s));
+    if (s < 1.02) s = 1;
+    zoomTo(s, to.x - (from.x - Z.x) * s / Z.s, to.y - (from.y - Z.y) * s / Z.s, ease);
+  }
+  /** The browser's own pinch zoom is on (a pinch on the list): leave the fingers to it, or there is no way back out. */
+  function pageZoomed() {
+    var on = !!window.visualViewport && window.visualViewport.scale > 1.02;
+    $("gvStage").classList.toggle("free", on);
+    return on;
   }
   /** Open an address outside this page: the Android app hands it to the phone's browser, which downloads it. */
   function openOutside(url) {
@@ -4100,25 +4133,55 @@ body.gated { overflow: hidden; }
   $("gvNo").addEventListener("click", endRename);
   $("gvForm").addEventListener("submit", function (e) { e.preventDefault(); saveTitle(); });
   $("gvDel").addEventListener("click", deletePhoto);
-  // tap = closer (around the tapped spot) / fit again; a sideways swipe = the next picture
-  $("gvImg").addEventListener("click", function (e) {
-    var st = $("gvStage"), r = this.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-    if (!st.classList.toggle("zoom")) return;
-    st.scrollLeft = fx * this.offsetWidth - st.clientWidth / 2;
-    st.scrollTop = fy * this.offsetHeight - st.clientHeight / 2;
-  });
+  // two fingers or the wheel = zoom, double tap (mouse: one click) = closer / whole again, one finger = move the zoomed
+  // picture, or a sideways swipe to the next one while it is whole
   (function () {
-    var st = $("gvStage"), x0 = null, y0 = 0;
-    st.addEventListener("touchstart", function (e) {
-      x0 = e.touches.length === 1 && !st.classList.contains("zoom") ? e.touches[0].clientX : null;
-      y0 = e.touches[0].clientY;
-    }, { passive: true });
-    st.addEventListener("touchend", function (e) {
-      if (x0 === null) return;
-      var dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-      x0 = null;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) stepView(dx < 0 ? 1 : -1);
+    var st = $("gvStage"), pts = {}, one = null, tap = null;   // pts: fingers down; one: where a one-finger touch began
+    function at(e) { var r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    function count() { return Object.keys(pts).length; }
+    function pair() {
+      var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+    }
+    function near(a, b, px) { return Math.abs(a.x - b.x) < px && Math.abs(a.y - b.y) < px; }
+    function tapped(p, mouse) {
+      var twice = !!tap && Date.now() - tap.t < 350 && near(tap, p, 40);
+      p.t = Date.now(); tap = twice && !mouse ? null : p;
+      if (twice !== mouse) zoomAt(Z.s > 1 ? 1 : ZTAP, p, p, true);   // the second click of a mouse double click does nothing
+    }
+    st.addEventListener("pointerdown", function (e) {
+      if (e.isPrimary) pts = {};
+      if (e.button || pageZoomed()) return;
+      var p = at(e);
+      st.setPointerCapture(e.pointerId);
+      pts[e.pointerId] = p;
+      one = count() === 1 ? { x: p.x, y: p.y, t: Date.now(), whole: Z.s === 1 } : null;
     });
+    st.addEventListener("pointermove", function (e) {
+      var was = pts[e.pointerId], p = at(e), n = count(), a;
+      if (!was) return;
+      if (n === 2) a = pair();
+      pts[e.pointerId] = p;
+      if (n === 2) { var b = pair(); zoomAt(Z.s * b.d / a.d, a, b); }
+      else if (n === 1 && Z.s > 1) zoomTo(Z.s, Z.x + p.x - was.x, Z.y + p.y - was.y);
+    });
+    st.addEventListener("pointerup", function (e) {
+      var g = one, p = at(e), mouse = e.pointerType === "mouse";
+      if (!pts[e.pointerId]) return;
+      delete pts[e.pointerId]; one = null;
+      if (!g) return;
+      var dx = p.x - g.x, dy = p.y - g.y;
+      if (near(p, g, 10)) { if (Date.now() - g.t < 400) tapped(p, mouse); }
+      else if (!mouse && g.whole && Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) stepView(dx < 0 ? 1 : -1);
+    });
+    st.addEventListener("pointercancel", function (e) { delete pts[e.pointerId]; one = null; });
+    st.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var p = at(e), d = Math.max(-50, Math.min(50, e.deltaY * (e.deltaMode ? 33 : 1)));
+      zoomAt(Z.s * Math.exp(-d * (e.ctrlKey ? .01 : .005)), p, p);   // ctrlKey: a pinch on a laptop's touchpad
+    }, { passive: false });
+    window.addEventListener("resize", function () { if (GV) zoomTo(Z.s, Z.x, Z.y); });
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", pageZoomed);
   })();
   window.addEventListener("beforeunload", function (e) { if (UP.some(active)) { e.preventDefault(); e.returnValue = ""; } });
 
