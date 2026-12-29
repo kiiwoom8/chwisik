@@ -28,7 +28,7 @@ Goal: staff get an app icon on their phone that opens straight to the list, with
 - ~~Live import of today's 폐기~~ Done 2026-11-08 (on open + every 10 min). ~~Keep the session cookie between runs~~ Done 2026-11-10 (with every 1 min while open, trigger every 5 min). Next: confirm how BGF answers an expired session; if BGF ever offers push or a cheaper "anything new?" call, use it.
 - ~~저회전상품철수 import + 저회전 tab (취식 only)~~ Done 2026-11-09. ~~폐기 on 저회전 too~~ Done 2026-11-15. Next: confirm on the live site; maybe a 저회전 column in 월별 합계 (how much of 취식 came from 저회전).
 - **History filters**: by person, by product, by day.
-- ~~Faster start, a proper loading screen~~ Done 2026-11-16 (month answers kept in the cache, tab-shaped skeleton, progress bar, retry). Next, if it still feels slow: keep the previous month on the phone too; a nicer first screen in the app loader (`app/www/index.html`, needs a new APK).
+- ~~Faster start, a proper loading screen~~ Done 2026-11-16 (month answers kept in the cache, tab-shaped skeleton, progress bar, retry). Next, if it still feels slow: keep the previous month on the phone too; a nicer first screen in the app loader (`app/www/index.html`, needs a new APK). (2026-12-30: the loader now has a failure screen with 다시 시도 and the GS25 blue while loading.)
 - ~~사진첩: pictures per store (manuals, frying times), saved to a phone or PC~~ Done 2026-12-30.
 
 ## Phase 3 — Engineering
@@ -39,6 +39,6 @@ Goal: staff get an app icon on their phone that opens straight to the list, with
 - ~~**Multi-store**: store code and `SS_*` variables in config, so other stores can use the same app.~~ Done 2026-11-16 (`STORES`, CU 울산두왕점 added; see DEVNOTES → Stores). 두왕점 BGF login confirmed live the same day.
 - **GS25 울산신정중앙점** (owner, 2026-11-16: "its 전산 is different … prepare it for the future dev (for now, not yet)"). ~~Turn the store on for 근무 일지~~ Done 2026-12-24 (출근일지 and 근무 시간 only). Left, when the owner can access the 전산: capture the GS25 전산 login and 폐기 calls with the owner and write the adapter. Steps: DEVNOTES → Stores → *Another chain (GS25)*.
 - ~~**지분 tab** for the two partners: shares now + transfer history~~ Done 2026-12-24. ~~Count a transfer from the 1st of the next month instead of at once~~ Done 2026-12-24. Maybe: profit split per month from share × hours.
-- **Owner view across stores**: one screen with every store's 미등록 count and who is working now.
-- ~~Run server code without Apps Script~~ Done 2026-11-16 (`tests/`). Next: run `node tests/server.test.js` in the deploy workflow before `clasp push`.
-- **Health check**: if the nightly import fails 2 nights in a row, send a stronger alert (KakaoTalk / SMS).
+- ~~**Owner view across stores**: one screen with every store's 미등록 count and who is working now.~~ Done 2026-12-30 (더보기 → 관리, a line per store).
+- ~~Run server code without Apps Script~~ Done 2026-11-16 (`tests/`). ~~Next: run `node tests/server.test.js` in the deploy workflow before `clasp push`.~~ Done 2026-12-30.
+- **Health check**: ~~if the nightly import fails 2 nights in a row, send a stronger alert~~ Done 2026-12-30 as an urgent mail and a badge in 관리. Left if mail is not enough: KakaoTalk / SMS.

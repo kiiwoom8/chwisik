@@ -681,3 +681,15 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - Mouse: press and move. Finger: hold 350 ms, then drag, so a swipe still scrolls. 되돌리기 on the snack.
 - Checked: `node tests/server.test.js` (461 passed), headless Chromium on the page stub with mouse (1280 px) and CDP touch input (360 px). Not verified on a real phone or in the Android / iPhone apps.
 - Tests for the new order: `tests/server.test.js` section BC (31 checks, 492 in all) and `tests/gallery_drag_test.py` (51 checks: real mouse and CDP touch input in headless Chrome on the page stub; needs playwright, run by hand). `page-stub.py` got `movePhoto`, `mv`, `?movefail=1` and keeps the photos over a reload.
+
+## 2026-12-30 — 20 improvements
+
+- **Why** (owner): "Including current works, suggest 20 improvements for chwisik then apply those". The page changes reach phones without a new APK; the loader change under `app/` builds one.
+- **사진첩**: (1) an upload lets its buffers go before it waits, and the list reports the 300 cap; (2) a photo count, and upload stops with a message when full; (3) search by name or uploader; (4) the viewer shows the zoom, keeps it inside bounds when the sharp picture arrives, and takes keys; (5) neighbours loaded ahead, a message for a thumbnail that fails; (6) drop and paste upload, and a hand edit of the 갤러리 sheet moves the data version.
+- **Server**: (7) a bug: `saveShift` wrote the auto-clocked-out names into `res.closed`, which is the month's 마감; they are now `res.autoClosed`; (8) 2 failed nights in a row make the mail urgent; (9) `GET /api/health`, `ready` / `mem` in stats; (10) `findAll` returns every match, queued calls get an answer at a restart, the backup file is written whole; (11) photo `ETag` / 304 / `HEAD`, a too-big upload is refused early.
+- **Owner**: (12) 관리 shows per store who is working, 미등록, photo count and failed nights; (13) 가져오기 기록 can be read further back (15 → 200 lines).
+- **Page and app**: (14) × and keys for the search box; (15) 복사 on the 월별 합계 tables; (16) usual-time chips in 근무 직접 입력; (17) sheets keep the page still and give focus back, keys in 더보기; (18) the loader says when it can't start, `sw.js` `chwisik-v5`; (19) offline shows at once and failed uploads are offered again.
+- **CI**: (20) `node tests/server.test.js` must pass before either deploy job. The test clock is pinned to the 15th, so the first days of a month can't block a deploy.
+- Decision: 복사 is shown only to 관리자 / 매니저 and the owner's account. This is an agent's reading of the 캡처방지 rule, not something the owner said about copying; say so if staff should have it too.
+- Found in review and fixed: the 월별 합계 titles broke inside a word beside 복사 (`직원별 취 / 식`); they now wrap only between words.
+- Checked: `node tests/server.test.js`, `node vm/test.mjs`, `tests/gallery_drag_test.py`, and the page stub in headless Chrome at 360 px. Not verified: a real phone, the Android / iPhone apps, and `sw.js` / the loader while really offline.
