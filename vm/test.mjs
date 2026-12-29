@@ -445,6 +445,127 @@ if (bad) console.log(srv.log().slice(-3000));
   up.close();
 }
 
+// ---------------- H. 사진첩: the host keeps the image files (POST /api/photo, GET /photo/…) ----------------
+{
+  const PH = path.join(DATA, 'photos'), keyFile = path.join(PH, '.key');
+  const A = '25377', B = '31949';
+  const jpg = (len, seed = 1) => { const b = Buffer.alloc(len, seed); b.set([0xff, 0xd8, 0xff, 0xe0]); b.set([0xff, 0xd9], len - 2); return b; };
+  const png = len => { const b = Buffer.alloc(len, 7); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); return b; };
+  const webp = len => { const b = Buffer.alloc(len, 9); b.write('RIFF', 0); b.writeUInt32LE(len - 8, 4); b.write('WEBPVP8 ', 8); return b; };
+  const pid = c => c.repeat(32);
+  let s = await startServer(DATA, cfg);
+  try {
+    const call = (fn, args, store = A, dev) => post(s.base, { fn, args, store, dev });
+    const up = async (h, orig = jpg(3000), thumb = jpg(500, 2)) => {
+      const head = Object.assign({ store: A, member: '사진하나', token: tU, id: pid('a'), t: '튀김 시간', w: 800, h: 600, thumb: thumb.length }, h);
+      const res = await fetch(s.base + '/api/photo', { method: 'POST', body: Buffer.concat([Buffer.from(JSON.stringify(head) + '\n'), thumb, orig]) });
+      const text = await res.text();
+      try { return Object.assign(JSON.parse(text), { status: res.status }); } catch (e) { return { ok: false, err: text, status: res.status }; }
+    };
+    const get = (store, id, kind, q, extra = '') => fetch(s.base + '/photo/' + store + '/' + id + '/' + kind + '?' + q + extra);
+    const bytes = async r => Buffer.from(await r.arrayBuffer());
+    const list = async (store = A, who = '사진하나', tok = tU) => (await call('getPhotos', [who, tok], store)).r;
+    const files = store => (fs.existsSync(path.join(PH, store)) ? fs.readdirSync(path.join(PH, store)).sort() : []);
+    for (const st of [A, B]) for (const n of ['사진하나', '사진두리']) await call('addMember', [n], st);
+    const tokenOf = async n => ((await call('setPassword', [n, '', 'pic-test'])).r || {}).token;
+    const tU = await tokenOf('사진하나'), tO = await tokenOf('사진두리');
+
+    const l0 = await list();
+    ok('H an empty gallery, served from the host\'s own address', l0 && l0.base === 'https://vm.test' && l0.list.length === 0, l0);
+    const key = fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8').trim() : '';
+    ok('H the host made its photo key (32 random bytes)', /^[0-9a-f]{64}$/.test(key), key.length);
+
+    const orig = jpg(3000, 3), thumb = jpg(500, 4);
+    let r = await up({}, orig, thumb);
+    const p = (r.r || {}).photo || {};
+    ok('H upload: answered with the photo', r.ok && p.id === pid('a') && p.by === '사진하나' && p.n === 3000 && p.x === 'jpg' && /^e=\d+&s=[\w-]{32}$/.test(p.q), r);
+    ok('H the two files are in the store\'s folder, no .tmp left', files(A).join() === pid('a') + '.jpg,' + pid('a') + '.t.jpg', files(A));
+    let g = await get(A, pid('a'), 'f', p.q);
+    ok('H the original comes back byte for byte, private and nosniff', g.status === 200 && (await bytes(g)).equals(orig) && g.headers.get('content-type') === 'image/jpeg' && /private/.test(g.headers.get('cache-control')) && g.headers.get('x-content-type-options') === 'nosniff' && g.headers.get('access-control-allow-origin') === '*', [g.status, [...g.headers]]);
+    g = await get(A, pid('a'), 't', p.q);
+    ok('H the thumbnail too', g.status === 200 && (await bytes(g)).equals(thumb), g.status);
+    g = await get(A, pid('a'), 'f', p.q, '&dl=1&n=' + encodeURIComponent('튀김\r\n/시간\\표'));
+    const cd = g.headers.get('content-disposition') || '';
+    const name = decodeURIComponent((cd.split("filename*=UTF-8''")[1] || '').split(';')[0]);
+    ok('H 저장: an attachment named after the title, path and line breaks removed', g.status === 200 && /^attachment/.test(cd) && name.endsWith('.jpg') && name.includes('튀김') && !/[\r\n\/\\]/.test(name), cd);
+
+    // signed links
+    const q = new URLSearchParams(p.q);
+    const sign = (store, id, exp) => 'e=' + exp + '&s=' + createRequire(import.meta.url)('crypto').createHmac('sha256', key).update('get|' + store + '|' + id + '|' + exp).digest('base64url').slice(0, 32);
+    ok('H no signature, or a changed one, is refused', (await get(A, pid('a'), 'f', '')).status === 403 && (await get(A, pid('a'), 'f', 'e=' + q.get('e') + '&s=' + 'A'.repeat(32))).status === 403);
+    ok('H a longer life pasted on the link is refused', (await get(A, pid('a'), 'f', 'e=' + (Number(q.get('e')) + 43200000) + '&s=' + q.get('s'))).status === 403);
+    ok('H an expired signature is refused', (await get(A, pid('a'), 'f', sign(A, pid('a'), Date.now() - 1000))).status === 403);
+    ok('H a valid link to a file that is not there: 404', (await get(A, pid('f'), 'f', sign(A, pid('f'), Date.now() + 3600000))).status === 404);
+    ok("H our link does not open under the other store", (await get(B, pid('a'), 'f', p.q)).status === 403);
+    const trav = await Promise.all(['/photo/..%2F..%2Fdata/' + pid('a') + '/f?' + p.q, '/photo/' + A + '/..%2F.key/f?' + p.q, '/photo/' + A + '/.key/f?' + p.q, '/photos/.key'].map(u => fetch(s.base + u).then(async x => [x.status, (await x.text()).includes(key)])));
+    ok('H no path leaves the gallery or shows the key', trav.every(([st, leak]) => st >= 400 && !leak), trav);
+
+    // the other store
+    ok('H the other store does not list it', (await list(B)).list.length === 0);
+    r = await call('deletePhoto', [pid('a'), true, '사진하나', tU], B);
+    ok('H the other store can\'t delete it by id', !r.ok && (await list()).list.length === 1, r);
+    r = await up({ store: B, id: pid('b'), t: '두왕' }, png(2000));
+    ok('H the other store\'s upload lands in its own folder (png)', r.ok && r.r.photo.x === 'png' && files(B).join() === pid('b') + '.png,' + pid('b') + '.t.jpg' && files(A).length === 2 && (await list()).list.length === 1, [r, files(B)]);
+    r = await up({ id: pid('c'), t: '' }, webp(2000));
+    ok('H webp is taken too', r.ok && r.r.photo.x === 'webp', r);
+
+    // a retried upload
+    r = await up({}, jpg(3000, 99), jpg(500, 98));
+    ok('H the same id again is a dup: one photo, the first files kept', r.ok && (await list()).list.filter(x => x.id === pid('a')).length === 1 && fs.readFileSync(path.join(PH, A, pid('a') + '.jpg')).equals(orig), r);
+
+    // refused uploads leave nothing behind
+    const was = [files(A).join(), (await list()).list.length];
+    const bad = [
+      ['too big', {}, jpg(5 * 1024 * 1024 + 1)], ['thumbnail too big', {}, jpg(2000), jpg(300 * 1024 + 1)], ['body too big', {}, jpg(7 * 1024 * 1024)],
+      ['not an image', {}, Buffer.from('<svg onload=alert(1)></svg>'.repeat(20))], ['thumbnail not a jpeg', {}, jpg(2000), png(500)],
+      ['wrong password', { token: 'nope' }], ['unknown name', { member: '없는사람', token: '' }], ['unknown store', { store: '99999' }],
+      ['path in the store id', { store: '../25377' }], ['path in the photo id', { id: '../../.key' }], ['thumb length past the body', { thumb: 10 ** 7 }]
+    ];
+    for (const [why, h, o, t] of bad) {
+      r = await up(Object.assign({ id: pid('d') }, h), o, t).catch(e => ({ ok: false, err: String(e) }));
+      ok('H refused: ' + why, r.ok === false, r);
+    }
+    ok('H ... none of them left a file or a row', files(A).join() === was[0] && (await list()).list.length === was[1] && !fs.existsSync(path.join(PH, '..', '25377.jpg')), [files(A), was]);
+    r = await up({ id: pid('d'), token: 'nope' });
+    ok('H a wrong password answers with the [비밀번호] error the page knows', /^\[비밀번호\]/.test(r.err), r);
+    r = await (await fetch(s.base + '/api/photo', { method: 'POST', body: 'not json\nxx' })).json();
+    ok('H a broken header is answered', r.ok === false, r);
+
+    // rename / delete / restore
+    r = await call('deletePhoto', [pid('a'), true, '사진두리', tO]);
+    ok('H another worker can\'t delete it', !r.ok, r);
+    r = await call('setPhotoTitle', [pid('a'), '새 이름', '사진하나', tU]);
+    ok('H rename by the uploader', r.ok && r.r.t === '새 이름', r);
+    r = await call('deletePhoto', [pid('a'), true, '사진하나', tU]);
+    ok('H delete: off the list, files kept for 되돌리기', r.ok && !r.r.list.some(x => x.id === pid('a')) && files(A).includes(pid('a') + '.jpg'), r);
+    r = await call('deletePhoto', [pid('a'), false, '사진하나', tU]);
+    ok('H restore', r.ok && r.r.list.some(x => x.id === pid('a')), r);
+
+    // at most 4 uploads are read at once: the 5th is told to wait
+    const hold = [];
+    for (let i = 0; i < 4; i++) {
+      const h = http.request(s.base + '/api/photo', { method: 'POST', headers: { 'Content-Length': 100000 } });
+      h.on('error', () => {}); h.write('{"store":"' + A + '"'); hold.push(h);
+    }
+    await sleep(300);
+    r = await up({ id: pid('e') });
+    ok('H a 5th upload at once gets 503', r.status === 503, r);
+    hold.forEach(h => h.destroy());
+    await sleep(300);
+    r = await up({ id: pid('e') });
+    ok('H ...and works once they are gone', r.ok, r);
+
+    const dump2 = await (await fetch(s.base + '/api/backup')).json();
+    ok('H the backup export has the list and not the key', dump2.ok && dump2.r.sheets.some(x => x.name === '갤러리') && !JSON.stringify(dump2).includes(key), dump2.ok ? dump2.r.sheets.map(x => x.name) : dump2);
+    ok('H getPhotos never carries the key', !JSON.stringify(await list()).includes(key));
+    await s.stop();
+    s = await startServer(DATA, cfg);
+    g = await get(A, pid('a'), 'f', p.q);
+    ok('H after a restart the key is the same and old links still work', fs.readFileSync(keyFile, 'utf8').trim() === key && g.status === 200, g.status);
+  } finally { await s.stop(); }
+  if (bad) console.log(s.log().slice(-2000));
+}
+
 bgf.close();
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* Windows may hold a file a moment */ }
 console.log(bad ? bad + ' of ' + n + ' FAILED' : 'ALL ' + n + ' PASSED');

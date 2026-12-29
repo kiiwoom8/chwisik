@@ -1440,4 +1440,108 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
 }
 
+// ----- BB. 사진첩: one gallery per store; the server keeps only the list (the image files are the VM host's) -----
+{
+  const accOff = props.ACCESS_OFF;
+  props.ACCESS_OFF = '1';
+  const KEY = 'ab'.repeat(32), A = '25377', B = '31949';
+  exec("CHWISIK_VM = { execUrl: 'https://vm.test/exec', apiUrl: 'https://vm.test/api', photoKey: '" + KEY + "' }");
+  exec("GRADES = { '사진관리': '관리자' }");
+  const crypto = require('crypto');
+  const web = b => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const addSig = (store, m) => web(crypto.createHmac('sha256', KEY).update(['add', store, m.id, m.w, m.h, m.n, m.x].join('|')).digest());
+  const post = body => JSON.parse(exec('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify(body)) + ' } })').text);
+  const call = (fn, args, store, dev) => post({ fn, args, store: store || A, dev });
+  const id = c => c.repeat(32);
+  const meta = (c, t) => ({ id: id(c), t: t || '', w: 800, h: 600, n: 1234, x: 'jpg' });
+  const add = (m, who, tok, store, sig) => call('addPhoto', [m, sig === undefined ? addSig(store || A, m) : sig, who, tok], store);
+  const list = (who, tok, store, dev) => call('getPhotos', [who || '', tok || ''], store, dev);
+  const titles = o => o.r.list.map(p => p.t).join();
+  const sheetOf = n => doc.getSheetByName(n);
+  const rows = n => (sheetOf(n) ? sheetOf(n).data.slice(1).filter(r => r[0]) : []);
+  const names = ['사진하나', '사진두리', '사진관리'];
+  names.forEach(n => { call('addMember', [n], A); call('addMember', [n], B); });
+  const [U, O, M] = names;
+  const tokenOf = (n, old) => { const o = call('setPassword', [n, old, 'pic-test']); if (!o.ok) console.log('BB setPassword', n, o.err); return (o.r || {}).token; };
+  const tU = tokenOf(U, ''), tO = tokenOf(O, ''), tM = call('login', [M, '0000']).r.token;   // 관리자 names start with the default password
+
+  let r = list(U, tU);
+  ok('BB a fresh gallery is empty, names the host, and reading makes no sheet', r.ok && r.r.base === 'https://vm.test' && r.r.list.length === 0 && !sheetOf('갤러리') && !sheetOf('두왕점 갤러리'), r);
+  ok('BB getPhotos is a read (answered while frozen); the writes are not', exec("VM_READ_FNS_.indexOf('getPhotos') >= 0 && ['setPhotoTitle','deletePhoto','addPhoto'].every(function (f) { return VM_READ_FNS_.indexOf(f) < 0 && Object.prototype.hasOwnProperty.call(apiFns_(), f); }) && Object.prototype.hasOwnProperty.call(apiFns_(), 'getPhotos')"));
+
+  r = add(meta('a', '튀김 시간'), U, tU, A, 'x'.repeat(43));
+  ok('BB a wrong host signature adds nothing', !r.ok && rows('갤러리').length === 0, r);
+  r = add(meta('a', '튀김 시간'), U, tU, A, addSig(B, meta('a')));
+  ok("BB another store's signature adds nothing here", !r.ok && rows('갤러리').length === 0, r);
+  r = add(meta('a', '튀김 시간'), U, 'wrong');
+  ok("BB a wrong password can't upload", !r.ok && /비밀번호/.test(r.err) && rows('갤러리').length === 0, r);
+  r = add(meta('a', '튀김 시간'), '없는사람', '');
+  ok("BB a name that is not on the list can't upload", !r.ok && rows('갤러리').length === 0, r);
+  r = add(meta('a', '튀김 시간'), U, tU);
+  const p = (r.r || {}).photo || {};
+  ok('BB upload: the photo comes back with its uploader, size and a signed query', r.ok && !r.r.dup && p.id === id('a') && p.t === '튀김 시간' && p.by === U && p.w === 800 && p.h === 600 && p.n === 1234 && p.x === 'jpg' && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(p.at) && p.ed === true && /^e=\d+&s=[\w-]{32}$/.test(p.q), r);
+  const q = new URLSearchParams(p.q), exp = Number(q.get('e')), left = exp - Date.now();
+  ok('BB the view signature is HMAC(get|store|id|exp) and lives 12-24 h on a 12 h step', q.get('s') === web(crypto.createHmac('sha256', KEY).update(['get', A, id('a'), exp].join('|')).digest()).slice(0, 32) && exp % 43200000 === 0 && left > 43200000 - 60000 && left <= 86400000, [p.q, left]);
+  ok('BB the answer never holds the key', !JSON.stringify([r, list(U, tU)]).includes(KEY));
+  r = add(meta('a', '튀김 시간'), U, tU);
+  ok('BB a retried upload is the same photo, not a second one', r.ok && r.r.dup === true && rows('갤러리').length === 1, r);
+  add(meta('b', '새 것'), O, tO);
+  r = list(U, tU);
+  ok('BB newest first; only your own are editable', r.ok && titles(r) === '새 것,튀김 시간' && r.r.list.map(x => x.ed).join() === 'false,true', r);
+  ok('BB 관리자 may edit every photo', list(M, tM).r.list.every(x => x.ed), list(M, tM));
+  r = list(U, 'wrong');
+  ok('BB a wrong password still shows the gallery, nothing editable', r.ok && r.r.list.length === 2 && r.r.list.every(x => !x.ed), r);
+  const ownDev = exec("accDev_('o@x')");
+  ok("BB the owner's account may edit every photo", list('', '', A, ownDev).r.list.every(x => x.ed));
+
+  // the other store: its own gallery, and ids do not reach across
+  r = list(U, tU, B);
+  ok('BB the other store sees nothing of ours', r.ok && r.r.list.length === 0, r);
+  const before = JSON.stringify(rows('갤러리'));
+  ok("BB the other store can't delete or rename our photo by id (not even 관리자)", !call('deletePhoto', [id('a'), true, M, tM], B).ok && !call('setPhotoTitle', [id('a'), '남의 것', M, tM], B).ok && JSON.stringify(rows('갤러리')) === before && rows('두왕점 갤러리').length === 0);
+  add(meta('c', '두왕 사진'), U, tU, B);
+  ok('BB each store has its own sheet', titles(list(U, tU, B)) === '두왕 사진' && titles(list(U, tU)) === '새 것,튀김 시간' && rows('두왕점 갤러리').length === 1);
+
+  // rename and delete: who uploaded it, or 관리자
+  r = call('setPhotoTitle', [id('a'), '바꿈', O, tO]);
+  ok("BB another worker can't rename it", !r.ok && titles(list(U, tU)) === '새 것,튀김 시간', r);
+  r = call('deletePhoto', [id('a'), true, O, tO]);
+  ok("BB another worker can't delete it", !r.ok && list(U, tU).r.list.length === 2, r);
+  r = call('setPhotoTitle', [id('a'), '가'.repeat(80), U, tU]);
+  ok('BB the uploader renames it; a title is cut at 40 characters or refused', r.ok ? r.r.t.length === 40 : list(U, tU).r.list[1].t === '튀김 시간', r);
+  r = call('setPhotoTitle', [id('a'), '=1+1', U, tU]);
+  ok('BB a title that looks like a formula stays text', r.ok && r.r.t === '=1+1', r);
+  r = call('deletePhoto', [id('a'), true, U, tU]);
+  ok('BB delete: gone from the list, the row is kept for 되돌리기', r.ok && titles(r) === '새 것' && rows('갤러리').length === 2, r);
+  r = call('deletePhoto', [id('a'), false, U, tU]);
+  ok('BB 되돌리기 brings it back', r.ok && r.r.list.length === 2, r);
+  r = call('deletePhoto', [id('a'), true, M, tM]);
+  ok('BB 관리자 deletes another one\'s photo', r.ok && titles(r) === '새 것', r);
+
+  // the cap, and the purge of photos deleted over 30 days ago
+  const sh = sheetOf('갤러리'), keep = sh.data.map(x => x.slice());
+  for (let i = 0; i < 299; i++) sh.appendRow([i.toString(16).padStart(32, '0'), '', U, '2026-01-01 00:00', '1', '1', '1', 'jpg', '', '']);
+  r = list(U, tU);
+  ok('BB 300 live photos listed', r.ok && r.r.list.length === 300, r.ok ? r.r.list.length : r);
+  r = add(meta('d'), U, tU);
+  ok('BB the 301st is refused', !r.ok && !rows('갤러리').some(x => x[0] === id('d')), r);
+  r = call('deletePhoto', [id('a'), false, U, tU]);
+  ok('BB restoring over the cap is refused', !r.ok && list(U, tU).r.list.length === 300, r.ok ? r.r.list.length : r);
+  sh.data = keep;
+  const old = rows('갤러리').find(x => x[0] === id('a'));
+  old[8] = '2020-01-01 00:00';
+  r = add(meta('e'), U, tU);
+  ok('BB a photo deleted long ago is purged at the next upload, its id handed to the host', r.ok && JSON.stringify(r.r.purge) === JSON.stringify([id('a')]) && !rows('갤러리').some(x => x[0] === id('a')), r);
+
+  // signed out (Google access on): nothing
+  delete props.ACCESS_OFF;
+  r = list(U, tU);
+  ok('BB a phone that is not signed in sees nothing', !r.ok && /^\[접근\]/.test(r.err), r);
+  r = call('deletePhoto', [id('b'), true, O, tO]);
+  ok("BB ...and can't delete", !r.ok && /^\[접근\]/.test(r.err), r);
+  exec("GRADES = {}");
+  exec('delete globalThis.CHWISIK_VM');
+  if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');
