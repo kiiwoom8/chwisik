@@ -1,6 +1,13 @@
 // Server checks without Apps Script: `node tests/server.test.js` (uses tests/mock.js).
 // Covers the store plumbing: per-store sheets / properties / cache, the api() and doPost entries, the month cache,
 // cross-store 근무 시간 data, BGF import per store (fake BGF), nightly, passwords. Add a case when you add server behavior.
+// The test data is "today" and a few days before it, expected in one month: the clock is pinned to the 15th (Korean time,
+// same time of day), or the first days of every month fail and, as CI runs this before a deploy, nothing goes live.
+{
+  const R = Date, k = new R(R.now() + 9 * 3600000);
+  const off = R.UTC(k.getUTCFullYear(), k.getUTCMonth(), 15, k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds(), k.getUTCMilliseconds()) - k.getTime();
+  global.Date = class extends R { constructor(...a) { super(...(a.length ? a : [R.now() + off])); } static now() { return R.now() + off; } };
+}
 const M = require('./mock.js');
 const { exec, sandbox, sheets, doc, props, cache, log, BGF, fmt } = M;
 const S = sandbox;
