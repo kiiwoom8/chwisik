@@ -68,5 +68,11 @@ jobs:
           커밋 ${GITHUB_SHA::7} ($(git log -1 --pretty=%s | cut -c1-80))
           EOF
           sed -i 's/^          //' notes.md
-          gh release delete ios-latest --yes --cleanup-tag || true
-          gh release create ios-latest chwisik-iphone-qr.png --latest=false             --title "취식 아이폰 앱 — 설치 방법 (홈 화면)" --notes-file notes.md --target "$GITHUB_SHA"
+          # GitHub can answer 500 here with the old release already gone (2026-12-30): try again
+          made=
+          for pause in 0 10 30 60; do
+            sleep "$pause"
+            gh release delete ios-latest --yes --cleanup-tag || true
+            if gh release create ios-latest chwisik-iphone-qr.png --latest=false             --title "취식 아이폰 앱 — 설치 방법 (홈 화면)" --notes-file notes.md --target "$GITHUB_SHA"; then made=1; break; fi
+          done
+          [ -n "$made" ]

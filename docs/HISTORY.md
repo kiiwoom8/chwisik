@@ -669,3 +669,7 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - One tap with a finger does nothing now, so moving a zoomed picture can't close the zoom by accident.
 - Checked in headless Chromium with real multi-touch input on the page stub, 360 × 740 and 740 × 360, and with mouse and wheel at 1280 px; server tests 461 passed. **Not verified:** a real iPhone or the Android app.
 - Rule: a gesture the app needs is tried with real touch input before release; "the browser does it" is not true inside the app's WebView.
+
+## 2026-12-30 — CI: `ios-latest` is made again when GitHub fails once
+
+- `pages.yml` deletes the `ios-latest` release and creates it anew. GitHub answered 500 to the create, so the iPhone install steps were gone until the next deploy (the page itself was fine). The step now tries up to four times (pauses 10, 30 and 60 s). `android.yml` is not changed.

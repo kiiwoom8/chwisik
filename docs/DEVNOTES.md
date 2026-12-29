@@ -43,7 +43,7 @@ Everything runs on Google's servers. The owner's computer can be off.
 | Staff web app (versioned deployment) | https://script.google.com/macros/s/AKfycbzmsekRKq8HY5jqog-Dpb80yJqv-n3H4fZMItLZPISuM39M6RVyr3qOtqtz864YwlRKpw/exec (GET = `Move.html`, a page that sends people to the staff link with their store and names; `?stay=1` = the page here as before; POST = the JSON API the app uses) |
 | **Server** (since 2026-12-05) | https://chwisik-132-145-120-208.sslip.io/api on the owner's Oracle VM (Tokyo), the same `Code.gs` (`vm/`, section *The VM*). Every client uses it; in proxy mode it forwards to the Apps Script web app below. |
 | Android app (APK) | GitHub → Releases → **android-latest** → `chwisik.apk` (built by `.github/workflows/android.yml`) |
-| iPhone app | GitHub → Releases → **ios-latest**: no file (home-screen web app); the address, steps and `chwisik-iphone-qr.png`. Remade by `pages.yml` on every Pages deploy. |
+| iPhone app | GitHub → Releases → **ios-latest**: no file (home-screen web app); the address, steps and `chwisik-iphone-qr.png`. Remade by `pages.yml` on every Pages deploy. Tried up to four times, since the old one is deleted first. |
 | App signing key | `C:\Users\kiiwo\chwisik-android-key\` on the owner's PC (never in the repo); also as repo secrets `ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PW` |
 | GitHub repo | source of truth; push to `main` deploys (see *Auto-deploy*) |
 | Google account | noerror96@gmail.com (the script runs as this account) |
