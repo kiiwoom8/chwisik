@@ -5,11 +5,14 @@
 // kiiwoom8/chwisik-backup through a deploy key (/etc/chwisik-api/backup_key, write access to that repo only). One row
 // per line, so git keeps each night as a small diff. Restore: `node load.mjs dump.json --force` (the service stopped);
 // then the 전산 passwords again (관리) and every phone signs in again (a new ACCESS_KEY is made). Node 18+ only.
+// 사진첩's image files go to photos/<store>/ there, each once (new files only: a photo deleted later stays in the backup).
+// Restore them by copying photos/ back into the data directory; the server makes a new link key.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 
+const DATA = process.env.CHWISIK_API_DATA || '/var/lib/chwisik-api';
 const DIR = process.env.CHWISIK_BACKUP_DIR || '/var/lib/chwisik-api/backup-git';
 const REPO = process.env.CHWISIK_BACKUP_REPO || 'git@github.com:kiiwoom8/chwisik-backup.git';
 const KEY = process.env.CHWISIK_BACKUP_KEY || '/etc/chwisik-api/backup_key';
@@ -35,6 +38,23 @@ function get(url) {
     req.on('timeout', () => req.destroy(new Error('timeout')));
   });
 }
+/** copies the pictures the backup doesn't have yet -> how many; .key and half-written uploads lie beside the store folders */
+function mirrorPhotos() {
+  const from = path.join(DATA, 'photos');
+  if (!fs.existsSync(from)) return 0;
+  let n = 0;
+  for (const s of fs.readdirSync(from, { withFileTypes: true })) {
+    if (!s.isDirectory()) continue;
+    const to = path.join(DIR, 'photos', s.name);
+    for (const f of fs.readdirSync(path.join(from, s.name))) {
+      if (!/^[0-9a-f]{32}(\.t\.jpg|\.jpg|\.png|\.webp)$/.test(f) || fs.existsSync(path.join(to, f))) continue;
+      fs.mkdirSync(to, { recursive: true });
+      try { fs.copyFileSync(path.join(from, s.name, f), path.join(to, f)); n++; }
+      catch (e) { if (e.code !== 'ENOENT') throw e; }   // purged just now
+    }
+  }
+  return n;
+}
 /** JSON with one sheet row per line */
 function format(d) {
   const j = (v) => JSON.stringify(v);
@@ -46,7 +66,7 @@ function format(d) {
   return '{"title": ' + j(d.title) + ', "host": "vm-backup", "at": ' + d.at + ',\n "props": {\n' + props.join(',\n') + '\n },\n "sheets": [\n' + sheets.join(',\n') + '\n ]}\n';
 }
 const README = '# chwisik backup (private)\n\nWritten every night at 03:30 KST by kiiwoom8/chwisik `vm/backup.mjs` on the VM: every sheet of\n' +
-  'the staff data and the Script Properties without keys, salts and the 전산 passwords. Restore: kiiwoom8/chwisik\n' +
+  'the staff data and the Script Properties without keys, salts and the 전산 passwords, and 사진첩 pictures (photos/).\nRestore: kiiwoom8/chwisik\n' +
   'docs/DEVNOTES.md → The VM → Backups. Never make this repository public.\n';
 
 const out = JSON.parse(await get('http://127.0.0.1:8793/api/backup'));
@@ -63,9 +83,11 @@ const text = format(d);
 JSON.parse(text);   // the file must stay valid JSON
 fs.writeFileSync(path.join(DIR, 'dump.json'), text);
 fs.writeFileSync(path.join(DIR, 'README.md'), README);
+const pictures = mirrorPhotos();
 git('add', 'dump.json', 'README.md');
+if (fs.existsSync(path.join(DIR, 'photos'))) git('add', 'photos');
 if (spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: DIR, env }).status === 0) { console.log('backup: nothing changed'); process.exit(0); }
 const rows = d.sheets.reduce((n, s) => n + s.values.length, 0);
 git('commit', '-q', '-m', 'backup ' + new Date(d.at).toISOString().slice(0, 16) + 'Z: ' + d.sheets.length + ' sheets, ' + rows + ' rows');
 git('push', '-q', 'origin', 'HEAD:main');
-console.log('backup: pushed ' + d.sheets.length + ' sheets, ' + rows + ' rows, ' + text.length + ' bytes');
+console.log('backup: pushed ' + d.sheets.length + ' sheets, ' + rows + ' rows, ' + text.length + ' bytes, ' + pictures + ' new photo files');
