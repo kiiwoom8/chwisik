@@ -1544,4 +1544,106 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
 }
 
+// ----- BC. 사진첩 순서: movePhoto moves rows; the sheet's row order (bottom row first) is the order on screen -----
+{
+  const accOff = props.ACCESS_OFF;
+  props.ACCESS_OFF = '1';
+  const KEY = 'cd'.repeat(32), A = '25377', B = '31949';
+  exec("CHWISIK_VM = { execUrl: 'https://vm.test/exec', apiUrl: 'https://vm.test/api', photoKey: '" + KEY + "' }");
+  exec("GRADES = { '순서관리': '관리자' }");
+  const crypto = require('crypto');
+  const web = b => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const addSig = (store, m) => web(crypto.createHmac('sha256', KEY).update(['add', store, m.id, m.w, m.h, m.n, m.x].join('|')).digest());
+  const call = (fn, args, store, dev) => JSON.parse(exec('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify({ fn, args, store: store || A, dev })) + ' } })').text);
+  const id = c => c.repeat(32);
+  const U = '순서하나', M = '순서관리';
+  [U, M].forEach(n => { call('addMember', [n], A); call('addMember', [n], B); });
+  const tU = call('setPassword', [U, '', 'pic-test']).r.token;
+  const add = (c, store) => { const m = { id: id(c), t: c, w: 8, h: 6, n: 9, x: 'jpg' }; return call('addPhoto', [m, addSig(store || A, m), U, tU], store); };
+  const list = (who, tok, store, dev) => call('getPhotos', [who || '', tok || ''], store, dev);
+  const names = o => o.r.list.map(p => p.t).join('');
+  const shown = store => names(list(U, tU, store));
+  const move = (c, next, who, tok, store, dev) => call('movePhoto', [id(c), next ? id(next) : '', who === undefined ? U : who, tok === undefined ? tU : tok], store, dev);
+  const sheet = n => doc.getSheetByName(n || '갤러리');
+  const snap = n => JSON.stringify(sheet(n).data);
+  const rowOf = c => JSON.stringify(sheet().data.find(r => r[0] === id(c)));
+  ['갤러리', '두왕점 갤러리'].forEach(n => { const sh = sheet(n); if (sh) sh.data.splice(1); });
+  'abcde'.split('').forEach(c => add(c));
+  ok('BC two photos in 두왕점', add('7', B).ok && add('8', B).ok);
+  const bBefore = snap('두왕점 갤러리');
+
+  ok('BC start: newest first', shown() === 'edcba', shown());
+  ok('BC movePhoto is a public write, not a frozen-time read', exec("Object.prototype.hasOwnProperty.call(apiFns_(), 'movePhoto') && VM_READ_FNS_.indexOf('movePhoto') < 0"));
+  const rows0 = {}; 'abcde'.split('').forEach(c => rows0[c] = rowOf(c));
+  let r = move('e', 'b');
+  ok('BC move down: first photo to before b', r.ok && names(r) === 'dceba' && shown() === 'dceba', [r, shown()]);
+  ok('BC every row is byte-identical after a move, only their order changed', 'abcde'.split('').every(c => rowOf(c) === rows0[c]) && sheet().data.length === 6, sheet().data);
+  r = move('a', 'c');
+  ok('BC move up: last photo to before c', r.ok && names(r) === 'daceb', names(r));
+  r = move('c', 'd');
+  ok('BC move to first', r.ok && names(r) === 'cdaeb', names(r));
+  r = move('c', '');
+  ok('BC move to last', r.ok && names(r) === 'daebc', names(r));
+  let before = snap();
+  r = move('a', 'e');
+  ok('BC already there (before its own neighbour) writes nothing', r.ok && snap() === before, names(r));
+  r = move('a', 'a');
+  ok('BC before itself writes nothing', r.ok && snap() === before, r);
+  r = move('c', '');
+  ok('BC already last writes nothing', r.ok && snap() === before, r);
+  move('b', 'd');
+  before = snap();
+  r = move('b', 'd');
+  ok('BC a retry of the same move gives the same order', r.ok && snap() === before && names(r) === 'bdaec', names(r));
+
+  call('deletePhoto', [id('a'), true, M, call('login', [M, '0000']).r.token]);
+  const tM = call('login', [M, '0000']).r.token;
+  r = move('c', 'd');
+  ok('BC a move across a deleted photo works', r.ok && names(r) === 'bcde', names(r));
+  before = snap();
+  r = move('b', 'a');
+  ok('BC next is deleted: refused, nothing written', !r.ok && snap() === before, r);
+  r = move('a', 'b');
+  ok('BC a deleted photo cannot be moved', !r.ok && snap() === before, r);
+  r = move('b', 'f');
+  ok('BC unknown next: refused, nothing written', !r.ok && snap() === before, r);
+  r = move('f', 'b');
+  ok('BC unknown id: refused, nothing written', !r.ok && snap() === before, r);
+  r = move('b', '7');
+  ok("BC the other store's photo as next: refused", !r.ok && snap() === before && snap('두왕점 갤러리') === bBefore, r);
+  r = move('7', '');
+  ok("BC the other store's photo can't be moved from here", !r.ok && snap() === before && snap('두왕점 갤러리') === bBefore, r);
+  r = call('deletePhoto', [id('a'), false, M, tM]);
+  const back = names(r);
+  ok('BC 되돌리기 brings the deleted photo back between the same neighbours', r.ok && back.length === 5 && back.indexOf('a') > back.indexOf('d') && back.indexOf('a') < back.indexOf('e'), back);
+  add('f');
+  ok('BC an upload after moves is first', shown() === 'f' + back, shown());
+
+  before = snap();
+  r = move('e', 'f', '', '');
+  ok('BC no name: refused', !r.ok && snap() === before, r);
+  r = move('e', 'f', U, 'wrong');
+  ok('BC a wrong password: refused', !r.ok && /비밀번호/.test(r.err) && snap() === before, r);
+  r = move('e', 'f', '없는사람', '');
+  ok('BC a name not on the list: refused', !r.ok && snap() === before, r);
+  ok("BC another worker's photo may be moved by a plain 직원", add('9').ok && move('9', '').ok);
+  const ownDev = exec("accDev_('o@x')");
+  r = move('9', 'f', '', '', A, ownDev);
+  ok("BC the owner's account may move without a name", r.ok && names(r).startsWith('9f'), r);
+  ok('BC getPhotos.mv: true with a good password, for 관리자 and the owner', list(U, tU).r.mv === true && list(M, tM).r.mv === true && list('', '', A, ownDev).r.mv === true);
+  ok('BC getPhotos.mv: false with no name or a wrong password', list('', '').r.mv === false && list(U, 'wrong').r.mv === false);
+  ok("BC the other store's order never moved", snap('두왕점 갤러리') === bBefore && shown(B) === '87', shown(B));
+  r = move('8', '', U, tU, B);
+  const aBefore = snap();
+  ok('BC moving in 두왕점 changes only its own sheet', r.ok && names(move('7', '', U, tU, B)) === '87' && snap() === aBefore, r);
+
+  delete props.ACCESS_OFF;
+  before = snap();
+  r = move('e', 'f');
+  ok('BC a phone that is not signed in cannot move', !r.ok && /^\[접근\]/.test(r.err) && snap() === before, r);
+  exec("GRADES = {}");
+  exec('delete globalThis.CHWISIK_VM');
+  if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
+}
+
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL ' + n + ' PASSED');

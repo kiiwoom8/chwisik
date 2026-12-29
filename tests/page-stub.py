@@ -12,7 +12,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?edge=1 (a night over last month's end: 박두왕 in 두왕점 as two rows 22:00 – 00:00 + 00:00 – 08:00, 김성휘 in 둘리점 as one row; both 10 h of last month), ?savefail=1 (saveShift / deleteShift refuse),
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
-uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?galerr=1: the list
+uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?movefail=1: movePhoto refuses (the order is kept over a reload, per tab), ?galerr=1: the list
 can't be read, ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login.
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
@@ -287,20 +287,30 @@ stub = r'''
     { id: "b2".repeat(16), t: "즉석 커피 기계 청소하는 방법 (아침 근무자)", by: "전병훈", at: d(3) + " 14:40" },
     { id: "c3".repeat(16), t: "", by: "이국환", at: d(9) + " 22:05" }] };
   var GONE = {}, FAILED = {};
+  try { PH = JSON.parse(sessionStorage.getItem("stubPH")) || PH; } catch (e) {}
+  function keep() { sessionStorage.setItem("stubPH", JSON.stringify(PH)); }
   function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
   function photos(st, me) {
-    return { base: location.origin, list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
+    return { base: location.origin, mv: !!me || !!Q.get("admin"), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
   }
   F.getPhotos = function (st, me) { if (Q.get("galerr")) throw new Error("사진 목록을 읽지 못했어요 (stub)"); return photos(st, me); };
+  F.movePhoto = function (st, id, next, me) {
+    if (Q.get("movefail")) throw new Error("순서를 저장하지 못했어요 (stub)");
+    var l = PH[st] || [], at = function (v) { for (var i = 0; i < l.length; i++) if (l[i].id === v) return i; return -1; };
+    if (at(id) < 0 || (next && at(next) < 0)) throw new Error("없는 사진이에요.");
+    if (id !== next) { var p = l.splice(at(id), 1)[0]; l.splice(next ? at(next) : l.length, 0, p); keep(); }
+    return photos(st, me);
+  };
   F.setPhotoTitle = function (st, id, t, me) {
     var p = (PH[st] || []).filter(function (x) { return x.id === id; })[0];
     if (!p) throw new Error("없는 사진이에요.");
-    p.t = t; return photos(st, me).list.filter(function (x) { return x.id === id; })[0];
+    p.t = t; keep(); return photos(st, me).list.filter(function (x) { return x.id === id; })[0];
   };
   F.deletePhoto = function (st, id, on, me) {
     var l = PH[st] = PH[st] || [];
     if (on) l.forEach(function (p, i) { if (p.id === id) { GONE[id] = { p: p, i: i }; l.splice(i, 1); } });
     else if (GONE[id]) l.splice(GONE[id].i, 0, GONE[id].p);
+    keep();
     return photos(st, me);
   };
   window.XMLHttpRequest = function () {
@@ -322,6 +332,7 @@ stub = r'''
           else if (Q.get("galfail") && !FAILED[h.id]) { FAILED[h.id] = 1; out = { ok: false, err: "올리지 못했어요 (stub)" }; }
           else {
             (PH[h.store] = PH[h.store] || []).unshift({ id: h.id, t: h.t, by: h.member, at: d(0) + " 10:00" });
+            keep();
             out = { ok: true, r: { photo: photos(h.store, h.member).list[0] } };
           }
           x.status = 200; x.responseText = JSON.stringify(out); x.onload();
