@@ -289,7 +289,8 @@ const photoSign = (key, msg) => createHmac('sha256', key).update(msg, 'utf8').di
 /** the signing key in <dir>/.key, made on the first start; also drops half-written uploads left by a stop */
 function photoKey(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const f of fs.readdirSync(dir)) if (f.endsWith('.tmp')) fs.rmSync(path.join(dir, f), { force: true });
+  const sweep = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.name.endsWith('.tmp')) fs.rmSync(path.join(d, e.name), { force: true }); else if (d === dir && e.isDirectory()) sweep(path.join(d, e.name)); };
+  sweep(dir);   // photos/ and each store's folder
   const file = path.join(dir, '.key');
   try {
     const k = fs.readFileSync(file, 'utf8').trim();
