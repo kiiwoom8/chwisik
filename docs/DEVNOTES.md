@@ -544,7 +544,7 @@ One gallery per store. It works on the VM only (`CHWISIK_VM.photoKey`); on Apps 
 - **Image links:** `GET /photo/<store>/<id>/t|f?e=<ms>&s=<sig>` (`t` = thumbnail), signed `get|store|id|exp` (first 32 characters), live 12–24 h, the same for 12 h so the phone's cache works. Bad or expired 403, missing file 404. `&dl=1&n=<title>` sends it as a download named after the title.
 - **Files:** `<data>/photos/<store>/<id>.<ext>` and `<id>.t.jpg`; the key is `<data>/photos/.key` (made on the first start, never backed up or answered). Half-written `.tmp` files are removed at start.
 - **Delete** only marks the row; files and row go at the next upload after 30 days.
-- **Backup:** `backup.mjs` also copies new picture files into `photos/` of the private backup repo (each once; a picture deleted later stays there, so that repo only grows). Restore: copy `photos/` back into the data directory; the server makes a new key.
+- **Backup:** `backup.mjs` also copies new picture files into `photos/` of the private backup repo (each once; a picture deleted later stays there, so that repo only grows; worst case 300 pictures × about 5.3 MB × 3 stores ≈ 4.8 GB, more with replaced ones, while real use is expected to be a few dozen). Restore: copy `photos/` back into the data directory; the server makes a new key.
 
 ## Page behavior (Index.html)
 

@@ -453,6 +453,9 @@ if (bad) console.log(srv.log().slice(-3000));
   const png = len => { const b = Buffer.alloc(len, 7); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); return b; };
   const webp = len => { const b = Buffer.alloc(len, 9); b.write('RIFF', 0); b.writeUInt32LE(len - 8, 4); b.write('WEBPVP8 ', 8); return b; };
   const pid = c => c.repeat(32);
+  { const e4 = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });   // the live import must run again below
+    e4.run(ctx => { const p = ctx.PropertiesService.getScriptProperties(); Object.keys(p.getProperties()).filter(k => /^LIVE_AT/.test(k)).forEach(k => p.deleteProperty(k)); });
+    e4.close(); }
   let s = await startServer(DATA, cfg);
   try {
     const call = (fn, args, store = A, dev) => post(s.base, { fn, args, store, dev });
@@ -469,6 +472,15 @@ if (bad) console.log(srv.log().slice(-3000));
     for (const st of [A, B]) for (const n of ['사진하나', '사진두리']) await call('addMember', [n], st);
     const tokenOf = async n => ((await call('setPassword', [n, '', 'pic-test'])).r || {}).token;
     const tU = await tokenOf('사진하나'), tO = await tokenOf('사진두리');
+
+    // opening the gallery does not wait behind a BGF read (NEST_FNS)
+    BGF.delay = 500;
+    const n0 = BGF.calls.length, t0 = Date.now();
+    const slow = call('refreshNow', []).then(x => Date.now() - t0);
+    await sleep(300);
+    const t1 = Date.now(), during = await list(), tRead = Date.now() - t1, tSlow = await slow;
+    BGF.delay = 0;
+    ok('H getPhotos is answered while a BGF read is running', during && BGF.calls.length > n0 && tSlow > 900 && tRead < tSlow - 700, [tRead, tSlow]);
 
     const l0 = await list();
     ok('H an empty gallery, served from the host\'s own address', l0 && l0.base === 'https://vm.test' && l0.list.length === 0, l0);
@@ -582,6 +594,15 @@ if (bad) console.log(srv.log().slice(-3000));
       ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
       const again = await run();
       ok('H backup: a second run copies nothing twice', again[0] === 0 && !/[1-9]\d* new photo files/.test(again[1]), again);
+      // a picture that can't be copied must not keep the sheets out of the backup
+      const stuck = path.join(DATA, 'photos', A, pid('8') + '.jpg');
+      fs.mkdirSync(stuck);
+      await post(s.base, { fn: 'addMember', args: ['백업확인'], store: A });
+      const head = await git(['--git-dir', repo, 'rev-parse', 'main']);
+      const hurt = await run();
+      const dumpNow = await git(['--git-dir', repo, 'show', 'main:dump.json']);
+      ok('H backup: a failing picture copy still pushes dump.json and then fails the unit', hurt[0] !== 0 && (await git(['--git-dir', repo, 'rev-parse', 'main'])) !== head && dumpNow.includes('백업확인'), hurt);
+      fs.rmdirSync(stuck);
     } finally { await s.stop(); }
   }
 }
