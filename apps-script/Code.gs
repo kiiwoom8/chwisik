@@ -435,7 +435,7 @@ function onEdit(e) {
     if (movedTo_()) return;   // the archive copy: nothing reads it any more
     var name = e.range.getSheet().getName();
     onStores_().forEach(function (st) {
-      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER, SH_HONOTE, SH_OFF].some(function (b) { return sheetName_(b, st) === name; })) return;
+      if (![SH_ITEMS, SH_MEMBERS, SH_SHIFTS, SH_CLOSE, SH_HANDOVER, SH_HONOTE, SH_OFF, SH_PHOTO].some(function (b) { return sheetName_(b, st) === name; })) return;
       var v = nextVer_(st);
       pset_('VER', v, st);
       if (name !== sheetName_(SH_MEMBERS, st)) pset_('SVER', v, st);
@@ -472,7 +472,7 @@ function nightly(e) {
   var d2 = ymd_(new Date(now.getTime() - 2 * 24 * 3600 * 1000));
   var out = [], err = null;
   importStores_().forEach(function (st) {
-    try { out.push(st.name + ' ' + inStore_(st, function () { return importRange_(d2, d1); })); }
+    try { out.push(st.name + ' ' + inStore_(st, function () { return importRange_(d2, d1, true); })); }
     catch (x) { err = err || x; out.push(st.name + ' 실패: ' + x.message); }
   });
   closeAll_();
@@ -492,22 +492,32 @@ function importThisMonth() {
   }).join('\n');
 }
 
-/** Full re-read of a date range for the current store (its chain adapter's range()). */
-function importRange_(fromYmd, toYmd) {
+/**
+ * Full re-read of a date range for the current store (its chain adapter's range()). isNightly: count the nights in a row
+ * that failed (NIGHTLY_FAIL_STREAK); from the 2nd the mail is marked urgent, as nightly only reads the last two days.
+ * Any read that succeeds and covers yesterday (nightly or by hand) ends the streak.
+ */
+function importRange_(fromYmd, toYmd, isNightly) {
   var st = store_();
   try {
     var ch = importer_(st);
     if (!ch) throw new Error(importWait_(st) === 'pw' ? '전산 비밀번호가 아직 없어요. 메뉴 [취식 관리]에서 넣어 주세요.' : '이 점포는 아직 전산 연결이 준비되지 않았어요.');
     var r = ch.range(fromYmd, toYmd);
     var added = appendItems_(r.items);
+    var yest = ymd_(new Date(Date.now() - 24 * 3600 * 1000));
+    if (isNightly || (fromYmd <= yest && yest <= toYmd)) pdel_('NIGHTLY_FAIL_STREAK');
     var msg = fromYmd + '~' + toYmd + ': 전표 ' + r.chits + '장 (' + JEO + ' ' + r.jeoChits + '장), 새 품목 ' + added + '건 추가' +
       (r.jeoErr ? '\n' + JEO + ' 가져오기 실패: ' + r.jeoErr : '');
     logImport_(fromYmd + '~' + toYmd, r.chits, added, 'OK' + jeoNote_(r));
     return msg;
   } catch (e) {
     logImport_(fromYmd + '~' + toYmd, '', '', '실패: ' + e.message);
+    var streak = 0;
+    if (isNightly) { streak = Number(pget_('NIGHTLY_FAIL_STREAK') || 0) + 1; pset_('NIGHTLY_FAIL_STREAK', String(streak)); }
     try {
-      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), '[직원 취식 목록] ' + st.name + ' 폐기 가져오기 실패',
+      MailApp.sendEmail(Session.getEffectiveUser().getEmail(),
+        '[직원 취식 목록]' + (streak >= 2 ? '[긴급 · ' + streak + '일 연속 실패] ' : ' ') + st.name + ' 폐기 가져오기 실패',
+        (streak >= 2 ? '자동 가져오기가 ' + streak + '일 연속 실패했어요. 지난 날짜가 빠질 수 있으니 확인해 주세요.\n\n' : '') +
         st.name + ' ' + fromYmd + '~' + toYmd + ' 폐기 목록을 가져오지 못했어요.\n\n' + e.message +
         '\n\n스프레드시트 메뉴 [취식 관리 > 기간 지정해서 가져오기]로 다시 시도할 수 있어요.');
     } catch (e2) {}
@@ -1419,22 +1429,42 @@ function adminStore_(storeId, list) {
   if (!st) throw new Error('점포를 골라 주세요.');
   return st;
 }
-function adminInfo() {
+/** logLimit: how many of the newest 가져오기 기록 lines to send (15 to 200); logTotal says how many there are. */
+function adminInfo(logLimit) {
   ownerOnly_();
   var stores = onStores_().map(function (st) {
     return { id: st.id, name: st.name, short: st.short, chain: st.chain, wait: importWait_(st), system: CHAINS[st.chain].system,
-      liveOk: Number(pget_('LIVE_OK_AT', st) || 0), liveErr: pget_('LIVE_ERR', st), closed: pget_('CLOSED', st) };
+      liveOk: Number(pget_('LIVE_OK_AT', st) || 0), liveErr: pget_('LIVE_ERR', st), closed: pget_('CLOSED', st),
+      nightlyFail: Number(pget_('NIGHTLY_FAIL_STREAK', st) || 0), todoCount: 0, workingNow: [], photoCount: 0 };
   });
-  var lg = doc_().getSheetByName(SH_LOG), log = [];
-  if (lg && lg.getLastRow() > 1) {
-    var n = Math.min(15, lg.getLastRow() - 1);
+  onStores_().forEach(function (st, i) {
+    try { inStore_(st, function () { adminNow_(st, stores[i]); }); } catch (e) {}   // one broken store must not close 관리
+  });
+  var lg = doc_().getSheetByName(SH_LOG), log = [], logTotal = lg ? Math.max(0, lg.getLastRow() - 1) : 0;
+  if (logTotal) {
+    var n = Math.min(Math.max(15, Math.min(200, Math.floor(Number(logLimit) || 15))), logTotal);
     log = lg.getRange(lg.getLastRow() - n + 1, 1, n, Math.max(5, lg.getLastColumn())).getDisplayValues().reverse();
   }
   return {
     host: onVm_() ? 'vm' : 'apps-script', liveOff: gget_('LIVE_OFF') === '1', devPw: !!gget_('DEV_PW_HASH'), stores: stores,
     backups: backupList_().map(function (b) { return { slot: b.slot, name: b.name.replace(BAK_PREFIX, ''), when: b.when }; }),
-    log: log
+    log: log, logTotal: logTotal
   };
+}
+/** Fills one adminInfo store line: this month's 미등록 lines (as the page's tab counts them), who is at work, 사진 count. */
+function adminNow_(st, out) {
+  var ch = CHAINS[st.chain], nowM = nowMin_();
+  if (ch && ch.live) {
+    var month = Utilities.formatDate(new Date(), TZ, 'yyyy-MM');
+    var kept = bigGet_('mo|' + st.id + '|' + month + '|' + version_());
+    out.todoCount = (kept || monthLines_(month)).rows.filter(function (r) { return !r[8] && !r[13]; }).length;
+  }
+  readShifts_().forEach(function (s) {
+    var sp = shiftSpan_(s);
+    var on = sp[1] === null ? isLive_(s, nowM) : sp[0] <= nowM + SLOT_MIN / 2 && nowM < sp[1];
+    if (on && out.workingNow.indexOf(s.member) < 0) out.workingNow.push(s.member);
+  });
+  out.photoCount = photoLive_(photoRows_()).length;
 }
 /** 전산 password of one store (like menuSetPasswordFor_). Answers { ok, text }; the password is never echoed. */
 function adminSetBgfPw(storeId, pw) {
@@ -3329,7 +3359,7 @@ function saveShift(key, date, memberFull, start, end, memo, month, token) {
   noteActor_(memberFull);
   var res = getMonth(month || '', '', false, memberFull, token);
   if (res && trimmed.length) res.trimmed = trimmed.map(function (t) { return [t.member, t.end]; });
-  if (res && closed.length) res.closed = closed.map(function (t) { return [t.member, t.end]; });
+  if (res && closed.length) res.autoClosed = closed.map(function (t) { return [t.member, t.end]; });   // res.closed is the month's 마감
   return res;
 }
 
