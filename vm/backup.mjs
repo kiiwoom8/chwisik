@@ -38,19 +38,24 @@ function get(url) {
     req.on('timeout', () => req.destroy(new Error('timeout')));
   });
 }
+let photoError = null;   // the pictures must never keep the sheets from being backed up: reported at the end
 /** copies the pictures the backup doesn't have yet -> how many; .key and half-written uploads lie beside the store folders */
 function mirrorPhotos() {
   const from = path.join(DATA, 'photos');
   if (!fs.existsSync(from)) return 0;
   let n = 0;
+  const tmp = path.join(DIR, '.git', 'photo.tmp');   // a copy that stops half way must not pass for the picture next night
   for (const s of fs.readdirSync(from, { withFileTypes: true })) {
     if (!s.isDirectory()) continue;
     const to = path.join(DIR, 'photos', s.name);
     for (const f of fs.readdirSync(path.join(from, s.name))) {
       if (!/^[0-9a-f]{32}(\.t\.jpg|\.jpg|\.png|\.webp)$/.test(f) || fs.existsSync(path.join(to, f))) continue;
       fs.mkdirSync(to, { recursive: true });
-      try { fs.copyFileSync(path.join(from, s.name, f), path.join(to, f)); n++; }
-      catch (e) { if (e.code !== 'ENOENT') throw e; }   // purged just now
+      try { fs.copyFileSync(path.join(from, s.name, f), tmp); fs.renameSync(tmp, path.join(to, f)); n++; }
+      catch (e) {
+        fs.rmSync(tmp, { force: true });
+        if (e.code !== 'ENOENT') photoError = photoError || e;   // ENOENT: purged just now
+      }
     }
   }
   return n;
@@ -83,11 +88,17 @@ const text = format(d);
 JSON.parse(text);   // the file must stay valid JSON
 fs.writeFileSync(path.join(DIR, 'dump.json'), text);
 fs.writeFileSync(path.join(DIR, 'README.md'), README);
-const pictures = mirrorPhotos();
 git('add', 'dump.json', 'README.md');
-if (fs.existsSync(path.join(DIR, 'photos'))) git('add', 'photos');
-if (spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: DIR, env }).status === 0) { console.log('backup: nothing changed'); process.exit(0); }
-const rows = d.sheets.reduce((n, s) => n + s.values.length, 0);
-git('commit', '-q', '-m', 'backup ' + new Date(d.at).toISOString().slice(0, 16) + 'Z: ' + d.sheets.length + ' sheets, ' + rows + ' rows');
-git('push', '-q', 'origin', 'HEAD:main');
-console.log('backup: pushed ' + d.sheets.length + ' sheets, ' + rows + ' rows, ' + text.length + ' bytes, ' + pictures + ' new photo files');
+let pictures = 0;
+try {
+  pictures = mirrorPhotos();
+  if (fs.existsSync(path.join(DIR, 'photos'))) git('add', 'photos');
+} catch (e) { photoError = photoError || e; }
+if (spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: DIR, env }).status === 0) console.log('backup: nothing changed');
+else {
+  const rows = d.sheets.reduce((n, s) => n + s.values.length, 0);
+  git('commit', '-q', '-m', 'backup ' + new Date(d.at).toISOString().slice(0, 16) + 'Z: ' + d.sheets.length + ' sheets, ' + rows + ' rows');
+  git('push', '-q', 'origin', 'HEAD:main');
+  console.log('backup: pushed ' + d.sheets.length + ' sheets, ' + rows + ' rows, ' + text.length + ' bytes, ' + pictures + ' new photo files');
+}
+if (photoError) { console.error('backup: the sheets are saved, but not every 사진첩 picture: ' + photoError.message); process.exit(1); }
