@@ -114,7 +114,7 @@ h1 { font-size: 18px; font-weight: 700; margin: 0; letter-spacing: -0.02em; flex
 .sync:active { background: var(--rule); }
 /* 근무 일지만 쓰는 점포 (GS25): no 취식 금액 row, so this button shares the name line. On a phone it is the ↻ alone
    (spinning while it works, so a save never moves the page); trouble (연결 끊김) is still written out. */
-@media (max-width: 480px) { body.logonly .me { column-gap: 2px; } body.logonly .me .linkbtn { padding-left: 3px; padding-right: 3px; } body.logonly .sync:not(.bad) .lbl { display: none; } }
+@media (max-width: 480px) { body.logonly .me { column-gap: 2px; } body.logonly .me .linkbtn { padding-left: 3px; padding-right: 3px; } body.logonly .sync:not(.bad) .lbl { display: none; } body.logonly #mePw .lock { display: none; } }
 .mine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .mine div { background: var(--band); border-radius: 8px; padding: 12px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .mine b { display: block; margin-top: 2px; color: var(--ink); font-size: 18px; font-weight: 700; letter-spacing: -0.03em; }
@@ -1418,7 +1418,8 @@ body.gated { overflow: hidden; }
     else if (!pinned && bar.parentNode === $("pin")) $("list").parentNode.insertBefore(bar, $("list"));
     $("pinTot").textContent = "";
     renderWho();
-    $("mePw").textContent = mm && mm.hasPw ? "비밀번호 🔒" : "비밀번호";
+    $("mePw").textContent = "비밀번호";
+    if (mm && mm.hasPw) $("mePw").appendChild(mk("span", "lock", " 🔒"));
     $("mePw").hidden = !mm;
 
     var isSum = S.view === "sum", isShift = S.view === "shift", isHo = S.view === "handover";
