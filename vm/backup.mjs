@@ -86,7 +86,8 @@ const hasCommits = spawnSync('git', ['rev-parse', '-q', '--verify', 'HEAD'], { c
 if (hasCommits) git('pull', '-q', '--ff-only');
 const text = format(d);
 JSON.parse(text);   // the file must stay valid JSON
-fs.writeFileSync(path.join(DIR, 'dump.json'), text);
+fs.writeFileSync(path.join(DIR, 'dump.json.tmp'), text);   // a stop or a full disk mid-write leaves the last dump whole
+fs.renameSync(path.join(DIR, 'dump.json.tmp'), path.join(DIR, 'dump.json'));
 fs.writeFileSync(path.join(DIR, 'README.md'), README);
 git('add', 'dump.json', 'README.md');
 let pictures = 0;

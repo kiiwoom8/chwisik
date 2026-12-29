@@ -271,17 +271,18 @@ class Sheet {
         const finder = {
           matchEntireCell: (v) => { entire = !!v; return finder; },
           matchCase: (v) => { exact = !!v; return finder; },
-          findNext: () => {
-            self.fix();
-            const t = exact ? String(text) : String(text).toLowerCase();
-            const end = Math.min(row + nr - 1, self.last);
-            for (let r = row; r <= end; r++) for (let c = col; c < col + nc; c++) {
-              const s = formatCell(self.cell(r, c), self.fmtOf(c)), cand = exact ? s : s.toLowerCase();
-              if (entire ? cand === t : cand.includes(t)) return self.range(r, c, 1, 1);
-            }
-            return null;
-          },
-          findAll: () => { const out = []; let x = finder.findNext(); return x ? [x] : out; }
+          findNext: () => find(1)[0] || null,
+          findAll: () => find(Infinity)
+        };
+        const find = (most) => {   // the matching cells in reading order, up to `most`
+          self.fix();
+          const t = exact ? String(text) : String(text).toLowerCase(), out = [];
+          const end = Math.min(row + nr - 1, self.last);
+          for (let r = row; r <= end && out.length < most; r++) for (let c = col; c < col + nc && out.length < most; c++) {
+            const s = formatCell(self.cell(r, c), self.fmtOf(c)), cand = exact ? s : s.toLowerCase();
+            if (entire ? cand === t : cand.includes(t)) out.push(self.range(r, c, 1, 1));
+          }
+          return out;
         };
         return finder;
       }

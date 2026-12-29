@@ -146,9 +146,9 @@ class Script {
       if (nn) nn.resolve({ id: nn.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' });
       if (b) { clearTimeout(b.timer); b.resolve({ id: b.job.id, err: '서버가 잠시 멈췄어요. 다시 해 주세요.' }); }
       try { this.port2.close(); } catch (e) { /* gone */ }
-      if (this.closing) return;
+      if (this.closing) { this.drain(); return; }
       log('script thread exited (' + code + '): starting again');
-      setTimeout(() => this.start(), 500);
+      setTimeout(() => (this.closing ? this.drain() : this.start()), 500);
     });
   }
   /** resolves with the worker's answer ({err} on failure). job.bg = background work (the live BGF read of refreshNow /
@@ -189,10 +189,13 @@ class Script {
     b.timer = setTimeout(() => { log('call', b.job.type, b.job.fn || '', 'ran past', CFG.jobMaxMs, 'ms: replacing the script thread'); this.worker.terminate(); }, CFG.jobMaxMs);
     this.worker.postMessage(b.job);
   }
+  /** at a stop: the calls still waiting are told so instead of hanging until the process is gone */
+  drain() { for (const e of this.queue.splice(0)) e.resolve({ id: e.job.id, err: '서버가 재시작 중이에요. 잠시 후 다시 해 주세요.' }); }
   close() {
     this.closing = true;
     return new Promise((res) => {
-      const finish = () => { this.worker.postMessage({ type: 'close' }); this._closed = () => { this.worker.terminate(); res(); }; setTimeout(res, 15000); };
+      const end = () => { this.drain(); res(); };
+      const finish = () => { const t = setTimeout(end, 15000); this._closed = () => { clearTimeout(t); this.worker.terminate().then(end); }; this.worker.postMessage({ type: 'close' }); };
       const wait = () => (this.busy || this.nested ? setTimeout(wait, 100) : finish());
       wait();
     });
@@ -372,7 +375,7 @@ function photoLinkOk(key, store, id, params) {
 }
 
 /** GET /photo/<store>/<id>/t|f, the signature already checked; &dl=1&n=<title> saves it under that name */
-async function photoFile(res, store, id, kind, params) {
+async function photoFile(req, res, store, id, kind, params) {
   const base = path.join(photoDir(), store, id);
   let file = '', ext = 'jpg', size = 0;
   for (const x of kind === 't' ? ['jpg'] : Object.keys(PHOTO_TYPE)) {
@@ -381,6 +384,15 @@ async function photoFile(res, store, id, kind, params) {
   }
   if (!file) { send(res, 404, JSON.stringify({ ok: false, err: 'not found' })); return; }
   const headers = Object.assign({ 'Content-Type': PHOTO_TYPE[ext], 'Content-Length': size, 'Cache-Control': 'private, max-age=43200, immutable', 'X-Content-Type-Options': 'nosniff' }, CORS);
+  if (params.get('dl') !== '1') {   // a picture never changes under its id: a phone that has it gets 304
+    headers.ETag = '"' + id + '-' + kind + '-' + size + '"';
+    if (String(req.headers['if-none-match'] || '').split(',').some(t => t.trim().replace(/^W\//, '') === headers.ETag)) {
+      delete headers['Content-Type']; delete headers['Content-Length'];
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
   if (params.get('dl') === '1') {
     const title = (params.get('n') || '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').trim();
     const name = Array.from(title).slice(0, 60).join('') || '사진';   // by characters: half an emoji can't be encoded
@@ -388,6 +400,7 @@ async function photoFile(res, store, id, kind, params) {
     headers['Content-Disposition'] = 'attachment; filename="photo.' + ext + '"; filename*=UTF-8\'\'' + enc;
   }
   res.writeHead(200, headers);
+  if (req.method === 'HEAD') { res.end(); return; }
   pipeline(fs.createReadStream(file), res, () => { /* the phone went away */ });
 }
 
@@ -508,6 +521,7 @@ export async function main() {
     }
   }
   const stats = { calls: 0, errors: 0, proxied: 0, slow: 0 };
+  const isReady = () => mode !== 'local' || !!(script && script.ready && !script.closing);
   const buckets = new Map();
   setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (now - b.at > 60000) buckets.delete(k); }, 60000).unref();
   const allow = (ip) => {
@@ -526,18 +540,29 @@ export async function main() {
     try {
       if (req.method === 'OPTIONS') { send(res, 204, ''); return; }
       if (p === '/api/ping') { send(res, 200, JSON.stringify({ ok: true, mode, now: Date.now() })); return; }
-      const pic = req.method === 'GET' && /^\/photo\/([A-Za-z0-9-]{1,40})\/([0-9a-f]{32})\/(t|f)$/.exec(p);
+      if (p === '/api/health') {   // like ping outside the rate bucket; 503 while the script thread can't take calls
+        const ready = isReady();
+        send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, mode, ready, uptime: Math.round((Date.now() - t0) / 1000) }));
+        return;
+      }
+      const pic = (req.method === 'GET' || req.method === 'HEAD') && /^\/photo\/([A-Za-z0-9-]{1,40})\/([0-9a-f]{32})\/(t|f)$/.exec(p);
       // a good link doesn't count against the rate bucket: one gallery page asks for hundreds of thumbnails
       const signed = !!pic && photoLinkOk(cfg.photoKey, pic[1], pic[2], url.searchParams);
       if (!signed && !allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }
       if (pic) {
         if (!signed) { send(res, 403, JSON.stringify({ ok: false, err: '사진 주소가 지났어요. 사진첩을 다시 열어 주세요.' })); return; }
-        await photoFile(res, pic[1], pic[2], pic[3], url.searchParams);
+        await photoFile(req, res, pic[1], pic[2], pic[3], url.searchParams);
         return;
       }
       if (p === '/api/photo' && req.method === 'POST') {
         stats.calls++;
         if (mode !== 'local' || !cfg.photoKey) { req.resume(); send(res, 200, JSON.stringify({ ok: false, err: '지금은 사진을 올릴 수 없어요.' })); return; }
+        const len = Number(req.headers['content-length']) || 0;
+        if (len > PHOTO.body) {   // said by its length: refused before an upload slot or a buffer, the rest read and dropped
+          send(res, 413, JSON.stringify({ ok: false, err: PHOTO_BIG }), undefined, len > PHOTO.body * 3 ? { Connection: 'close' } : {});
+          req.resume();
+          return;
+        }
         if (uploading >= PHOTO.atOnce) { req.resume(); send(res, 503, JSON.stringify({ ok: false, err: '사진을 올리는 사람이 많아요. 잠시 후 다시 해 주세요.' })); return; }
         uploading++;
         const slow = setTimeout(() => req.destroy(), PHOTO.readMs);
@@ -564,7 +589,8 @@ export async function main() {
         return;
       }
       if (p === '/api/stats' && req.method === 'GET') {
-        send(res, 200, JSON.stringify({ ok: true, mode, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed }, fns: fnTimes(), recent: recentTimes(), blocked: blockedCalls() }));
+        const mu = process.memoryUsage(), mb = (n) => Math.round(n / 1048576);
+        send(res, 200, JSON.stringify({ ok: true, mode, ready: isReady(), mem: { rssMb: mb(mu.rss), heapMb: mb(mu.heapUsed) }, uptime: Math.round((Date.now() - t0) / 1000), queue: script ? script.queue.length : 0, ...stats, mails: { way: mailer.way, sent: mailer.sent, failed: mailer.failed }, fns: fnTimes(), recent: recentTimes(), blocked: blockedCalls() }));
         return;
       }
       if ((p === '/api' || p === '/exec') && req.method === 'POST') {
