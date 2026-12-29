@@ -3597,6 +3597,7 @@ body.gated { overflow: hidden; }
     S.me = full; lsSet(K("me"), S.me); $("picker").hidden = true; S.who = ""; render(); installUrl();
     shLoad();   // the 지분 tab goes by the name (and its password)
     if (was !== full) { MONTHS = {}; load(true); }   // 등급에 따라 보이는 취식이 달라서 (직원 = 자기 취식만) 새로 받음
+    galSignedIn(full);
   }
 
   /* ---------- 점포 고르기 ---------- */
@@ -3813,8 +3814,14 @@ body.gated { overflow: hidden; }
     u.cap.textContent = ""; u.cap.appendChild(mk("span", "", u.err));
     var again = u.cap.appendChild(mk("button", "linkbtn", "다시")), drop = u.cap.appendChild(mk("button", "linkbtn", "빼기"));
     again.type = drop.type = "button";
-    again.addEventListener("click", function () { u.pct = 0; setUp(u, "wait"); drawGal(); pump(); });
+    again.addEventListener("click", function () { retryUp(u); });
     drop.addEventListener("click", function () { dropUp(u); if (u.url) URL.revokeObjectURL(u.url); drawGal(); });
+  }
+  /** 다시: this upload, and every other one stopped for the same reason (its password, or the account). */
+  function retryUp(u) {
+    UP.filter(function (x) { return x === u || (x.state === "fail" && u.stop && x.stop === u.stop && (u.stop === "access" || (x.store === u.store && x.member === u.member))); })
+      .forEach(function (x) { x.pct = 0; setUp(x, "wait"); });
+    drawGal(); pump();
   }
   function drawGal() {
     if ($("gal").hidden) return;
@@ -3882,7 +3889,8 @@ body.gated { overflow: hidden; }
     g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(img, 0, 0, c.width, c.height);
     return new Promise(function (resolve, reject) {
-      c.toBlob(function (b) { if (b) resolve({ blob: b, w: c.width, h: c.height }); else reject(new Error("사진을 줄이지 못했어요.")); }, "image/jpeg", quality);
+      var w = c.width, h = c.height;
+      c.toBlob(function (b) { c.width = c.height = 0; if (b) resolve({ blob: b, w: w, h: h }); else reject(new Error("사진을 줄이지 못했어요.")); }, "image/jpeg", quality);
     });
   }
   /** The thumbnail and the picture to send: the file as it is when small enough (text stays sharp), else made smaller. */
@@ -3929,9 +3937,11 @@ body.gated { overflow: hidden; }
       upOk++; LOCAL[photo.id] = u.url; dropUp(u);
       if (GAL.store === u.store && GAL.list && photoIndex(photo.id) < 0) GAL.list = topFirst([photo].concat(GAL.list));
     }).then(null, function (e) {
-      upBad++; u.err = errMsg(e, "올리지 못했어요."); setUp(u, "fail");
-      if (isAccessErr(e)) gate();
-      else if (isAuthErr(e) && u.store === sid() && memberOf(u.member)) openPw("login", u.member);
+      var access = isAccessErr(e), auth = !access && isAuthErr(e), why = errMsg(e, "올리지 못했어요.");
+      UP.filter(function (x) { return x === u || (x.state === "wait" && (access || (auth && x.store === u.store && x.member === u.member))); })
+        .forEach(function (x) { upBad++; x.err = why; x.stop = access ? "access" : auth ? "auth" : ""; setUp(x, "fail"); });
+      if (access) gate();
+      else if (auth && u.store === sid() && memberOf(u.member) && $("pwSheet").hidden) openPw("login", u.member);
     }).then(function () { clearInterval(tick); upBusy = false; drawGal(); if (GV) drawView(); pump(); });
   }
   /** The queue is empty: say how it went, and read the list again if it is on screen. */
@@ -3942,6 +3952,14 @@ body.gated { overflow: hidden; }
     if (bad && !shown) snack("사진 " + bad + "장을 못 올렸어요.", openGal, "보기");
     else if (ok) snack("사진 " + ok + "장을 올렸어요.");
     if (ok && shown) loadGal();
+  }
+
+  /** A name was picked or logged in: an open gallery is read again (which pictures are mine depends on it), and the
+   *  uploads its missing password stopped go again. */
+  function galSignedIn(name) {
+    UP.forEach(function (u) { if (u.state === "fail" && u.stop === "auth" && u.store === sid() && u.member === name) { u.pct = 0; setUp(u, "wait"); } });
+    if (!$("gal").hidden) { drawGal(); loadGal(); }
+    pump();
   }
 
   /* ----- viewer ----- */
@@ -4002,7 +4020,8 @@ body.gated { overflow: hidden; }
   function savePhoto() {
     var p = curPhoto();
     if (!p) return;
-    var got = GV.blobs[p.id], name = p.t || "사진", file = name.replace(/[\\\/:*?"<>|\r\n]+/g, " ").trim() + "." + p.x;
+    var got = GV.blobs[p.id], name = p.t || "사진", file = name.replace(/[\\\/:*?"<>|\r\n]+/g, " ").trim();
+    file = (file || "사진") + "." + p.x;
     var link = photoUrl(p, "f") + "&dl=1&n=" + encodeURIComponent(name);
     if (window.Capacitor && !IOS) { openOutside(link); snack("브라우저에서 저장해요."); return; }
     if (IOS) {

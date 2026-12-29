@@ -13,7 +13,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
 uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?galerr=1: the list
-can't be read, ?galempty=1: no sample pictures.
+can't be read, ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login.
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
@@ -272,7 +272,7 @@ stub = r'''
       var o = DB[st]; o.shifts = o.shifts.filter(function (s) { return s[1] !== key; }); o.ver++; return month(st, m);
     },
     getPage: function () { return null; },
-    login: function () { return { token: "tok" }; },
+    login: function () { window.STUB_LOGGED = true; return { token: "tok" }; },
     gPoll: function (st, n, old) {
       var k = (window.STUB_POLLS = (window.STUB_POLLS || 0) + 1);
       if (k <= 2) return { s: "none" };
@@ -318,7 +318,8 @@ stub = r'''
           if (step < 5) return;
           clearInterval(t);
           var out;
-          if (Q.get("galfail") && !FAILED[h.id]) { FAILED[h.id] = 1; out = { ok: false, err: "올리지 못했어요 (stub)" }; }
+          if (Q.get("galauth") && !window.STUB_LOGGED) out = { ok: false, err: "[비밀번호] 비밀번호를 다시 넣어 주세요 (stub)" };
+          else if (Q.get("galfail") && !FAILED[h.id]) { FAILED[h.id] = 1; out = { ok: false, err: "올리지 못했어요 (stub)" }; }
           else {
             (PH[h.store] = PH[h.store] || []).unshift({ id: h.id, t: h.t, by: h.member, at: d(0) + " 10:00" });
             out = { ok: true, r: { photo: photos(h.store, h.member).list[0] } };
