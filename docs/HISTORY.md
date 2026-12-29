@@ -656,4 +656,5 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - Choices: any signed-in worker with a picked name uploads; only the uploader, a 관리자 / 매니저 or the owner's account renames or deletes; a delete can be taken back and the files stay 30 days; the nightly backup keeps every picture.
 - In a 출근일지-only store (GS25) the button made 새로고침 wrap to its own line on a phone, so up to 480 px that label is now the ↻ alone there, with 연결 끊김 written out.
 - A leading `=` is dropped from a title, as in other free text.
+- Found on the live server: an upload slower than 60 s was cut off (Caddy log: `readfrom … i/o timeout`, 504). Caddy 2.6.2 counts the proxy's `write_timeout` over the whole body, although its docs read as per write. Now 200 s, above the host's own 180 s. Rule: try a slow upload on the live server, don't trust the proxy's docs.
 - Tests: `tests/server.test.js` section BB, `vm/test.mjs` section H (with the backup copy).

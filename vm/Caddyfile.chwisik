@@ -11,7 +11,8 @@ chwisik-132-145-120-208.sslip.io {
 	reverse_proxy 127.0.0.1:8793 {
 		transport http {
 			read_timeout 380s
-			write_timeout 60s
+			# Caddy 2.6 counts this over the whole request body, not per write: longer than a photo upload may take (PHOTO.readMs)
+			write_timeout 200s
 			dial_timeout 5s
 		}
 	}
