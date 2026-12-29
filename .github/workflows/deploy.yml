@@ -43,6 +43,9 @@ jobs:
           PY
           node --check /tmp/page.js
 
+      - name: Run server tests
+        run: node tests/server.test.js
+
       - name: Install clasp
         run: npm install -g @google/clasp@2.4.2
 
@@ -72,6 +75,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Run server tests
+        run: node tests/server.test.js
 
       - name: Test the VM server
         run: node vm/test.mjs
