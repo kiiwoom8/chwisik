@@ -174,7 +174,7 @@ stub = r'''
     },
     setOwnerView: function (st, v) { if (!Q.get("admin")) throw new Error("[관리자] (stub)"); if (Q.get("accfail")) throw new Error("저장하지 못했어요 (stub)"); VIEW = v; return { view: v }; },
     // 관리 (더보기 > 관리, ?admin=1): fake answers of the adminXxx calls (?admfail=1: every action refuses)
-    adminInfo: function () {
+    adminInfo: function (st, logLimit) {
       if (!Q.get("admin")) throw new Error("[관리자] 사장님 Google 계정으로 들어온 폰에서만 할 수 있어요.");
       // per store, like the server: 미등록 count this month (no 전산 = 0), full names on shift now, live photos, nights failed in a row
       function tel(x) {
@@ -190,6 +190,10 @@ stub = r'''
         stores: [{ id: "25377", name: "CU 울산둘리점", short: "둘리점", chain: "CU", wait: "", system: "BGF 점포시스템", liveOk: Date.now() - 120000, liveErr: "", closed: prevMon },
                  { id: "31949", name: "CU 울산두왕점", short: "두왕점", chain: "CU", wait: ADM.pw2 ? "" : "pw", system: "BGF 점포시스템", liveOk: ADM.pw2 ? Date.now() : 0, liveErr: Q.get("liveerr") ? "로그인에 실패했어요" : "", closed: "" }].concat(Q.get("gs") ? [{ id: "gs-sinjeong", name: "GS25 울산신정중앙점", short: "신정중앙점", chain: "GS25", wait: "adapter", system: "GS25 점포 전산", liveOk: 0, liveErr: "", closed: "" }] : []),
         backups: ADM.backups, log: [["2026-12-04 00:01:12", "20261202~20261203", "12", "3", "OK"], ["2026-12-03 00:01:09", "[두왕점] 20261201~20261202", "4", "0", "OK"]] };
+      // 40 older lines: the server sends 15 unless more are asked for (200 at most), logTotal says how many there are
+      for (var li = 0; li < 40; li++) info.log.push(["2026-11-" + ("0" + (28 - li % 28)).slice(-2) + " 00:01:00", "20261101~20261102", "4", "0", "OK"]);
+      info.logTotal = info.log.length;
+      info.log = info.log.slice(0, Math.max(15, Math.min(200, Math.floor(Number(logLimit) || 15))));
       info.stores.forEach(tel);
       return info;
     },

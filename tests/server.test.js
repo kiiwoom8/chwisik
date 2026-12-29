@@ -1691,6 +1691,22 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('CC the other store has no streak', call('adminInfo', [], own).r.stores[0].nightlyFail === 0);
   BGF.pw[B] = props.BGF_PW_31949; night();
   ok('CC a good night clears it', line().nightlyFail === 0, line().nightlyFail);
+  BGF.pw[B] = 'changed-again'; night();
+  BGF.pw[B] = props.BGF_PW_31949; delete cache['bgf_session|' + B];
+  call('adminImport', ['range', B, ymd(5), ymd(4)], own);
+  ok("CC a hand import that does not reach yesterday keeps the streak", line().nightlyFail === 1, line().nightlyFail);
+  call('adminImport', ['yesterday', B, '', ''], own);
+  ok('CC a hand import of yesterday ends it', line().nightlyFail === 0, line().nightlyFail);
+
+  // 가져오기 기록: 15 lines unless more are asked for (200 at most), none deleted
+  const lgKeep = lg.data.map(x => x.slice());
+  for (let i = 0; i < 700; i++) lg.appendRow(['2026-01-01 00:00:00', 'old ' + i, 0, 0, 'OK']);
+  const total = lg.getLastRow() - 1, info = limit => call('adminInfo', limit === undefined ? [] : [limit], own).r;
+  ok('CC log: 15 lines by default, the total beside them', info().log.length === 15 && info().logTotal === total, [info().log.length, info().logTotal, total]);
+  ok('CC log: more on request, newest first, 200 at most', info(40).log.length === 40 && info(40).log[0][1] === 'old 699' && info(9999).log.length === 200 && info(1).log.length === 15 && info('x').log.length === 15);
+  night();
+  ok('CC log: an import deletes no line', lg.getLastRow() - 1 > total, [total, lg.getLastRow() - 1]);
+  lg.data = lgKeep;
   if (accOff !== undefined) props.ACCESS_OFF = accOff; else delete props.ACCESS_OFF;
 }
 
