@@ -1661,7 +1661,7 @@ function apiFns_() {
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
     setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
     getShare: getShare, setShare: setShare,
-    getPhotos: getPhotos, addPhoto: addPhoto, setPhotoTitle: setPhotoTitle, deletePhoto: deletePhoto,
+    getPhotos: getPhotos, addPhoto: addPhoto, setPhotoTitle: setPhotoTitle, deletePhoto: deletePhoto, movePhoto: movePhoto,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -3442,7 +3442,7 @@ function setOff(parts, on, memberFull, month, token) {
 /* ---- 사진첩 ----
  * A store's own pictures (manuals, cooking times, ...). This script keeps one row a photo in that store's sheet; the image
  * files are the VM host's (vm/chwisik-api.mjs: POST /api/photo, GET /photo/<store>/<id>/t|f). Anyone signed in sees the
- * store's photos; a picked name uploads; the uploader, a 관리자 / 매니저 or the owner's account renames and deletes. A
+ * store's photos; a picked name uploads and changes the order; the uploader, a 관리자 / 매니저 or the owner's account renames and deletes. A
  * delete only marks the row (it can be taken back) and the files go PHOTO_KEEP_DAYS later, at the next upload. */
 var PHOTO_HEADERS = ['id', '제목', '올린 사람', '올린 시각', '가로', '세로', '크기', '형식', '지운 시각', '지운 사람'];
 var PHOTO_MAX = 300, PHOTO_TITLE_MAX = 40, PHOTO_BYTES_MAX = 5 * 1024 * 1024, PHOTO_SIDE_MAX = 20000, PHOTO_KEEP_DAYS = 30;
@@ -3464,7 +3464,8 @@ function photoSheet_() {
   sh.setFrozenRows(1);
   return sh;
 }
-/** This store's photo rows, oldest first, deleted ones too. A read never makes the sheet. */
+/** This store's photo rows, top of the sheet first, deleted ones too. The row order is the order on screen, bottom row first:
+ *  an upload appends (so it shows first), movePhoto moves rows. A read never makes the sheet. */
 function photoRows_() {
   var sh = doc_().getSheetByName(sheetName_(SH_PHOTO)), n = sh ? sh.getLastRow() - 1 : 0;
   if (n < 1) return [];
@@ -3491,14 +3492,15 @@ function photoOut_(p, mayEdit) {
 }
 function photoStamp_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd HH:mm'); }
 
-/** { base: the VM's address, list: this store's photos, newest first }. A wrong or old password only turns `ed` off. */
+/** { base: the VM's address, list: this store's photos in shown order, mv: may this caller change that order }. A wrong
+ *  or old password only turns `ed` and `mv` off. */
 function getPhotos(member, token) {
   access_();
   if (!photoKey_()) return { base: '', list: [] };
   var who = '';
   if (member) { try { who = authMember_(member, token).full; } catch (e) { who = ''; } }
   var live = photoLive_(photoRows_()).reverse().slice(0, PHOTO_MAX);
-  return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''),
+  return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''), mv: ownerCaller_() || !!who,
     list: live.map(function (p) { return photoOut_(p, photoMay_(p, who)); }) };
 }
 
@@ -3558,6 +3560,29 @@ function deletePhoto(id, on, member, token) {
     if (!!p.delAt === !!on) return;   // already as asked
     if (!on && photoLive_(rows).length >= PHOTO_MAX) throw new Error(PHOTO_FULL_MSG);
     photoSheet_().getRange(p.row, 9, 1, 2).setNumberFormat('@').setValues([on ? [photoStamp_(Date.now()), who || '사장님'] : ['', '']]);
+  });
+  noteActor_(member);
+  return getPhotos(member, token);
+}
+
+/** Change the order: put photo `id` right before `next` as the page shows them; next '' = last. The order is the sheet's row
+ *  order (bottom row first on screen), so only the rows between the two places rotate by one, in one write. One move, not
+ *  the whole list: a photo someone else adds or deletes meanwhile is not lost. Returns getPhotos. */
+function movePhoto(id, next, member, token) {
+  access_();
+  photoNeedKey_();
+  next = String(next || '');
+  withLock_(function () {
+    photoActor_(member, token);   // a picked name with a good password, or the owner's account
+    var live = photoLive_(photoRows_()), find = function (v) { return live.filter(function (x) { return x.id === v; })[0]; };
+    var p = find(id), q = next ? find(next) : null;
+    if (!p || (next && !q)) throw new Error(PHOTO_GONE_MSG);
+    if (id === next) return;
+    var to = q ? (q.row < p.row ? q.row + 1 : q.row) : 2;
+    if (to === p.row) return;   // already there
+    var range = photoSheet_().getRange(Math.min(p.row, to), 1, Math.abs(to - p.row) + 1, PHOTO_HEADERS.length), v = range.getDisplayValues();
+    if (to < p.row) v.unshift(v.pop()); else v.push(v.shift());
+    range.setNumberFormat('@').setValues(v);
   });
   noteActor_(member);
   return getPhotos(member, token);

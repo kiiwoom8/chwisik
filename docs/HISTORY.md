@@ -673,3 +673,10 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 ## 2026-12-30 — CI: `ios-latest` is made again when GitHub fails once
 
 - `pages.yml` deletes the `ios-latest` release and creates it anew. GitHub answered 500 to the create, so the iPhone install steps were gone until the next deploy (the page itself was fine). The step now tries up to four times (pauses 10, 30 and 60 s). `android.yml` is not changed.
+
+## 2026-12-30 — 사진첩: drag a photo to change the order
+
+- Owner: "let me drag a photo then change the sequence in gallery". One order per store, the same for everyone; a new upload still comes first. Anyone who may upload (and the owner's account) may move.
+- No new column or sheet: the row order of the 갤러리 sheet already was the shown order (bottom row first), so `movePhoto(id, next)` rotates the rows between the two places and old data needs no conversion. It sends one move, not the whole list, so a change someone else makes meanwhile is kept.
+- Mouse: press and move. Finger: hold 350 ms, then drag, so a swipe still scrolls. 되돌리기 on the snack.
+- Checked: `node tests/server.test.js` (461 passed), headless Chromium on the page stub with mouse (1280 px) and CDP touch input (360 px). Not verified on a real phone or in the Android / iPhone apps.

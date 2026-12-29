@@ -618,6 +618,13 @@ body.gated { overflow: hidden; }
 .gtile.fail .gpic { box-shadow: inset 0 0 0 2px var(--void); }
 .gtile.fail .gcap { display: block; color: var(--void); }
 .gtile.fail .gcap span { display: block; }
+.gtile, .gtile img { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; }
+.ghint { padding-bottom: 8px; color: var(--muted); font-size: 12.5px; }
+.gtile.lifted { opacity: .25; }
+.gtile.gghost { position: fixed; z-index: 2; pointer-events: none; }
+.gghost .gpic { box-shadow: var(--shadow-pop); }
+.gghost .gcap { visibility: hidden; }
+#gal.moving, #gal.moving * { cursor: grabbing; -webkit-user-select: none; user-select: none; }
 @media (min-width: 700px) { .sheet .card.gal { width: min(860px, 100%); } .ggrid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 #galView { z-index: 31; background: #000; align-items: stretch; }
 .gview { position: relative; width: 100%; min-width: 0; display: flex; flex-direction: column; color: #fff; }
@@ -729,7 +736,7 @@ body.gated { overflow: hidden; }
     <button type="button" class="primary" id="galAdd">사진 올리기</button>
     </div>
     <input type="file" id="galFile" accept="image/jpeg,image/png,image/webp" multiple hidden>
-    <div><div class="ggrid" id="galGrid"></div><div class="gnote" id="galMsg" role="status"></div></div>
+    <div><div class="ghint" id="galHint" hidden></div><div class="ggrid" id="galGrid"></div><div class="gnote" id="galMsg" role="status"></div></div>
   </div>
 </div>
 <div class="sheet" id="galView" hidden>
@@ -1141,7 +1148,7 @@ body.gated { overflow: hidden; }
       google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).api(st, fn, args, dev);
     });
     p = p.then(null, function (e) { if (isAccessErr(e)) gate(); throw e; });
-    var write = /^(setTag|saveShift|deleteShift|setOff|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote|setShare|setPhotoTitle|deletePhoto)$/.test(fn);
+    var write = /^(setTag|saveShift|deleteShift|setOff|setPassword|login|addMember|setAccess|setAccName|setAutoAllow|setHandoverBy|setHandoverNote|setShare|setPhotoTitle|deletePhoto|movePhoto)$/.test(fn);
     if (write) writesInFlight++;
     // Page code is shared by all stores. Other replies for a store we left are dropped.
     return new Promise(function (resolve, reject) {
@@ -3741,7 +3748,7 @@ body.gated { overflow: hidden; }
   });
 
   /* ---------- 사진첩: this store's pictures (조리 시간표 and the like) ----------
-     List, name and delete go through run() (getPhotos, setPhotoTitle, deletePhoto); the picture itself is sent to the
+     List, name, delete and order go through run() (getPhotos, setPhotoTitle, deletePhoto, movePhoto); the picture is sent to the
      VM's POST /api/photo and read from /photo/<store>/<id>/t|f?<signature>. Nothing is fetched until the button is
      tapped. Uploads go one at a time and keep going with the sheet closed; store and name are fixed when picked. */
   var GAL = { store: "", list: null, err: "", seq: 0, base: API.replace(/\/api\/?$/, "") };
@@ -3763,17 +3770,19 @@ body.gated { overflow: hidden; }
   function galFail(e, dflt) { if (isAuthErr(e) && memberOf(S.me)) openPw("login", S.me); snack(errMsg(e, dflt)); }
 
   function openGal() {
-    if (GAL.store !== sid()) { GAL.store = sid(); GAL.list = null; TILE = {}; }
+    if (GAL.store !== sid()) { GAL.store = sid(); GAL.list = null; TILE = {}; GAL.moves = 0; GAL.chain = null; }
     GAL.err = "";
     $("gal").hidden = false;
     drawGal(); loadGal();
   }
   function closeGal() {
-    closeView(); $("gal").hidden = true;
-    TOP = TOP.filter(function (id) { return UP.some(function (u) { return u.id === id; }); });
+    endDrag(); closeView(); $("gal").hidden = true;
+    pruneTop();
   }
+  /** Finished uploads leave TOP: they sit where GAL.list has them. */
+  function pruneTop() { TOP = TOP.filter(function (id) { return UP.some(function (u) { return u.id === id; }); }); }
   function takeGal(r) {
-    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.err = "";
+    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.err = "";
     drawGal();
     if (GV) drawView();
   }
@@ -3787,6 +3796,7 @@ body.gated { overflow: hidden; }
     if (!b || b.getAttribute("data-src") !== src) {
       b = TILE[p.id] = mk("button", "gtile"); b.type = "button"; b.setAttribute("data-src", src);
       var img = mk("img"); img.loading = "lazy"; img.decoding = "async"; img.alt = ""; img.src = src;
+      img.draggable = false; b.setAttribute("data-id", p.id);
       b.appendChild(mk("span", "gpic")).appendChild(img); b.appendChild(mk("span", "gcap"));
       b.addEventListener("click", function () { openView(p.id); });
     }
@@ -3832,7 +3842,10 @@ body.gated { overflow: hidden; }
   }
   function drawGal() {
     if ($("gal").hidden) return;
-    var cs = curStore(), msg = $("galMsg"), nodes = [];
+    if (DRAG && DRAG.on) { DRAG.redraw = true; return; }   // a redraw would take the dragged tile off the page
+    var cs = curStore(), msg = $("galMsg"), nodes = [], hint = $("galHint");
+    hint.hidden = !(GAL.list && GAL.list.length > 1);
+    hint.textContent = window.matchMedia && matchMedia("(pointer: coarse)").matches ? "사진을 꾹 눌러 끌면 순서가 바뀌어요." : "사진을 끌면 순서가 바뀌어요.";
     $("galTitle").textContent = (cs ? (cs.short || cs.name) + " " : "") + "사진첩";
     TOP.forEach(function (id) {
       var u = UP.filter(function (x) { return x.id === id && x.store === GAL.store; })[0], p = (GAL.list || [])[photoIndex(id)];
@@ -4110,6 +4123,166 @@ body.gated { overflow: hidden; }
       });
     }, function (e) { loadGal(); galFail(e, "지우지 못했어요."); });
   }
+
+  /* ----- order: drag a photo (mouse: press and move; finger or pen: hold, then drag) ----- */
+  var DRAG = null;        // the press on a photo tile; on = lifted and following the pointer
+  var SWALLOW = false;    // the click that may follow a drag must not open the viewer (or close the sheet)
+  var HOLD_MS = 350, EDGE_PX = 60;
+  /** The visible part of the grid: below the sticky header, above the sheet's bottom. */
+  function dragView() {
+    var card = $("gal").firstElementChild;
+    return { card: card, top: card.querySelector(".gtop").getBoundingClientRect().bottom, bottom: Math.min(card.getBoundingClientRect().bottom, window.innerHeight) };
+  }
+  /** The preview is CSS order only: moving the dragged node would lose the touch on iOS / Android. Uploads stay first. */
+  function paintDrag() {
+    var n = 0;
+    DRAG.kids.forEach(function (k) { if (!k.getAttribute("data-id")) k.style.order = n++; });
+    DRAG.ids.forEach(function (id) { DRAG.els[id].style.order = n++; });
+  }
+  function previewAt(i) {
+    var j = DRAG.ids.indexOf(DRAG.id);
+    if (i === j) return;
+    DRAG.ids.splice(j, 1); DRAG.ids.splice(i, 0, DRAG.id);
+    paintDrag();
+  }
+  function placeGhost() { DRAG.ghost.style.left = (DRAG.x - DRAG.dx) + "px"; DRAG.ghost.style.top = (DRAG.y - DRAG.dy) + "px"; }
+  function aimDrag() {
+    var v = dragView(), y = Math.max(v.top + 2, Math.min(v.bottom - 2, DRAG.y));
+    var hit = document.elementFromPoint(DRAG.x, y), t = hit && hit.closest && hit.closest("#galGrid .gtile[data-id]");
+    if (t) {
+      var id = t.getAttribute("data-id");
+      // once per tile entered: tiles of unequal height must not swap back and forth under a resting finger
+      if (id !== DRAG.over) { DRAG.over = id; if (id !== DRAG.id) previewAt(DRAG.ids.indexOf(id)); }
+      return;
+    }
+    DRAG.over = "";
+    var last = DRAG.els[DRAG.ids[DRAG.ids.length - 1]].getBoundingClientRect();
+    if (DRAG.y > last.bottom || (DRAG.y >= last.top && DRAG.x > last.right)) previewAt(DRAG.ids.length - 1);
+  }
+  /** Near the top or bottom edge the sheet scrolls by itself (its scroll event aims again). */
+  function dragTick() {
+    if (!DRAG || !DRAG.on) return;
+    if (DRAG.moved) {
+      var v = dragView(), up = v.top + EDGE_PX - DRAG.y, down = DRAG.y - (v.bottom - EDGE_PX);
+      var step = up > 0 ? -Math.ceil(up / 5) : down > 0 ? Math.ceil(down / 5) : 0;
+      if (step) v.card.scrollTop += Math.max(-14, Math.min(14, step));
+    }
+    DRAG.raf = requestAnimationFrame(dragTick);
+  }
+  function liftDrag() {
+    var d = DRAG, grid = $("galGrid");
+    if (!d || d.on) return;
+    clearTimeout(d.timer);
+    if (d.el.parentNode !== grid) { DRAG = null; return; }
+    var r = d.el.getBoundingClientRect();
+    d.on = true; d.dx = d.x0 - r.left; d.dy = d.y0 - r.top; d.lx = d.x; d.ly = d.y; d.over = d.id;
+    d.kids = Array.prototype.slice.call(grid.children); d.els = {}; d.ids = [];
+    d.kids.forEach(function (k) { var id = k.getAttribute("data-id"); if (id) { d.els[id] = k; d.ids.push(id); } });
+    d.start = d.ids.slice();
+    d.ghost = d.el.cloneNode(true);
+    d.ghost.className = "gtile gghost"; d.ghost.removeAttribute("data-id"); d.ghost.setAttribute("aria-hidden", "true"); d.ghost.tabIndex = -1;
+    d.ghost.style.width = r.width + "px";
+    $("gal").appendChild(d.ghost); $("gal").classList.add("moving"); d.el.classList.add("lifted");
+    paintDrag(); placeGhost();
+    if (d.type !== "mouse" && navigator.vibrate) navigator.vibrate(15);
+    d.raf = requestAnimationFrame(dragTick);
+  }
+  /** Over, whatever happened: the grid is as before (nothing saved here). */
+  function endDrag() {
+    var d = DRAG;
+    if (!d) return;
+    DRAG = null; clearTimeout(d.timer);
+    if (!d.on) return;
+    SWALLOW = true;
+    cancelAnimationFrame(d.raf);
+    d.ghost.parentNode.removeChild(d.ghost);
+    $("gal").classList.remove("moving"); d.el.classList.remove("lifted");
+    d.kids.forEach(function (k) { k.style.order = ""; });
+    if (d.redraw) drawGal();
+  }
+  function dropDrag() {
+    var d = DRAG;
+    if (!d || !d.on) { endDrag(); return; }
+    var from = d.start.indexOf(d.id), to = d.ids.indexOf(d.id);
+    endDrag();
+    if (from === to || photoIndex(d.id) < 0) return;
+    if (!GAL.mv) {   // as 사진 올리기 asks: a name first, then its password
+      var m = memberOf(S.me);
+      if (!m) openPicker(); else openPw("login", m.full);
+      return;
+    }
+    // the neighbour a move is "before": the first one after that place which is still in the list
+    var after = function (ids, i) { return ids.slice(i + 1).filter(function (id) { return photoIndex(id) >= 0; })[0] || ""; };
+    var st = GAL.store, back = after(d.start, from);
+    movePhotoTo(d.id, after(d.ids, to), st, function () {
+      if (sid() === st) movePhotoTo(d.id, back, st, null);
+    });
+  }
+  /** Show the move at once, then save it. Saves go one after another, so two quick drags arrive in order. */
+  function movePhotoTo(id, next, st, undo) {
+    var i = photoIndex(id);
+    if (i >= 0) {
+      var p = GAL.list.splice(i, 1)[0], j = next ? photoIndex(next) : -1;
+      GAL.list.splice(j < 0 ? GAL.list.length : j, 0, p);
+      pruneTop(); drawGal();
+    }
+    var seq = ++GAL.seq, member = S.me;
+    function send() {
+      if (sid() !== st) return null;
+      return run("movePhoto", id, next, member, tok(member)).then(function (r) {
+        GAL.moves--;
+        if (seq === GAL.seq) takeGal(r); else if (!GAL.moves) loadGal();   // something else asked meanwhile: read once more
+        if (undo) snack("순서를 바꿨어요.", undo);
+      }, function (e) {
+        GAL.moves--;
+        if (seq === GAL.seq) loadGal();
+        galFail(e, "순서를 바꾸지 못했어요.");
+      });
+    }
+    GAL.moves++;
+    GAL.chain = GAL.chain ? GAL.chain.then(send) : send();
+  }
+  (function () {
+    var grid = $("galGrid");
+    grid.addEventListener("pointerdown", function (e) {
+      var b = e.target.closest && e.target.closest(".gtile[data-id]");
+      if (DRAG || !b || !e.isPrimary || e.button !== 0) return;
+      DRAG = { id: b.getAttribute("data-id"), el: b, pid: e.pointerId, type: e.pointerType, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false };
+      if (e.pointerType !== "mouse") DRAG.timer = setTimeout(liftDrag, HOLD_MS);
+    });
+    window.addEventListener("pointerdown", function (e) {
+      // a second finger before the lift = no drag; a new first press means the old one's release was missed
+      if (DRAG && (e.isPrimary || !DRAG.on)) endDrag();
+      SWALLOW = false;
+    }, true);
+    window.addEventListener("pointermove", function (e) {
+      var d = DRAG;
+      if (!d || e.pointerId !== d.pid) return;
+      if (d.type === "mouse" && !(e.buttons & 1)) { endDrag(); return; }
+      d.x = e.clientX; d.y = e.clientY;
+      if (!d.on) {
+        var far = Math.max(Math.abs(d.x - d.x0), Math.abs(d.y - d.y0));
+        if (d.type !== "mouse") { if (far > 10) endDrag(); return; }   // the finger is scrolling
+        if (far <= 6) return;
+        liftDrag();
+        if (!DRAG) return;
+      }
+      if (Math.abs(d.x - d.lx) > 8 || Math.abs(d.y - d.ly) > 8) d.moved = true;
+      placeGhost(); aimDrag();
+    });
+    window.addEventListener("pointerup", function (e) { if (DRAG && e.pointerId === DRAG.pid) dropDrag(); });
+    window.addEventListener("pointercancel", function (e) { if (DRAG && e.pointerId === DRAG.pid) endDrag(); });
+    window.addEventListener("blur", endDrag);
+    window.addEventListener("keydown", function (e) {
+      SWALLOW = false;
+      if (e.key === "Escape" && DRAG && DRAG.on) { e.preventDefault(); e.stopPropagation(); endDrag(); }
+    }, true);
+    document.addEventListener("click", function (e) { if (SWALLOW) { SWALLOW = false; e.preventDefault(); e.stopPropagation(); } }, true);
+    // registered before any touch: a listener added after touchstart can't stop that touch from scrolling
+    grid.addEventListener("touchmove", function (e) { if (DRAG && DRAG.on && e.cancelable) e.preventDefault(); }, { passive: false });
+    $("gal").addEventListener("contextmenu", function (e) { if (DRAG && (DRAG.on || DRAG.type !== "mouse")) e.preventDefault(); });
+    $("gal").firstElementChild.addEventListener("scroll", function () { if (DRAG && DRAG.on) aimDrag(); }, { passive: true });
+  })();
 
   $("galBtn").addEventListener("click", openGal);
   $("galX").addEventListener("click", closeGal);
