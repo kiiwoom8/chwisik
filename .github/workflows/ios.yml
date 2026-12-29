@@ -5,10 +5,11 @@ name: iPhone app
 # - With the App Store Connect secrets (ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID): signs with
 #   Apple's cloud-managed certificate (automatic signing through the API key) and uploads to TestFlight, then
 #   makes the release ios-1.<run>. Staff install it through the TestFlight public link (repo variable TESTFLIGHT_URL).
-# - Without them: only checks that the app builds (simulator build, no signing), nothing is uploaded or released.
-# Job `gate` (Linux) decides whether a Mac is needed at all: GitHub's macOS runners are short, and a job that gets none
-# within 15 minutes fails the run ("The job was not acquired by Runner of type hosted"). Without the secrets, a push that
-# changes only the page files (app/www) or a scheduled run has nothing to compile or upload, so it takes no Mac.
+# - Without them: nothing can be uploaded or released, so a push only gets job `check`. Run by hand
+#   (workflow_dispatch) it also compiles for the simulator, no signing.
+# Job `check` (Linux) always runs: it makes the iOS project and checks it, then says whether a Mac is needed.
+# GitHub's macOS runners are short, and a job that gets none within 15 minutes fails the run ("The job was not
+# acquired by Runner of type hosted"), so never ask for a Mac on a push that has nothing to upload.
 # TestFlight builds stop opening 90 days after upload, so a scheduled run uploads a fresh one every month.
 on:
   push:
@@ -16,6 +17,7 @@ on:
     paths:
       - "app/**"
       - ".github/workflows/ios.yml"
+      - "tests/check_ios_project.py"
       - "!app/make-icons.py"
       - "!app/icon-source.*"
       - "!app/icon-preview.png"
@@ -29,38 +31,43 @@ permissions:
   contents: write
 
 jobs:
-  gate:
+  check:
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.need.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
+          node-version: "22"
+
+      - name: Make the iOS project (no Mac needed for this)
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          node build.mjs
+          npx cap add ios
+
+      - name: Check what the Mac build relies on
+        working-directory: app
+        run: python3 ../tests/check_ios_project.py
+
       - name: Is a Mac needed?
         id: need
         env:
           SIGN: ${{ secrets.ASC_KEY_P8 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          # everything that goes into the native project; keep in step with the build job
-          NATIVE=(app/package.json app/package-lock.json app/capacitor.config.json app/ios-res .github/workflows/ios.yml)
-          build=true
-          if [ "$SIGN" != true ]; then
-            if [ "$EVENT" = schedule ]; then
-              build=false   # the monthly run only renews TestFlight
-            elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- "${NATIVE[@]}"; then build=false; fi
-            fi
-          fi
+          build=false
+          if [ "$SIGN" = true ] || [ "$EVENT" = workflow_dispatch ]; then build=true; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "event=$EVENT signing=$SIGN -> macOS build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
-    needs: gate
-    if: needs.gate.outputs.build == 'true'
-    # on this job, not the workflow: a push that needs no Mac must not cancel a native build still waiting for one
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    # on this job, not the workflow: a push that needs no Mac must not cancel a build by hand still waiting for one
     concurrency:
       group: ios-app
       cancel-in-progress: true

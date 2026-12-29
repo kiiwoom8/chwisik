@@ -701,3 +701,12 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - `concurrency` moved from the workflow to the `build` job, so a page-only push can't cancel a native build that is still waiting.
 - Not solved, and not in our hands: a push that does change a native file can still find no Mac. Rerun it later. Other macOS labels are dropped too, so the label stays `macos-26`.
 - Checked: the gate's script on the real commits of the failed runs and on schedule / by hand / signing on (10 cases); actionlint.
+
+## 2026-12-30 — CI: without Apple secrets a push never asks for a Mac
+
+- `iPhone app` failed once more (run 52581660878), on the push of the fix above. That fix still asked for a Mac when a native file changed, and it counted `ios.yml` itself as one. GitHub again had no free macOS runner in 15 minutes; no step ran.
+- Root cause: a push depended on a scarce Mac for a compile check of an app that can't be uploaded (no Apple secrets; the owner put the paid route on hold). Now job `check` (Linux, replaces `gate`) makes the iOS project and checks it with the new `tests/check_ios_project.py`. A Mac is taken only with the secrets set or when run by hand.
+- Given up: Swift is no longer compiled on native pushes. The repo has no Swift of its own; after a Capacitor upgrade run the workflow by hand once. The native files are unchanged since the last green Mac build (2026-12-04).
+- Lesson: a fix to a workflow triggers that workflow; check what its own push will do.
+- Not solved: a signed or by-hand run can still find no Mac. Rerun it later.
+- Checked: the project check on a good project and four broken ones (Windows), the Mac decision in 5 cases, actionlint.
