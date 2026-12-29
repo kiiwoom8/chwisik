@@ -181,7 +181,7 @@ stub = r'''
         var o = DB[x.id], n = new Date(Date.now() + 540 * 60000).getUTCHours() * 60 + new Date().getUTCMinutes();
         function min(h) { return +h.slice(0, 2) * 60 + +h.slice(3, 5); }
         x.todoCount = o ? o.rows.filter(function (r) { return !r[8] && !r[13] && String(r[2]).slice(0, 7) === mon; }).length : 0;
-        x.workingNow = (o ? o.shifts : []).filter(function (s) { return s[2] === today && min(s[4]) <= n + 15 && (!s[5] || n < min(s[5])); }).map(function (s) { return s[3]; });
+        x.workingNow = (o ? o.shifts : []).filter(function (s) { var day = s[2] === today ? 0 : s[2] === d(1) ? -1440 : null; if (day === null) return false; var a = day + min(s[4]), b = s[5] ? day + min(s[5]) + (min(s[5]) <= min(s[4]) ? 1440 : 0) : Infinity; return a <= n + 15 && n < b; }).map(function (s) { return s[3]; });
         x.photoCount = (PH[x.id] || []).length;
         x.nightlyFail = Q.get("nightfail") && x.id === "31949" ? Number(Q.get("nightfail")) : 0;
         return x;
