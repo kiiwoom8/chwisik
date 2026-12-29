@@ -667,7 +667,7 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - **Why** (owner): "works great though i can't zoom in and out the pictures".
 - The viewer had one tap = 2.5x and left pinching to the browser. A double tap cancelled itself (in, then out), and an Android WebView has no pinch zoom unless the app turns it on, which ours doesn't. Now the page does the zoom (1–8x): pinch, double tap, wheel, mouse click; drag to move; another picture starts whole (docs/DEVNOTES.md → Page behavior → 사진첩). Page only: no new APK.
 - One tap with a finger does nothing now, so moving a zoomed picture can't close the zoom by accident.
-- Checked in headless Chromium with real multi-touch input on the page stub, 360 × 740 and 740 × 360, and with mouse and wheel at 1280 px; server tests 461 passed. **Not verified:** a real iPhone or the Android app.
+- Checked in headless Chromium with real multi-touch input on the page stub, 360 × 740 and 740 × 360, and with mouse and wheel at 1280 px; server tests 461 passed. The owner confirmed after the release that it works on their phone (iPhone or Android not said).
 - Rule: a gesture the app needs is tried with real touch input before release; "the browser does it" is not true inside the app's WebView.
 
 ## 2026-12-30 — CI: `ios-latest` is made again when GitHub fails once
