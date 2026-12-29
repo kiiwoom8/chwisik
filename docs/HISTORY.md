@@ -654,5 +654,6 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - **Why** (owner): "in many cases we have to upload some images to chiwisik such as fry cocking duration manual etc. implement the function to chwisik. each store should have separate gallery and then we should be able to save those images to a devices. implement it smart so ux doesn't get disturbed".
 - One 사진첩 button in the header; nothing is loaded until it is tapped, so the other screens are unchanged. Rows in a 갤러리 sheet per store, image files on the VM behind signed links (docs/DEVNOTES.md → 사진첩). No new APK.
 - Choices: any signed-in worker with a picked name uploads; only the uploader, a 관리자 / 매니저 or the owner's account renames or deletes; a delete can be taken back and the files stay 30 days; the nightly backup keeps every picture.
+- In a 출근일지-only store (GS25) the button made 새로고침 wrap to its own line on a phone, so up to 480 px that label is now the ↻ alone there, with 연결 끊김 written out.
 - A leading `=` is dropped from a title, as in other free text.
 - Tests: `tests/server.test.js` section BB, `vm/test.mjs` section H (with the backup copy).
