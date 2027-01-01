@@ -468,9 +468,9 @@ if (bad) console.log(srv.log().slice(-3000));
   let s = await startServer(DATA, cfg);
   try {
     const call = (fn, args, store = A, dev) => post(s.base, { fn, args, store, dev });
-    const up = async (h, orig = jpg(3000), thumb = jpg(500, 2)) => {
-      const head = Object.assign({ store: A, member: '사진하나', token: tU, id: pid('a'), t: '튀김 시간', w: 800, h: 600, thumb: thumb.length }, h);
-      const res = await fetch(s.base + '/api/photo', { method: 'POST', body: Buffer.concat([Buffer.from(JSON.stringify(head) + '\n'), thumb, orig]) });
+    const up = async (h, orig = jpg(3000), thumb = jpg(500, 2), mid) => {
+      const head = Object.assign({ store: A, member: '사진하나', token: tU, id: pid('a'), t: '튀김 시간', w: 800, h: 600, thumb: thumb.length }, mid ? { mid: mid.length } : {}, h);
+      const res = await fetch(s.base + '/api/photo', { method: 'POST', body: Buffer.concat([Buffer.from(JSON.stringify(head) + '\n'), thumb, orig].concat(mid ? [mid] : [])) });
       const text = await res.text();
       try { return Object.assign(JSON.parse(text), { status: res.status }); } catch (e) { return { ok: false, err: text, status: res.status }; }
     };
@@ -574,6 +574,43 @@ if (bad) console.log(srv.log().slice(-3000));
     r = await call('deletePhoto', [pid('a'), false, '사진하나', tU]);
     ok('H restore', r.ok && r.r.list.some(x => x.id === pid('a')), r);
 
+    // the mid-size copy (1600 px), which the viewer shows while the whole picture is still coming
+    const big = jpg(9000, 21), small = jpg(500, 22), half = jpg(1200, 23);
+    r = await up({ id: pid('1'), t: '가격표' }, big, small, half);
+    const pm = (r.r || {}).photo || {};
+    ok('H upload with a mid-size copy: three files, the answer says m', r.ok && pm.m === true && pm.n === 9000 && files(A).includes(pid('1') + '.m.jpg') && fs.readFileSync(path.join(PH, A, pid('1') + '.jpg')).equals(big), [r, files(A)]);
+    g = await get(A, pid('1'), 'm', pm.q);
+    ok('H the mid-size copy comes back byte for byte, with its own tag', g.status === 200 && (await bytes(g)).equals(half) && g.headers.get('etag') === '"' + pid('1') + '-m-1200"' && g.headers.get('content-type') === 'image/jpeg', [g.status, [...g.headers]]);
+    ok('H ...only with a good link', (await get(A, pid('1'), 'm', '')).status === 403);
+    let lm = await list();
+    ok('H getPhotos: mid taken here, m per picture (an upload without it has none)', lm.mid === true && lm.list.find(x => x.id === pid('1')).m === true && lm.list.find(x => x.id === pid('a')).m === false, lm);
+    const pa = lm.list.find(x => x.id === pid('a'));
+    ok('H no mid-size copy: 404', (await get(A, pid('a'), 'm', pa.q)).status === 404);
+    const before = [files(A).join(), lm.list.length];
+    for (const [why, h, m] of [['mid not a jpeg', {}, png(900)], ['mid too big', {}, jpg(1024 * 1024 + 1)], ['mid length past the body', { mid: 10 ** 6 }, jpg(900)], ['negative mid length', { mid: -5 }, jpg(900)]]) {
+      r = await up(Object.assign({ id: pid('2') }, h), jpg(2000), jpg(500), m).catch(e => ({ ok: false, err: String(e) }));
+      ok('H refused: ' + why, r.ok === false, r);
+    }
+    ok('H ... none of them left a file or a row', files(A).join() === before[0] && (await list()).list.length === before[1], files(A));
+
+    // pictures uploaded without one get it later
+    const addMid = async (h, mid = jpg(1100, 31)) => {
+      const head = Object.assign({ store: A, member: '사진하나', token: tU, id: pid('a'), midOnly: true, mid: mid.length }, h);
+      return (await fetch(s.base + '/api/photo', { method: 'POST', body: Buffer.concat([Buffer.from(JSON.stringify(head) + '\n'), mid]) })).json();
+    };
+    const mFile = path.join(PH, A, pid('a') + '.m.jpg');
+    for (const [why, h, m] of [['another worker', { member: '사진두리', token: tO }], ['a wrong password', { token: 'nope' }], ['an unknown id', { id: pid('3') }], ['the other store', { store: B }], ['not a jpeg', {}, png(900)], ['too big', {}, jpg(1024 * 1024 + 1)], ['a wrong length', { mid: 5 }]]) {
+      r = await addMid(h, m);
+      ok('H a late mid-size copy refused: ' + why, r.ok === false && !fs.existsSync(mFile), r);
+    }
+    r = await up({ member: '사진두리', token: tO }, jpg(3000, 3), jpg(500, 4), jpg(1100, 32));
+    ok('H ...and not slipped in by another worker\'s retry of the same id', r.ok && !fs.existsSync(mFile), r);
+    r = await addMid({});
+    ok('H the uploader adds it: written, the picture untouched', r.ok && fs.readFileSync(mFile).equals(jpg(1100, 31)) && fs.readFileSync(path.join(PH, A, pid('a') + '.jpg')).equals(orig) && (await list()).list.find(x => x.id === pid('a')).m === true, r);
+    r = await addMid({}, jpg(1100, 33));
+    ok('H a second one does not replace it', r.ok && fs.readFileSync(mFile).equals(jpg(1100, 31)), r);
+    ok('H no .tmp left', !fs.readdirSync(PH).concat(files(A)).some(f => f.endsWith('.tmp')), fs.readdirSync(PH));
+
     // at most 4 uploads are read at once: the 5th is told to wait
     const hold = [];
     for (let i = 0; i < 4; i++) {
@@ -612,7 +649,7 @@ if (bad) console.log(srv.log().slice(-3000));
       const run = () => new Promise(res => { let o = ''; const c = spawn(process.execPath, [path.join(HERE, 'backup.mjs')], { env: Object.assign({}, process.env, { CHWISIK_API_DATA: DATA, CHWISIK_BACKUP_DIR: work, CHWISIK_BACKUP_REPO: repo }) }); c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { o += d; }); c.on('exit', code => res([code, o])); });
       const [code, out] = await run();
       const names = (await git(['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'main'])).split('\n').filter(Boolean);
-      ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
+      ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + A + '/' + pid('1') + '.m.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
       const again = await run();
       ok('H backup: a second run copies nothing twice', again[0] === 0 && !/[1-9]\d* new photo files/.test(again[1]), again);
       // a picture that can't be copied must not keep the sheets out of the backup

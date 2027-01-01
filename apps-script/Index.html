@@ -3888,7 +3888,7 @@ body.gated { overflow: hidden; }
   /** Finished uploads leave TOP: they sit where GAL.list has them. */
   function pruneTop() { TOP = TOP.filter(function (id) { return UP.some(function (u) { return u.id === id; }); }); }
   function takeGal(r) {
-    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.err = ""; GAL.max = r.max || 300;
+    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.mid = !!r.mid; GAL.err = ""; GAL.max = r.max || 300;
     Object.keys(TILE).forEach(function (id) { if (TILE[id].classList.contains("gerr")) delete TILE[id]; });   // try those pictures again
     drawGal();
     if (GV) drawView();
@@ -4046,6 +4046,26 @@ body.gated { overflow: hidden; }
       c.toBlob(function (b) { c.width = c.height = 0; if (b) resolve({ blob: b, w: w, h: h }); else reject(new Error("사진을 줄이지 못했어요.")); }, "image/jpeg", quality);
     });
   }
+  /** A 1600 px copy of the picture `size` bytes long, which the viewer shows while the whole one is still coming; null for
+   *  a small picture, or one the copy would not make much smaller, and when it can't be made. */
+  function midJpeg(img, size) {
+    if (size < 500 * 1024) return Promise.resolve(null);
+    return toJpeg(img, 1600, 0.8).then(function (m) { return m.blob.size <= 1048576 && m.blob.size < size * 0.8 ? m.blob : null; },
+      function () { return null; });
+  }
+  /** A picture uploaded without that copy gets one from whoever may change it and has just loaded it whole (`blob`).
+   *  Quiet, and once per list read: after a failure a later visit tries again. */
+  function sendMid(p, blob) {
+    var store = GAL.store, member = S.me;
+    if (!GAL.mid || !p.ed || p.m || p.midTried || upBusy || !blob || blob.size < 500 * 1024) return;
+    p.midTried = true;
+    decodeImage(blob).then(function (img) { return midJpeg(img, blob.size); }).then(function (mid) {
+      if (!mid) return;
+      var head = JSON.stringify({ store: store, dev: lsGet(K_DEV) || "", member: member, token: tok(member), id: p.id, midOnly: true, mid: mid.size }) + "\n";
+      return fetch(GAL.base + "/api/photo", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: new Blob([head, mid]) })
+        .then(function (r) { return r.json(); }).then(function (j) { if (j && j.ok) p.m = true; });
+    }).then(null, function () {});
+  }
   /** The thumbnail and the picture to send: the file as it is when small enough (text stays sharp), else made smaller. */
   function prepare(u) {
     if (u.ready) return Promise.resolve();
@@ -4056,15 +4076,19 @@ body.gated { overflow: hidden; }
         var full = keep ? Promise.resolve({ blob: u.file, w: img.naturalWidth, h: img.naturalHeight })
           : toJpeg(img, 3000, 0.88).then(function (f) { return f.blob.size <= LIMIT ? f : toJpeg(img, 2400, 0.8); });
         return full.then(function (f) {
-          u.ready = { thumb: small.blob, blob: f.blob, w: f.w, h: f.h };
-          u.url = URL.createObjectURL(small.blob); paintUp(u);
+          return midJpeg(img, f.blob.size).then(function (mid) {
+            u.ready = { thumb: small.blob, blob: f.blob, mid: mid, w: f.w, h: f.h };
+            u.url = URL.createObjectURL(small.blob); paintUp(u);
+          });
         });
       });
     });
   }
-  /** One JSON line, then the thumbnail's bytes, then the picture's. A retry sends the same id: never a second copy. */
+  /** One JSON line, then the thumbnail's bytes, the picture's, and the mid-size copy's (only to a server that said it takes
+   *  one: an older one would keep it as part of the picture). A retry sends the same id: never a second copy. */
   function sendPhoto(u) {
-    var head = JSON.stringify({ store: u.store, dev: lsGet(K_DEV) || "", member: u.member, token: tok(u.member), id: u.id, t: u.title, w: u.ready.w, h: u.ready.h, thumb: u.ready.thumb.size }) + "\n";
+    var mid = GAL.mid ? u.ready.mid : null;
+    var head = JSON.stringify({ store: u.store, dev: lsGet(K_DEV) || "", member: u.member, token: tok(u.member), id: u.id, t: u.title, w: u.ready.w, h: u.ready.h, thumb: u.ready.thumb.size, mid: mid ? mid.size : undefined }) + "\n";
     return new Promise(function (resolve, reject) {
       var x = new XMLHttpRequest();
       x.open("POST", GAL.base + "/api/photo");
@@ -4077,7 +4101,7 @@ body.gated { overflow: hidden; }
         if (j && j.ok) resolve(j.r.photo); else reject(new Error((j && j.err) || "서버 응답 " + x.status));
       };
       x.onerror = x.ontimeout = function () { reject(new Error("연결을 확인해 주세요.")); };
-      x.send(new Blob([head, u.ready.thumb, u.ready.blob]));
+      x.send(new Blob([head, u.ready.thumb, u.ready.blob].concat(mid ? [mid] : [])));
     });
   }
   function pump() {

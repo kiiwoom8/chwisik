@@ -7,7 +7,7 @@
 // Modes, from <data>/mode at start (restart to change): `local` serves from the stores; anything else is `proxy`:
 // every POST is forwarded unchanged to Apps Script (config `upstream`) and GET /exec redirects there, so clients can
 // use this address before the data moves (tools/vm_move.py moves it).
-// 사진첩 (local mode): POST /api/photo takes a picture, GET /photo/<store>/<id>/t|f serves it through a signed link.
+// 사진첩 (local mode): POST /api/photo takes a picture, GET /photo/<store>/<id>/t|m|f serves it through a signed link.
 // The host also runs the time triggers the server code made (ScriptApp stand-in: nightly 00:01 KST, liveTick every
 // 5 min), sends MailApp's mails (smtp.mjs; none without config smtp) and mails the owner when a trigger run fails.
 //   node chwisik-api.mjs                 the service
@@ -280,9 +280,10 @@ class Mailer {
 }
 
 // ---- 사진첩: the image files (docs/DEVNOTES.md → 사진첩). The script keeps the rows (Code.gs addPhoto, getPhotos, ...), the
-// bytes never go through it: <data>/photos/<store>/<id>.<jpg|png|webp> + <id>.t.jpg. <data>/photos/.key (made once, never
+// bytes never go through it: <data>/photos/<store>/<id>.<jpg|png|webp> + <id>.t.jpg + <id>.m.jpg (1600 px, made by the
+// phone; small and older pictures have none). <data>/photos/.key (made once, never
 // backed up or answered) signs the upload for addPhoto and the view links getPhotos hands out.
-const PHOTO = { orig: 5 * 1024 * 1024, thumb: 300 * 1024, body: 6 * 1024 * 1024, header: 4096, atOnce: 4, readMs: 180000 };
+const PHOTO = { orig: 5 * 1024 * 1024, thumb: 300 * 1024, mid: 1024 * 1024, body: 6.5 * 1024 * 1024, header: 4096, atOnce: 4, readMs: 180000 };
 const PHOTO_ID = /^[0-9a-f]{32}$/, PHOTO_STORE = /^[A-Za-z0-9-]{1,40}$/;
 const PHOTO_TYPE = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 const PHOTO_BAD = '올리기 요청이 이상해요.', PHOTO_BIG = '사진이 너무 커요 (5MB까지).';
@@ -314,9 +315,11 @@ function imageExt(b) {
 }
 
 /**
- * One upload: a JSON header line {store, dev, member, token, id, t, w, h, thumb: <bytes>}, then the thumbnail (jpeg), then
- * the picture. The files wait as .tmp until the script has accepted the row (it checks the account, the name and the
- * store); the same id again is a retry and only fills in a file that is missing. -> the /api answer
+ * One upload: a JSON header line {store, dev, member, token, id, t, w, h, thumb: <bytes>, mid: <bytes, may be absent>},
+ * then the thumbnail (jpeg), then the picture, then the mid-size copy (jpeg). The mid comes last so that bytes a server
+ * doesn't know about trail the picture and don't hide it. The files wait as .tmp until the script has accepted the row
+ * (it checks the account, the name and the store); the same id again is a retry and only fills in a file that is
+ * missing. With midOnly: true the body is the header and the mid of a picture already there. -> the /api answer
  */
 async function photoUpload(buf, script, key) {
   const fail = (err) => ({ ok: false, err });
@@ -324,21 +327,26 @@ async function photoUpload(buf, script, key) {
   if (nl < 2 || nl > PHOTO.header) return fail(PHOTO_BAD);
   let h;
   try { h = JSON.parse(buf.toString('utf8', 0, nl)); } catch (e) { return fail(PHOTO_BAD); }
-  if (!h || typeof h.store !== 'string' || !PHOTO_STORE.test(h.store) || typeof h.id !== 'string' || !PHOTO_ID.test(h.id) ||
+  if (!h || typeof h.store !== 'string' || !PHOTO_STORE.test(h.store) || typeof h.id !== 'string' || !PHOTO_ID.test(h.id)) return fail(PHOTO_BAD);
+  if (h.midOnly === true) return photoMid(h, buf.subarray(nl + 1), script, key);
+  const midLen = h.mid === undefined ? 0 : h.mid;
+  if (!Number.isInteger(midLen) || midLen < 0 ||
     !Number.isInteger(h.thumb) || h.thumb < 1 || !Number.isInteger(h.w) || !Number.isInteger(h.h)) return fail(PHOTO_BAD);
-  let thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb);
-  if (thumb.length !== h.thumb || !orig.length) return fail(PHOTO_BAD);
-  if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig) return fail(PHOTO_BIG);
+  let thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb, buf.length - midLen), mid = buf.subarray(buf.length - midLen);
+  if (thumb.length !== h.thumb || buf.length - nl - 1 - h.thumb <= midLen) return fail(PHOTO_BAD);
+  if (!midLen) mid = null;
+  if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig || (mid && mid.length > PHOTO.mid)) return fail(PHOTO_BIG);
   const x = imageExt(orig);
-  if (!x || imageExt(thumb) !== 'jpg') return fail('jpg · png · webp 사진만 올릴 수 있어요.');
+  if (!x || imageExt(thumb) !== 'jpg' || (mid && imageExt(mid) !== 'jpg')) return fail('jpg · png · webp 사진만 올릴 수 있어요.');
 
   const dir = photoDir(), part = path.join(dir, randomBytes(12).toString('hex'));
-  const tmpOrig = part + '.f.tmp', tmpThumb = part + '.t.tmp';
+  const tmpOrig = part + '.f.tmp', tmpThumb = part + '.t.tmp', tmpMid = part + '.m.tmp';
   try {
     await fs.promises.writeFile(tmpOrig, orig, { mode: 0o600 });
     await fs.promises.writeFile(tmpThumb, thumb, { mode: 0o600 });
+    if (mid) await fs.promises.writeFile(tmpMid, mid, { mode: 0o600 });
     const meta = { id: h.id, t: String(h.t || ''), w: h.w, h: h.h, n: orig.length, x };
-    buf = thumb = orig = null;   // the call below may wait behind a BGF read: 4 uploads of 6 MB must not stay in memory
+    buf = thumb = orig = mid = null;   // the call below may wait behind a BGF read: 4 uploads of 6 MB must not stay in memory
     const sig = photoSign(key, ['add', h.store, meta.id, meta.w, meta.h, meta.n, x].join('|'));
     const body = JSON.stringify({ fn: 'addPhoto', args: [meta, sig, String(h.member || ''), String(h.token || '')], store: h.store, dev: String(h.dev || '') });
     const ts = Date.now(), job = { type: 'post', fn: 'addPhoto', body }, m = await script.call(job);
@@ -355,14 +363,43 @@ async function photoUpload(buf, script, key) {
     };
     if (!r.dup || r.photo.x === x) await place(tmpOrig, h.id + '.' + x);
     await place(tmpThumb, h.id + '.t.jpg');
+    // a retry fills it in too, but only for who may change the picture: every name in the store can see its id
+    if (midLen && (!r.dup || (r.photo.ed && r.photo.n === meta.n))) await place(tmpMid, h.id + '.m.jpg');
     for (const id of r.purge || []) {
       if (!PHOTO_ID.test(id)) continue;
-      for (const end of ['.t.jpg', '.jpg', '.png', '.webp']) await fs.promises.rm(path.join(sdir, id + end), { force: true });
+      for (const end of ['.t.jpg', '.m.jpg', '.jpg', '.png', '.webp']) await fs.promises.rm(path.join(sdir, id + end), { force: true });
     }
+    r.photo.m = fs.existsSync(path.join(sdir, h.id + '.m.jpg'));   // the script answered before the files were placed
     return { ok: true, r: { photo: r.photo } };
   } finally {
     await fs.promises.rm(tmpOrig, { force: true });
     await fs.promises.rm(tmpThumb, { force: true });
+    await fs.promises.rm(tmpMid, { force: true });
+  }
+}
+
+/** The mid-size copy of a picture uploaded without one: the script says whether this name may; only a missing file is
+ *  written, the picture itself is never touched. */
+async function photoMid(h, mid, script, key) {
+  const fail = (err) => ({ ok: false, err });
+  if (mid.length > PHOTO.mid) return fail(PHOTO_BIG);
+  if (h.mid !== mid.length || imageExt(mid) !== 'jpg') return fail(PHOTO_BAD);
+  const dir = photoDir(), tmp = path.join(dir, randomBytes(12).toString('hex') + '.m.tmp');
+  try {
+    await fs.promises.writeFile(tmp, mid, { mode: 0o600 });
+    const sig = photoSign(key, ['mid', h.store, h.id, mid.length].join('|'));
+    const body = JSON.stringify({ fn: 'midPhoto', args: [h.id, mid.length, sig, String(h.member || ''), String(h.token || '')], store: h.store, dev: String(h.dev || '') });
+    const ts = Date.now(), job = { type: 'post', fn: 'midPhoto', body }, m = await script.call(job);
+    timeFn('midPhoto', ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
+    if (m.err) return fail(m.err);
+    const out = JSON.parse(m.text);
+    if (!out.ok) return out;
+    const sdir = path.join(dir, h.store), to = path.join(sdir, h.id + '.m.jpg');
+    await fs.promises.mkdir(sdir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(to)) await fs.promises.rename(tmp, to);
+    return { ok: true, r: { id: h.id } };
+  } finally {
+    await fs.promises.rm(tmp, { force: true });
   }
 }
 
@@ -374,12 +411,12 @@ function photoLinkOk(key, store, id, params) {
   return s.length === want.length && timingSafeEqual(s, want);
 }
 
-/** GET /photo/<store>/<id>/t|f, the signature already checked; &dl=1&n=<title> saves it under that name */
+/** GET /photo/<store>/<id>/t|m|f, the signature already checked; &dl=1&n=<title> saves it under that name */
 async function photoFile(req, res, store, id, kind, params) {
   const base = path.join(photoDir(), store, id);
   let file = '', ext = 'jpg', size = 0;
-  for (const x of kind === 't' ? ['jpg'] : Object.keys(PHOTO_TYPE)) {
-    const f = base + (kind === 't' ? '.t.jpg' : '.' + x);
+  for (const x of kind === 'f' ? Object.keys(PHOTO_TYPE) : ['jpg']) {
+    const f = base + (kind === 'f' ? '.' + x : '.' + kind + '.jpg');
     try { size = (await fs.promises.stat(f)).size; file = f; ext = x; break; } catch (e) { /* not this one */ }
   }
   if (!file) { send(res, 404, JSON.stringify({ ok: false, err: 'not found' })); return; }
@@ -545,7 +582,7 @@ export async function main() {
         send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, mode, ready, uptime: Math.round((Date.now() - t0) / 1000) }));
         return;
       }
-      const pic = (req.method === 'GET' || req.method === 'HEAD') && /^\/photo\/([A-Za-z0-9-]{1,40})\/([0-9a-f]{32})\/(t|f)$/.exec(p);
+      const pic = (req.method === 'GET' || req.method === 'HEAD') && /^\/photo\/([A-Za-z0-9-]{1,40})\/([0-9a-f]{32})\/(t|m|f)$/.exec(p);
       // a good link doesn't count against the rate bucket: one gallery page asks for hundreds of thumbnails
       const signed = !!pic && photoLinkOk(cfg.photoKey, pic[1], pic[2], url.searchParams);
       if (!signed && !allow(ip)) { send(res, 429, JSON.stringify({ ok: false, err: '요청이 너무 많아요. 잠시 후 다시 해 주세요.' })); return; }

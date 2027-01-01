@@ -519,12 +519,19 @@ export function createGasEnv({ dataDir, appDir, serverFiles, cfg = {}, hooks = {
     return p.html;
   };
   const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  /** 사진첩: the ids of a store's pictures that have a mid-size copy (<id>.m.jpg, written by chwisik-api.mjs) */
+  const midIds = (store) => {
+    if (!dataDir || !/^[A-Za-z0-9-]{1,40}$/.test(String(store))) return [];
+    let names;
+    try { names = fs.readdirSync(path.join(dataDir, 'photos', String(store))); } catch (e) { return []; }
+    return names.filter(n => /^[0-9a-f]{32}\.m\.jpg$/.test(n)).map(n => n.slice(0, 32));
+  };
 
   // makeCtx: a second one serves a read while the first is waiting on BGF (run's `nested`); both see the same stores and cache
   const makeCtx = () => vm.createContext({
     console: { log: none, info: none, warn: none, error: (...a) => (hooks.log || none)('console.error', ...a) },
     Logger: { log: none },
-    CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '', photoKey: cfg.photoKey || '' },
+    CHWISIK_VM: { execUrl: cfg.execUrl || '', apiUrl: cfg.apiUrl || '', photoKey: cfg.photoKey || '', midIds },
     PropertiesService: { getScriptProperties: () => propsApi, getUserProperties: () => propsApi },
     CacheService: { getScriptCache: () => cacheApi, getUserCache: () => cacheApi },
     LockService: { getScriptLock: () => lockApi },

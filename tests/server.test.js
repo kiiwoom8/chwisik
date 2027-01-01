@@ -1540,6 +1540,19 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   r = add(meta('e'), U, tU);
   ok('BB a photo deleted long ago is purged at the next upload, its id handed to the host', r.ok && JSON.stringify(r.r.purge) === JSON.stringify([id('a')]) && !rows('갤러리').some(x => x[0] === id('a')), r);
 
+  // mid-size copies: the host's files say which picture has one; adding one later needs the host and a name that may change it
+  ok('BB a host that takes no mid-size copy says so', list(U, tU).r.mid === false && list(U, tU).r.list.every(x => x.m === false), list(U, tU));
+  exec("CHWISIK_VM.midIds = function (s) { return s === '" + A + "' ? ['" + id('b') + "'] : []; }");
+  r = list(U, tU);
+  ok('BB m marks the pictures the host has a mid-size copy of', r.r.mid === true && r.r.list.filter(x => x.m).map(x => x.id).join() === id('b'), r);
+  const midSig = (store, i, n) => web(crypto.createHmac('sha256', KEY).update(['mid', store, i, n].join('|')).digest());
+  const midAdd = (i, who, tok, store, sig) => call('midPhoto', [i, 77, sig === undefined ? midSig(store || A, i, 77) : sig, who, tok], store);
+  const midRows = JSON.stringify(rows('갤러리'));
+  ok('BB a mid-size copy: the uploader and 관리자 may add one', midAdd(id('b'), O, tO).ok && midAdd(id('b'), M, tM).ok);
+  ok("BB ...another worker, a wrong password or no host signature may not", !midAdd(id('b'), U, tU).ok && !midAdd(id('b'), O, 'wrong').ok && !midAdd(id('b'), O, tO, A, 'x'.repeat(43)).ok && !midAdd(id('b'), O, tO, A, midSig(B, id('b'), 77)).ok);
+  ok('BB ...nor for a picture that is not in this store', !midAdd(id('a'), M, tM).ok && !midAdd(id('b'), M, tM, B).ok);
+  ok('BB ...and it writes nothing in the sheet', JSON.stringify(rows('갤러리')) === midRows);
+
   // signed out (Google access on): nothing
   delete props.ACCESS_OFF;
   r = list(U, tU);

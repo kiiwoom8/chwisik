@@ -1691,7 +1691,7 @@ function apiFns_() {
     getAccounts: getAccounts, setAccess: setAccess, setAccName: setAccName, setAutoAllow: setAutoAllow,
     setOwnerView: setOwnerView, setEatPrice: setEatPrice, getHandover: getHandover, setHandoverBy: setHandoverBy, setHandoverNote: setHandoverNote,
     getShare: getShare, setShare: setShare,
-    getPhotos: getPhotos, addPhoto: addPhoto, setPhotoTitle: setPhotoTitle, deletePhoto: deletePhoto, movePhoto: movePhoto,
+    getPhotos: getPhotos, addPhoto: addPhoto, midPhoto: midPhoto, setPhotoTitle: setPhotoTitle, deletePhoto: deletePhoto, movePhoto: movePhoto,
     adminInfo: adminInfo, adminSetBgfPw: adminSetBgfPw, adminImport: adminImport, adminReclose: adminReclose, adminLive: adminLive,
     adminBackup: adminBackup, adminRestore: adminRestore, adminDevPw: adminDevPw, adminClearPw: adminClearPw, adminRevokeAll: adminRevokeAll,
     adminExport: adminExport
@@ -3471,7 +3471,7 @@ function setOff(parts, on, memberFull, month, token) {
 
 /* ---- 사진첩 ----
  * A store's own pictures (manuals, cooking times, ...). This script keeps one row a photo in that store's sheet; the image
- * files are the VM host's (vm/chwisik-api.mjs: POST /api/photo, GET /photo/<store>/<id>/t|f). Anyone signed in sees the
+ * files are the VM host's (vm/chwisik-api.mjs: POST /api/photo, GET /photo/<store>/<id>/t|m|f). Anyone signed in sees the
  * store's photos; a picked name uploads and changes the order; the uploader, a 관리자 / 매니저 or the owner's account renames and deletes. A
  * delete only marks the row (it can be taken back) and the files go PHOTO_KEEP_DAYS later, at the next upload. */
 var PHOTO_HEADERS = ['id', '제목', '올린 사람', '올린 시각', '가로', '세로', '크기', '형식', '지운 시각', '지운 사람'];
@@ -3515,23 +3515,43 @@ function photoActor_(member, token) {
   if (!ownerCaller_()) return authMember_(member, token).full;
   try { return authMember_(member, token).full; } catch (e) { return ''; }
 }
-function photoOut_(p, mayEdit) {
+/** { id: true } for this store's pictures the host also has a mid-size copy of (`m`, 1600 px): the host's files say it. */
+function photoMids_() {
+  var out = {};
+  if (onVm_() && CHWISIK_VM.midIds) CHWISIK_VM.midIds(store_().id).forEach(function (id) { out[id] = true; });
+  return out;
+}
+function photoOut_(p, mayEdit, mids) {
   var exp = (Math.floor(Date.now() / PHOTO_URL_STEP_MS) + 2) * PHOTO_URL_STEP_MS;
-  return { id: p.id, t: p.t, by: p.by, at: p.at, w: p.w, h: p.h, n: p.n, x: p.x, ed: mayEdit,
+  return { id: p.id, t: p.t, by: p.by, at: p.at, w: p.w, h: p.h, n: p.n, x: p.x, ed: mayEdit, m: !!(mids || photoMids_())[p.id],
     q: 'e=' + exp + '&s=' + photoSig_('get|' + store_().id + '|' + p.id + '|' + exp).slice(0, 32) };
 }
 function photoStamp_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd HH:mm'); }
 
-/** { base: the VM's address, list: this store's photos in shown order, mv: may this caller change that order }. A wrong
- *  or old password only turns `ed` and `mv` off. */
+/** { base: the VM's address, list: this store's photos in shown order, mv: may this caller change that order, mid: the
+ *  host takes mid-size copies }. A wrong or old password only turns `ed` and `mv` off. */
 function getPhotos(member, token) {
   access_();
   if (!photoKey_()) return { base: '', list: [], max: PHOTO_MAX };
   var who = '';
   if (member) { try { who = authMember_(member, token).full; } catch (e) { who = ''; } }
-  var live = photoLive_(photoRows_()).reverse().slice(0, PHOTO_MAX);
-  return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''), mv: ownerCaller_() || !!who,
-    list: live.map(function (p) { return photoOut_(p, photoMay_(p, who)); }), max: PHOTO_MAX };
+  var live = photoLive_(photoRows_()).reverse().slice(0, PHOTO_MAX), mids = photoMids_();
+  return { base: String(CHWISIK_VM.apiUrl || '').replace(/\/api\/?$/, ''), mv: ownerCaller_() || !!who, mid: !!CHWISIK_VM.midIds,
+    list: live.map(function (p) { return photoOut_(p, photoMay_(p, who), mids); }), max: PHOTO_MAX };
+}
+
+/** Only the VM host calls this, before it writes the mid-size copy of a picture uploaded without one (sig proves the
+ *  host): the picture must be there, and the caller one who may change it. Nothing is written here. */
+function midPhoto(id, n, sig, member, token) {
+  access_();
+  photoNeedKey_();
+  id = String(id || '');
+  if (String(sig || '') !== photoSig_(['mid', store_().id, id, Number(n)].join('|'))) throw new Error('올리기 요청이 이상해요.');
+  var who = photoActor_(member, token);
+  var p = photoLive_(photoRows_()).filter(function (x) { return x.id === id; })[0];
+  if (!p) throw new Error(PHOTO_GONE_MSG);
+  if (!photoMay_(p, who)) throw new Error('올린 사람이나 관리자 · 매니저만 바꿀 수 있어요.');
+  return { id: id };
 }
 
 /** Only the VM host calls this, after it has checked and stored the files: sig proves it. The same id again = a retry:
