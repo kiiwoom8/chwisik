@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatDate, formatCell, createGasEnv } from './gas-env.mjs';
 import { load, check, columnFormats, toStored } from './load.mjs';
-import { Scheduler, Mailer, Script, CFG } from './chwisik-api.mjs';
+import { Scheduler, Mailer, Script, CFG, getPageFast } from './chwisik-api.mjs';
 import { createRequire } from 'node:module';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -215,7 +215,7 @@ async function startServer(dataDir, cfg, fixedPort) {
   return { child, base, log: () => out, stop: async () => { child.kill('SIGTERM'); await new Promise(r => { if (child.exitCode !== null) r(); else child.on('exit', r); }); } };
 }
 const post = async (base, body, p = '/api') => { const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return r.json(); };
-const cfg = { ownerEmail: 'o@x', apiUrl: 'https://vm.test/api', execUrl: 'https://vm.test/exec', rewrite: { 'https://store.bgfretail.com': BGF_URL } };
+const cfg = { ownerEmail: 'o@x', apiUrl: 'https://vm.test/api', execUrl: 'https://vm.test/exec', warmMs: 0, rewrite: { 'https://store.bgfretail.com': BGF_URL } };
 
 // ---------------- D. local mode, end to end ----------------
 let srv = await startServer(DATA, cfg);
@@ -365,6 +365,100 @@ if (bad) console.log(srv.log().slice(-3000));
   s.nested = null;
   ok('D3 a read handed to the script thread after its call ended is answered', got.r === 42 && !got.err, got);
   await s.close();
+}
+
+// ---------------- D4. loading speed: getPage from the host, keep warm, one 인수인계 read per store ----------------
+{
+  const scriptSays = (args) => {   // the same call through Code.gs doPost
+    const env = createGasEnv({ dataDir: null, appDir: APP, serverFiles: SERVER_FILES });
+    try { return env.run(ctx => ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ fn: 'getPage' }, args)) } }).getContent()); } finally { env.close(); }
+  };
+  let s = await startServer(DATA, cfg);
+  try {
+    const raw = async (body) => (await fetch(s.base + '/api', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })).text();
+    const hash = JSON.parse(await raw({ fn: 'getPage', args: [''] })).r.hash;
+    for (const [what, args] of [['no hash', { args: [''] }], ['no args', {}], ['an old hash', { args: ['old'] }], ['the current hash', { args: [hash] }]]) {
+      const got = await raw(Object.assign({ fn: 'getPage' }, args));
+      ok('D4 getPage from the host = the script\'s answer, byte for byte: ' + what, got === scriptSays(args), [got.length, got.slice(0, 80)]);
+    }
+    const st = await (await fetch(s.base + '/api/stats')).json();
+    ok('D4 getPage is counted, never queued', st.fns.getPage.n === 5 && st.fns.getPage.waitMs === 0, st.fns.getPage);
+  } finally { await s.stop(); }
+  {   // the page file changes (a deploy): the next call sees it
+    const dir = fs.mkdtempSync(path.join(TMP, 'app-')), was = CFG.appDir;
+    CFG.appDir = dir;
+    try {
+      fs.writeFileSync(path.join(dir, 'Index.html'), '<p>하나</p>');
+      const a = JSON.parse(getPageFast('{"fn":"getPage","args":[""]}')).r;
+      fs.writeFileSync(path.join(dir, 'Index.html'), '<p>둘둘</p> ');
+      const b = JSON.parse(getPageFast(JSON.stringify({ fn: 'getPage', args: [a.hash] }))).r;
+      ok('D4 a changed page file gives the new page and hash', a.html === '<p>하나</p>' && b && b.html === '<p>둘둘</p> ' && b.hash !== a.hash, [a, b]);
+      ok('D4 only getPage is taken by the host', getPageFast('{"fn":"getBoot"}') === null && getPageFast('{bad') === null);
+    } finally { CFG.appDir = was; }
+  }
+  // keep warm, on the script's own stores: what getBoot reads is built, nothing written, no BGF
+  {
+    const env = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });
+    try {
+      const props = JSON.stringify(env.run(ctx => ctx.PropertiesService.getScriptProperties().getProperties()));
+      const id = env.run(ctx => ctx.warm_(0), { nested: true });
+      const key = env.run(ctx => { const st = ctx.storeById_(id); return ctx.inStore_(st, () => 'mo|' + id + '|' + ctx.getInitData_().months[0] + '|' + ctx.version_()); });
+      ok('D4 warm_: the newest month of the store is in the cache after it', !!id && env.cache.get(key) !== null && !env.refused(), [id, key]);
+      ok('D4 warm_: wrote nothing', JSON.stringify(env.run(ctx => ctx.PropertiesService.getScriptProperties().getProperties())) === props);
+      env.run(ctx => ctx.PropertiesService.getScriptProperties().setProperty('FROZEN', '1'));
+      ok('D4 warm_: nothing while frozen', env.run(ctx => ctx.warm_(0), { nested: true }) === '');
+      env.run(ctx => ctx.PropertiesService.getScriptProperties().deleteProperty('FROZEN'));
+    } finally { env.close(); }
+  }
+  s = await startServer(DATA, Object.assign({}, cfg, { warmMs: 100, noTriggers: true }));
+  try {
+    const asked = BGF.calls.length;
+    await sleep(1200);
+    const st = await (await fetch(s.base + '/api/stats')).json();
+    ok('D4 keep warm runs by itself, is counted, asks BGF nothing', st.fns.warm && st.fns.warm.n >= 3 && st.fns.warm.err === 0 && BGF.calls.length === asked && !/warm failed/.test(s.log()), [st.fns.warm, s.log().slice(-400)]);
+  } finally { await s.stop(); }
+  // liveTick on the VM: the trigger's run hands the stores back and the host queues one 인수인계 read for each
+  {
+    const env = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });
+    let uid;
+    try {
+      uid = env.triggers().find(t => t.fn === 'liveTick').uid;
+      env.run(ctx => { const p = ctx.PropertiesService.getScriptProperties(); Object.keys(p.getProperties()).filter(k => /^LIVE_AT/.test(k)).forEach(k => p.deleteProperty(k)); });
+    } finally { env.close(); }
+    const sched = {}; sched[uid] = { last: 1 };
+    for (const t of Object.keys(JSON.parse(fs.readFileSync(path.join(DATA, 'sched.json'), 'utf8') || '{}'))) if (t !== uid) sched[t] = { day: day(0) };
+    fs.writeFileSync(path.join(DATA, 'sched.json'), JSON.stringify(sched));
+  }
+  s = await startServer(DATA, cfg);
+  try {
+    let st = null;
+    for (let i = 0; i < 150; i++) {
+      st = await (await fetch(s.base + '/api/stats')).json();
+      if (st.fns['trigger:hoRefresh'] && st.fns['trigger:hoRefresh'].n >= 2) break;
+      await sleep(100);
+    }
+    const h = st.fns['trigger:hoRefresh'];
+    ok('D4 liveTick, then one 인수인계 call per store with a 전산 password', st.fns['trigger:liveTick'] && st.fns['trigger:liveTick'].n === 1 && h && h.n === 2 && h.err === 0, [st.fns, s.log().slice(-600)]);
+  } finally { await s.stop(); }
+  // the host's side: a store waits in the queue once; a failed one does not stop the next
+  {
+    const jobs = [], open = [];
+    const fake = { triggers: [{ uid: 'l', fn: 'liveTick', kind: 'minutes', every: 5 }], call: (job) => { jobs.push(job); return job.type === 'trigger' ? Promise.resolve({ r: ['a', 'b'] }) : new Promise(res => open.push(res)); } };
+    let clock = 1000000;
+    const sc = new Scheduler(fake, path.join(TMP, 'sched-ho.json'), () => {}, () => clock);
+    sc.tick(); clock += 5 * 60000; sc.tick(); await sleep(5);
+    const queued = () => jobs.filter(j => j.type === 'ho').map(j => j.store).join();
+    ok('D4 queued in turn as background work', queued() === 'a,b' && jobs.every(j => j.bg), jobs);
+    clock += 5 * 60000; sc.tick(); await sleep(5);
+    ok('D4 a store still waiting is not queued again', queued() === 'a,b', queued());
+    open.shift()({ err: 'boom' }); await sleep(5);
+    clock += 5 * 60000; sc.tick(); await sleep(5);
+    ok('D4 after a failed one its store is queued again, the other still waits', queued() === 'a,b,a', queued());
+    fake.closing = true;
+    open.splice(0).forEach(res => res({})); await sleep(5);
+    clock += 5 * 60000; sc.tick(); await sleep(5);
+    ok('D4 nothing more is queued while the service stops', queued() === 'a,b,a', queued());
+  }
 }
 
 // ---------------- E. the trigger scheduler ----------------

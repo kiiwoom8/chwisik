@@ -17,7 +17,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker, MessageChannel } from 'node:worker_threads';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { sendMail } from './smtp.mjs';
@@ -82,6 +82,9 @@ const BG_FNS = new Set(['refreshNow']);
 // new columns, gas-env.mjs refuse) is sent back and runs right after the BGF call. Writes (setTag, saveShift, ...) stay one at a time.
 const NEST_FNS = new Set(['getBoot', 'getInit', 'getMonth', 'getPage', 'getAccounts', 'getHandover', 'getShare', 'getPhotos']);   // getHandover: the kept list (hoRefresh_ keeps it current); one that needs BGF is refused and runs after
 const BG_TRIGGERS = new Set(['liveTick', 'nightly']);
+// keep warm (config warmMs, 0 = off): while nothing is running or waiting, a read-only call reads what the next page start
+// reads (Code.gs warm_), one store in turn, so the month is built and the memory is in use before somebody opens the page
+const WARM_MS = 30000;
 class Script {
   constructor(cfg) {
     this.cfg = cfg; this.queue = []; this.busy = null; this.nested = null; this.fetching = 0; this.worker = null; this.triggers = []; this.ready = false; this.closing = false;
@@ -204,7 +207,7 @@ class Script {
 
 // ---- the triggers (ScriptApp stand-in): run here at their times, one at a time through the queue
 class Scheduler {
-  constructor(script, file, onFail, now) { this.script = script; this.file = file; this.onFail = onFail; this.state = readJson(file, {}); this.running = new Set(); this.now = now || Date.now; }
+  constructor(script, file, onFail, now) { this.script = script; this.file = file; this.onFail = onFail; this.state = readJson(file, {}); this.running = new Set(); this.hoWaiting = new Set(); this.now = now || Date.now; }
   save() { try { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.state)); fs.renameSync(this.file + '.tmp', this.file); } catch (e) { log('scheduler state not saved:', errText(e)); } }
   tick() {
     const now = this.now(), day = formatDate(new Date(now), 'Asia/Seoul', 'yyyy-MM-dd'), hm = formatDate(new Date(now), 'Asia/Seoul', 'HH:mm');
@@ -231,6 +234,7 @@ class Scheduler {
         timeFn('trigger:' + t.fn, t0, job, !m.err, m);
         log('trigger', t.fn, m.err ? 'FAILED: ' + m.err : 'ok', Date.now() - t0, 'ms');
         if (m.err) this.onFail(t.fn, m.err);
+        if (t.fn === 'liveTick' && Array.isArray(m.r)) for (const id of m.r) this.hoRefresh(String(id));   // Code.gs liveTick
       });
     }
     // forget the state of triggers that are gone
@@ -238,6 +242,17 @@ class Scheduler {
     let gone = false;
     for (const k of Object.keys(this.state)) if (!live.has(k)) { delete this.state[k]; gone = true; }
     if (gone) this.save();
+  }
+  /** one store's 인수인계 list, its own background call: a person's tap waits for one BGF read at most, not every store's */
+  hoRefresh(store) {
+    if (this.hoWaiting.has(store) || this.script.closing) return;
+    this.hoWaiting.add(store);
+    const t0 = Date.now(), job = { type: 'ho', fn: 'hoRefresh', store, bg: true };
+    this.script.call(job).then((m) => {
+      this.hoWaiting.delete(store);
+      timeFn('trigger:hoRefresh', t0, job, !m.err, m);
+      if (m.err) log('hoRefresh', store, 'FAILED:', m.err);
+    });
   }
 }
 
@@ -449,6 +464,25 @@ const GSR_POLYFILL = '<script>(function(){var api=location.pathname.replace(/\\/
   '.then(function(r){return r.json()}).then(function(j){if(j.ok){ok&&ok(j.r)}else{fail&&fail(new Error(j.err))}},function(e){fail&&fail(e)})}}});return p}' +
   'window.google={script:{run:runner(null,null),url:{getLocation:function(cb){var q={},qs={};new URLSearchParams(location.search).forEach(function(v,k){q[k]=v;(qs[k]=qs[k]||[]).push(v)});cb({parameter:q,parameters:qs,hash:location.hash.slice(1)})}},host:{close:function(){},setHeight:function(){}}}}})();</script>';
 
+/* getPage (the app asks whether the page changed) is answered here, never queued: the file, its hash and the answer are
+ * kept until Index.html changes. The same answer as Code.gs getPage through doPost (vm/test.mjs compares them). */
+let PAGE = null;
+function pageAnswer(knownHash) {
+  const file = path.join(CFG.appDir, 'Index.html'), st = fs.statSync(file);
+  if (!PAGE || PAGE.mtime !== st.mtimeMs || PAGE.size !== st.size) {
+    const html = fs.readFileSync(file, 'utf8'), hash = createHash('md5').update(html, 'utf8').digest('base64url');
+    PAGE = { mtime: st.mtimeMs, size: st.size, hash, full: JSON.stringify({ ok: true, r: { hash, html } }) };
+  }
+  return String(knownHash || '') === PAGE.hash ? '{"ok":true,"r":null}' : PAGE.full;
+}
+/** the answer for a getPage body, else null (any other call; a file that can't be read: the script answers it) */
+function getPageFast(body) {
+  try {
+    const q = JSON.parse(body);
+    return q && q.fn === 'getPage' ? pageAnswer(Array.isArray(q.args) ? q.args[0] : '') : null;
+  } catch (e) { return null; }
+}
+
 function pageHtml(o) {
   const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
   const head = '<meta charset="utf-8">' + (o.title ? '<title>' + esc(o.title) + '</title>' : '') +
@@ -479,7 +513,7 @@ function timeFn(name, ts, job, ok, m) {
   const r = { at: now, name, ms, wait, net, n: Math.max(0, Number(m && m.netN) || 0) };
   if (wait > BLOCKED_MS) r.blockedBy = [...new Set(RAN.filter(x => x.from < from && x.to > ts).map(x => x.name))].slice(0, 5);
   RECENT.push(r);
-  RAN.push({ name, from, to: now });
+  if (!(job && job.host)) RAN.push({ name, from, to: now });   // answered by the host: it never held the script thread
   while (RECENT.length && (RECENT[0].at < now - RECENT_MS || RECENT.length > 4000)) RECENT.shift();
   while (RAN.length && (RAN[0].to < now - RECENT_MS || RAN.length > 4000)) RAN.shift();
   if (ms > t.max) t.max = ms;
@@ -513,6 +547,16 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store' }, CORS, extra));
   res.end(body);
 }
+/** true when a warm-up was queued */
+function warmUp(script, turn) {
+  if (!script.ready || script.closing || script.busy || script.nested || script.queue.length) return false;
+  const t0 = Date.now(), job = { type: 'warm', fn: 'warm', turn, bg: true };
+  script.call(job).then((m) => {
+    timeFn('warm', t0, job, !m.err, m);
+    if (m.err) log('warm failed:', m.err);
+  });
+  return true;
+}
 /** the request body as bytes. drain: read an over-long one to its end (up to 3 x max) so the refusal reaches the phone */
 function readRaw(req, max, drain) {
   return new Promise((resolve, reject) => {
@@ -541,7 +585,7 @@ export async function main() {
   try { mode = fs.readFileSync(path.join(CFG.data, 'mode'), 'utf8').trim() === 'local' ? 'local' : 'proxy'; } catch (e) { /* proxy */ }
   const t0 = Date.now();
   const mailer = new Mailer(cfg);
-  let script = null, sched = null, uploading = 0;
+  let script = null, sched = null, uploading = 0, warmTimer = null;
   cfg.photoKey = '';   // made here only, whatever config.json says
   if (mode === 'local') {
     try { cfg.photoKey = photoKey(photoDir()); } catch (e) { log('사진첩 off, no key:', errText(e)); }
@@ -556,6 +600,9 @@ export async function main() {
       setInterval(() => sched.tick(), 20000).unref();
       setTimeout(() => sched.tick(), 3000).unref();
     }
+    const warmMs = cfg.warmMs === undefined ? WARM_MS : Number(cfg.warmMs);
+    let turn = 0;
+    if (warmMs > 0) (warmTimer = setInterval(() => { if (warmUp(script, turn)) turn++; }, warmMs)).unref();
   }
   const stats = { calls: 0, errors: 0, proxied: 0, slow: 0 };
   const isReady = () => mode !== 'local' || !!(script && script.ready && !script.closing);
@@ -648,6 +695,12 @@ export async function main() {
           return;
         }
         const ts = Date.now();
+        const page = getPageFast(body);
+        if (page !== null) {
+          timeFn('getPage', ts, { host: true, started: ts }, true);
+          send(res, 200, page);
+          return;
+        }
         const fn = fnOf(body), job = { type: 'post', fn, body, bg: BG_FNS.has(fn), nest: NEST_FNS.has(fn) }, m = await script.call(job);
         timeFn(fn, ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
         if (Date.now() - ts > 5000) stats.slow++;
@@ -691,6 +744,7 @@ export async function main() {
     if (stopping) return;
     stopping = true;
     log('stopping');
+    clearInterval(warmTimer);
     server.close();
     if (script) await script.close();
     process.exit(0);
@@ -700,7 +754,7 @@ export async function main() {
   return { server, script, mailer, sched, mode };
 }
 
-export { Script, Scheduler, Mailer, request, pageHtml };
+export { Script, Scheduler, Mailer, request, pageHtml, getPageFast };
 
 // command line: one execution as the owner, the service stopped (it holds the data files)
 async function runOnce(expr) {

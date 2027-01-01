@@ -426,7 +426,25 @@ function liveTick(e) {
   else liveGate_();   // keeps the trigger bookkeeping (LIVE_TRIGGER) right even with nothing to read
   // 인수인계 (owner, 2026-12-15): every store's list is kept current here, so opening the tab never waits for BGF (a store that
   // was just read by liveGate_ has a fresh one: hoRefresh_ leaves it)
+  // On the VM the trigger hands the store ids back instead and the host queues one background call per store
+  // (vm/chwisik-api.mjs), so a person's tap waits for one BGF read at most, not for every store's
+  if (onVm_() && e && e.triggerUid) return importStores_().map(function (st) { return st.id; });
   importStores_().forEach(function (st) { try { inStore_(st, hoRefresh_); } catch (x) {} });
+}
+
+/**
+ * VM only (vm/chwisik-api.mjs, every 30 s while nothing else waits; run read-only): reads what the next page start reads,
+ * one store per call in turn, and builds the newest month when this data version has none in the cache yet.
+ * Never writes, locks or asks BGF.
+ */
+function warm_(turn) {
+  if (frozen_()) return '';
+  var stores = onStores_(), st = stores[(Number(turn) || 0) % stores.length];
+  return inStore_(st, function () {
+    var init = getInitData_(), month = init.months[0], ckey = 'mo|' + st.id + '|' + month + '|' + init.version;   // getBoot's month and getMonth's key
+    if (!bigGet_(ckey)) monthData_(month, init.version, ckey);
+    return st.id;
+  });
 }
 
 /** Hand edits in the spreadsheet (owner): bump that store's data version so open pages and the month cache follow. */

@@ -4938,8 +4938,12 @@ body.gated { overflow: hidden; }
       applyAppUpdate();
     }, function () { checkingPage = false; });
   }
+  // The first check waits until the first getBoot has settled, so the data is not behind it; 4 s at most, so a page
+  // that can't boot still updates itself
+  var firstCheck = 0;
+  function firstAppUpdate() { if (!firstCheck) return; clearTimeout(firstCheck); firstCheck = 0; checkAppUpdate(); }
   if (API) {
-    checkAppUpdate();
+    firstCheck = setTimeout(firstAppUpdate, 4000);
     document.addEventListener("visibilitychange", checkAppUpdate);
     window.addEventListener("online", checkAppUpdate);
     setInterval(checkAppUpdate, LIVE_MS);
@@ -4959,6 +4963,7 @@ body.gated { overflow: hidden; }
     pend(1);
     var name = S.me || carryMe, token = tok(name);
     run("getBoot", name, token).then(function (res) {
+      firstAppUpdate();
       pend(-1);
       if (seq !== bootSeq) return;
       bootTries = 0;
@@ -4983,6 +4988,7 @@ body.gated { overflow: hidden; }
       setInterval(function () { if (!document.hidden) refreshLive(); }, LIVE_MS);
       setInterval(function () { if (!document.hidden && !S.busy && S.view === "shift") render(); }, 60000);
     }, function (e) {
+      firstAppUpdate();
       pend(-1);
       if (seq !== bootSeq) return;
       if (isAccessErr(e)) return;   // the gate is open; it boots again after the sign-in

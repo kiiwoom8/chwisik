@@ -110,6 +110,11 @@ function runJob(job) {
     } else if (job.type === 'trigger') {
       out.r = run(ctx => ctx[job.fn]({ triggerUid: job.uid, authMode: 'FULL' }));
       if (out.r === undefined) out.r = null;
+    } else if (job.type === 'ho') {   // 인수인계 of one store, from liveTick's list (Code.gs liveTick)
+      out.r = run(ctx => !ctx.frozen_() && ctx.inStore_(ctx.storeById_(job.store), ctx.hoRefresh_));
+    } else if (job.type === 'warm') {   // keep warm: run as a read (gas-env.mjs `nested` refuses any write, lock or BGF call)
+      try { out.r = env.run(ctx => ctx.warm_(job.turn), { nested: true }); }
+      catch (e) { if (!env.refused()) throw e; out.r = null; }   // a store still to be set up: the first real call does that
     } else if (job.type === 'backup') {   // vm/backup.mjs: every sheet of the main spreadsheet as vmDump gives it, props without secrets
       out.r = run(ctx => {
         const d = ctx.SpreadsheetApp.getActive();
