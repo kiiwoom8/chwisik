@@ -4143,8 +4143,8 @@ body.gated { overflow: hidden; }
 
   /* ----- viewer ----- */
   function openView(id) {
-    // mids / blobs: id -> { blob, url }, null = failed; failed: id -> the original's HTTP status; loading: "id/m|f" -> the download
-    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "", sent: {} };
+    // painted: the id whose mid or original is on screen; mids / blobs: id -> { blob, url }, null = failed; failed: id -> the original's HTTP status; loading: "id/m|f" -> the download
+    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "", sent: {}, painted: "" };
     $("galView").hidden = false;
     pageZoomed();
     endRename(); drawView();
@@ -4179,7 +4179,8 @@ body.gated { overflow: hidden; }
   function drawView() {
     var p = curPhoto();
     if (!p) { closeView(); return; }
-    if (GV.drawn !== p.id) { GV.drawn = p.id; zoomTo(1, 0, 0); }   // another picture starts whole
+    // another picture starts whole, and never with the last one still standing under its title
+    if (GV.drawn !== p.id) { GV.drawn = p.id; GV.painted = ""; $("gvImg").removeAttribute("src"); zoomTo(1, 0, 0); }
     var list = viewList(), i = indexIn(list, p.id);
     paintPos();
     $("gvPrev").hidden = i === 0; $("gvNext").hidden = i === list.length - 1;
@@ -4240,12 +4241,13 @@ body.gated { overflow: hidden; }
       })();
     }).then(function (b) { over(b, 0); }, function (e) { over(null, e && e.status || 0); });
   }
-  /** The pill over the open picture: while only the small one is there (after 150 ms, so a kept picture doesn't flash
-   *  it), and when the original failed and there is no mid one to read. */
+  /** The blur and the pill over the open picture: while only the small one is on screen (the pill after 150 ms, so a kept
+   *  picture doesn't flash it), and when the original failed and there is no mid one to read. */
   function paintLoad() {
     var gv = GV, p = curPhoto();
     if (!p) return;
-    var sharp = !!(gv.blobs[p.id] || gv.mids[p.id]), bad = !sharp && gv.blobs[p.id] === null, waiting = !sharp && !bad;
+    var shown = gv.painted === p.id, bad = !shown && gv.blobs[p.id] === null && !gv.mids[p.id], waiting = !shown && !bad;
+    $("gvImg").classList.toggle("soft", !shown);
     if (!waiting || gv.slowId !== p.id) {
       clearTimeout(gv.slowT); gv.slow = false; gv.slowId = waiting ? p.id : "";
       if (waiting) gv.slowT = setTimeout(function () { if (GV === gv) { gv.slow = true; paintLoad(); } }, 150);
@@ -4263,8 +4265,7 @@ body.gated { overflow: hidden; }
   function showPhoto(p) {
     var gv = GV, img = $("gvImg"), full = gv.blobs[p.id], sharp = full || gv.mids[p.id];
     var src = sharp ? sharp.url : LOCAL[p.id] || photoUrl(p, "t");
-    if (img.getAttribute("src") !== src) img.src = src;
-    img.classList.toggle("soft", !sharp);
+    if (img.getAttribute("src") !== src) img.src = src;   // downloaded is not yet on screen: pictureDone unblurs it
     img.alt = p.t || "사진";
     $("gvSave").disabled = full === undefined;   // failed: 저장 goes by the address
     prunePhotos();
@@ -4280,6 +4281,16 @@ body.gated { overflow: hidden; }
     if (full === undefined && gv.renew !== p.id) fetchPhoto(gv, p, p.m && gv.mids[p.id] === undefined ? "m" : "f");
     near.forEach(function (n) { if (gv.blobs[n.id] === undefined) fetchPhoto(gv, n, n.m && gv.mids[n.id] !== null ? "m" : "f"); });
     paintLoad();
+  }
+  /** The img finished with its address. Only now is a downloaded picture on screen; one that can't be drawn failed. */
+  function pictureDone(drawn) {
+    var p = curPhoto();
+    if (!p) return;
+    var src = $("gvImg").getAttribute("src"), m = GV.mids[p.id], f = GV.blobs[p.id];
+    var had = f && f.url === src ? GV.blobs : m && m.url === src ? GV.mids : null;
+    if (!had) return;   // the small one
+    if (drawn) { GV.painted = p.id; paintLoad(); return; }
+    URL.revokeObjectURL(src); had[p.id] = null; GV.painted = ""; showPhoto(p);
   }
   /** 다시 시도. A 403 means the signed link is past its time: the list is read again for a new one first. */
   function retryPhoto() {
@@ -4300,7 +4311,7 @@ body.gated { overflow: hidden; }
     if (!GV) return;
     var list = viewList(), p = list[indexIn(list, GV.id) + d];
     if (!p) return;
-    if (GV.blobs[p.id] === null) { delete GV.blobs[p.id]; delete GV.mids[p.id]; }   // a step to it tries again
+    [GV.blobs, GV.mids].forEach(function (o) { if (o[p.id] === null) delete o[p.id]; });   // a step to it tries what failed again
     GV.id = p.id; endRename(); drawView();
   }
   /* Zoom is the page's own: the Android app's WebView has no pinch zoom. The picture fills the stage and only its
@@ -4612,6 +4623,8 @@ body.gated { overflow: hidden; }
   $("gvForm").addEventListener("submit", function (e) { e.preventDefault(); saveTitle(); });
   $("gvPos").addEventListener("click", function () { zoomTo(1, 0, 0, true); });
   $("gvImg").addEventListener("load", function () { if (GV && Z.s > 1) zoomTo(Z.s, Z.x, Z.y); });   // the original has its own size
+  $("gvImg").addEventListener("load", function () { pictureDone(true); });
+  $("gvImg").addEventListener("error", function () { pictureDone(false); });
   $("gvRetry").addEventListener("click", retryPhoto);
   $("gvDel").addEventListener("click", deletePhoto);
   // two fingers or the wheel = zoom, double tap (mouse: one click) = closer / whole again, one finger = move the zoomed

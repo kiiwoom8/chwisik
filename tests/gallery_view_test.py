@@ -24,7 +24,7 @@ for pid in (A1, B2, C3):   # the mid picture is half the size, so the test can t
     with open(os.path.join(OUT, "photo", "25377", pid, "m"), "wb") as f:
         f.write(png(450, 600))
 
-MODE = {}     # (id, kind) -> "hold" (half the bytes, then waits for GATE) | "hang" (no answer) | an HTTP status
+MODE = {}     # (id, kind) -> "hold" (half the bytes, then waits for GATE) | "hang" (no answer) | "junk" (200, not a picture) | an HTTP status
 ASKED = []    # (id, kind) of every m / f download, in order
 GATE = threading.Event()
 
@@ -35,10 +35,11 @@ class Server(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         part = self.path.split("?")[0].split("/")
-        if len(part) != 5 or part[1] != "photo" or part[4] == "t":
+        if len(part) != 5 or part[1] != "photo" or (part[4] == "t" and (part[3], "t") not in MODE):
             return super().do_GET()
         key = (part[3], part[4])
-        ASKED.append(key)
+        if part[4] != "t":
+            ASKED.append(key)
         mode = MODE.get(key)
         try:
             if mode == "hang":
@@ -51,6 +52,8 @@ class Server(http.server.SimpleHTTPRequestHandler):
                 return
             with open(os.path.join(OUT, *part[1:]), "rb") as f:
                 data = f.read()
+            if mode == "junk":
+                data = b"<html>not a picture</html>"
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
@@ -141,6 +144,22 @@ SHARP = "() => { const i = document.querySelector('#gvImg'); return i.src.starts
 def shot(page, name):
     if SHOTS:
         page.screenshot(path=os.path.join(SHOTS, name + ".png"))
+
+
+def lit(page):
+    """Brightest of three screen pixels in the upper middle of the stage: 0 = nothing is painted there."""
+    st, best = page.locator("#gvStage").bounding_box(), 0
+    for f in (.2, .25, .3):
+        d = page.screenshot(clip={"x": st["x"] + st["width"] / 2, "y": st["y"] + st["height"] * f, "width": 1, "height": 1}, scale="css")
+        at, idat = 8, b""
+        while at < len(d):   # the PNG's chunks: the pixel data may be split over several
+            n = struct.unpack(">I", d[at:at + 4])[0]
+            if d[at + 4:at + 8] == b"IDAT":
+                idat += d[at + 8:at + 8 + n]
+            at += n + 12
+        raw = zlib.decompress(idat)
+        best = max(best, max(raw[1:4]))
+    return best
 
 
 def inside(page):
@@ -260,6 +279,59 @@ def run(browser, touch):
     ok(tag + " 403: loads after 다시 시도", until(p, SHARP % 900), view(p))
     ok(tag + " 403: read the list again for a fresh link", p.evaluate("window.STUB_CALLS.filter(c => /getPhotos/.test(c)).length") == lists + 1)
     ok(tag + " 403: no page errors", not p.errors, p.errors)
+    ctx.close()
+
+    # blur and pill stay until the sharp picture is on screen, not only downloaded
+    for query, width in (("", 900), ("&galm=1", 450)):
+        ctx, p = open_page(browser, touch, query)
+        p.evaluate("""() => { const i = document.querySelector('#gvImg'); window.EARLY = [];
+          new MutationObserver(() => { if (document.querySelector('#galView').hidden || i.classList.contains('soft')) return;
+            if (!(i.complete && i.naturalWidth > 0 && i.src.startsWith('blob:'))) window.EARLY.push(i.src.slice(0, 40)); })
+            .observe(i, { attributes: true, attributeFilter: ['class'] }); }""")
+        open_photo(p, A1)
+        ok(tag + " paint %d: arrives unblurred" % width, until(p, "() => !document.querySelector('#gvImg').classList.contains('soft')"), view(p))
+        press(p, "#gvNext")
+        p.wait_for_timeout(500)
+        press(p, "#gvPrev")
+        p.wait_for_timeout(500)
+        ok(tag + " paint %d: never unblurred before it was drawn" % width, p.evaluate("window.EARLY") == [], p.evaluate("window.EARLY"))
+        ctx.close()
+
+    # the next picture's small one has not arrived: the last picture must not stand under its title
+    ctx, p = open_page(browser, touch, modes={(B2, "t"): "hang", (B2, "f"): "hang"})
+    open_photo(p, A1)
+    until(p, SHARP % 900)
+    p.wait_for_timeout(400)
+    ok(tag + " the first picture is painted", lit(p) > 150, lit(p))
+    press(p, "#gvNext")
+    p.wait_for_timeout(500)
+    v = view(p)
+    ok(tag + " step to an unloaded picture: the last one is gone, the pill is there", lit(p) < 30 and v["pill"] and p.inner_text("#gvPos").replace(" ", "") == "2/3", [lit(p), v])
+    shot(p, tag + "-unloaded")
+    ctx.close()
+
+    # stepping back after only the original failed: the good mid picture is kept
+    ctx, p = open_page(browser, touch, "&galm=1", modes={(A1, "f"): 500})
+    open_photo(p, A1)
+    until(p, SHARP % 450)
+    p.wait_for_timeout(300)
+    press(p, "#gvNext")
+    p.wait_for_timeout(500)
+    press(p, "#gvPrev")
+    p.evaluate("() => { window.PILL = 0; }")
+    p.wait_for_timeout(500)
+    v = view(p)
+    ok(tag + " back: the mid is shown again, no blur, not asked again", v["w"] == 450 and not v["soft"] and not v["pill"] and ASKED.count((A1, "m")) == 1, [v, ASKED])
+    ok(tag + " back: the original was tried again", ASKED.count((A1, "f")) == 2, ASKED)
+    ctx.close()
+
+    # a 200 answer that is no picture
+    ctx, p = open_page(browser, touch, modes={(A1, "f"): "junk"})
+    open_photo(p, A1)
+    ok(tag + " junk: retry is offered", until(p, "() => !document.querySelector('#gvRetry').hidden && !document.querySelector('#gvLoad').hidden"), view(p))
+    MODE.clear()
+    press(p, "#gvRetry")
+    ok(tag + " junk: 다시 시도 loads it", until(p, SHARP % 900) and not p.errors, [view(p), p.errors])
     ctx.close()
 
     # no byte for 20 s
