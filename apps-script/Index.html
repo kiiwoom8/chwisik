@@ -663,6 +663,13 @@ body.gated { overflow: hidden; }
 .gvstage.ease img { transition: transform .2s ease-out; }
 .gvstage.zoom { cursor: zoom-out; }
 .gvstage.zoom ~ .gvnav { display: none; }
+/* until the sharp picture is here: the small one, blurred (not while zoomed), and a pill over it */
+.gvstage img.soft { filter: blur(3px); }
+.gvstage.zoom img.soft { filter: none; }
+.gvload { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; width: max-content; max-width: calc(100% - 104px); padding: 10px 16px; border-radius: 22px; background: rgba(0, 0, 0, .78); font-size: 14px; font-weight: 600; text-align: center; word-break: keep-all; pointer-events: none; }
+.gview .gvload button { pointer-events: auto; background: rgba(255, 255, 255, .24); }
+.gvspin { flex: none; width: 16px; height: 16px; border: 2px solid rgba(255, 255, 255, .3); border-top-color: #fff; border-radius: 50%; animation: ptrspin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .gvspin { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .gvstage.ease img { transition: none; } }
 .gview .gvnav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; padding: 0; font-size: 26px; background: rgba(0, 0, 0, .5); }
 .gvnav.prev { left: 6px; }
@@ -772,6 +779,7 @@ body.gated { overflow: hidden; }
   <div class="gview" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
     <div class="gvbar"><button type="button" id="gvX">← 목록</button><button type="button" class="num gvpos" id="gvPos" disabled></button><button type="button" id="gvSave">저장</button></div>
     <div class="gvstage" id="gvStage"><img id="gvImg" alt="" draggable="false"></div>
+    <div class="gvload" id="gvLoad" hidden><i class="gvspin" id="gvSpin" aria-hidden="true"></i><span><span id="gvLoadText" role="status"></span><span class="num" id="gvPct" aria-hidden="true"></span></span><button type="button" id="gvRetry" hidden>다시 시도</button></div>
     <button type="button" class="gvnav prev" id="gvPrev" aria-label="이전 사진">‹</button>
     <button type="button" class="gvnav next" id="gvNext" aria-label="다음 사진">›</button>
     <div class="gvfoot">
@@ -3853,7 +3861,7 @@ body.gated { overflow: hidden; }
   var UP = [];        // uploads waiting, going or failed
   var LOCAL = {};     // photo id -> the thumbnail made on this phone (not downloaded back)
   var TILE = {};      // photo id -> its grid button (kept, so a refresh doesn't blink)
-  var GV = null;      // the open viewer: { id, blobs, loading }
+  var GV = null;      // the open viewer: { id, mids, blobs (originals), loading, ... } (openView)
   var TOP = [];       // ids picked since the sheet was opened, newest first: a finished upload stays where its tile was
   var MIME = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
   var upBusy = false, upOk = 0, upBad = 0;
@@ -4109,16 +4117,21 @@ body.gated { overflow: hidden; }
 
   /* ----- viewer ----- */
   function openView(id) {
-    GV = { id: id, blobs: {}, loading: {} };
+    // mids / blobs: id -> { blob, url }, null = failed; failed: id -> the original's HTTP status; loading: "id/m|f" -> the download
+    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "" };
     $("galView").hidden = false;
     pageZoomed();
     endRename(); drawView();
   }
   function closeView() {
-    if (GV) Object.keys(GV.blobs).forEach(function (k) { if (GV.blobs[k]) URL.revokeObjectURL(GV.blobs[k].url); });
+    if (GV) {
+      Object.keys(GV.loading).forEach(function (k) { dropLoad(GV, k); });
+      clearTimeout(GV.slowT);
+      [GV.mids, GV.blobs].forEach(function (o) { Object.keys(o).forEach(function (k) { if (o[k]) URL.revokeObjectURL(o[k].url); }); });
+    }
     GV = null;
-    $("galView").hidden = true;
-    $("gvImg").removeAttribute("src");
+    $("galView").hidden = true; $("gvLoad").hidden = true;
+    $("gvImg").removeAttribute("src"); $("gvImg").classList.remove("soft");
   }
   function indexIn(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return i; return -1; }
   /** What the viewer steps through: the search's pictures while the open one is among them, else all. */
@@ -4151,45 +4164,115 @@ body.gated { overflow: hidden; }
     $("gvDel").hidden = !p.ed || !$("gvForm").hidden;
     showPhoto(p);
   }
-  /** Kept originals: the open picture and up to two on each side. */
+  /** Kept pictures: the open one and up to two on each side. */
   function prunePhotos() {
     var list = viewList(), i = indexIn(list, GV.id);
-    Object.keys(GV.blobs).forEach(function (id) {
-      var j = indexIn(list, id);
-      if (j >= 0 && Math.abs(j - i) <= 2) return;
-      if (GV.blobs[id]) URL.revokeObjectURL(GV.blobs[id].url);
-      delete GV.blobs[id];
+    [GV.mids, GV.blobs].forEach(function (o) {
+      Object.keys(o).forEach(function (id) {
+        var j = indexIn(list, id);
+        if (j >= 0 && Math.abs(j - i) <= 2) return;
+        if (o[id]) URL.revokeObjectURL(o[id].url);
+        delete o[id];
+      });
     });
   }
-  function fetchPhoto(gv, p) {
-    if (gv.blobs[p.id] !== undefined || gv.loading[p.id]) return;
-    gv.loading[p.id] = true;
-    function done(value) {
-      delete gv.loading[p.id];
-      if (GV !== gv) { if (value) URL.revokeObjectURL(value.url); return; }
-      gv.blobs[p.id] = value;
-      if (gv.id === p.id && curPhoto()) showPhoto(curPhoto()); else prunePhotos();
-    }
-    fetch(photoUrl(p, "f")).then(function (r) { if (!r.ok) throw new Error(); return r.blob(); })
-      .then(function (b) { done({ blob: b, url: URL.createObjectURL(b) }); }, function () { done(null); });   // null: show and save by address
+  /** Give up a download: its answer is ignored. */
+  function dropLoad(gv, key) {
+    var l = gv.loading[key];
+    delete gv.loading[key]; clearTimeout(l.timer);
+    if (l.ctl) l.ctl.abort();
   }
-  /** The thumbnail at once, then the original, downloaded once: the same bytes are shown and saved. The pictures next
-   *  to it are downloaded after it, so a step shows them at once. */
+  /** Download one size of a picture ("m" = mid, "f" = original), counting the bytes. 20 s without one = failed. */
+  function fetchPhoto(gv, p, kind) {
+    var key = p.id + "/" + kind, have = kind === "m" ? gv.mids : gv.blobs;
+    if (have[p.id] !== undefined || gv.loading[key]) return;
+    var l = gv.loading[key] = { id: p.id, ctl: window.AbortController ? new AbortController() : null, got: 0, len: 0, timer: 0 };
+    function over(blob, status) {
+      if (GV !== gv || gv.loading[key] !== l) return;   // closed or given up: never drawn
+      delete gv.loading[key]; clearTimeout(l.timer);
+      have[p.id] = blob ? { blob: blob, url: URL.createObjectURL(blob) } : null;
+      if (kind === "f" && !blob) gv.failed[p.id] = status;
+      if (curPhoto()) showPhoto(curPhoto());
+    }
+    function alive() {
+      clearTimeout(l.timer);
+      l.timer = setTimeout(function () { var ctl = l.ctl; over(null, 0); if (ctl) ctl.abort(); }, 20000);
+    }
+    alive();
+    fetch(photoUrl(p, kind), l.ctl ? { signal: l.ctl.signal } : {}).then(function (r) {
+      if (!r.ok) { var e = new Error(); e.status = r.status; throw e; }
+      l.len = Number(r.headers.get("Content-Length")) || 0;
+      if (!r.body || !r.body.getReader) { clearTimeout(l.timer); return r.blob(); }   // an old browser: no count, no time limit
+      var reader = r.body.getReader(), parts = [];
+      return (function next() {
+        return reader.read().then(function (x) {
+          if (x.done) return new Blob(parts, { type: r.headers.get("Content-Type") || "" });
+          parts.push(x.value); l.got += x.value.length; alive();
+          if (GV === gv && gv.id === p.id) paintLoad();
+          return next();
+        });
+      })();
+    }).then(function (b) { over(b, 0); }, function (e) { over(null, e && e.status || 0); });
+  }
+  /** The pill over the open picture: while only the small one is there (after 150 ms, so a kept picture doesn't flash
+   *  it), and when the original failed and there is no mid one to read. */
+  function paintLoad() {
+    var gv = GV, p = curPhoto();
+    if (!p) return;
+    var sharp = !!(gv.blobs[p.id] || gv.mids[p.id]), bad = !sharp && gv.blobs[p.id] === null, waiting = !sharp && !bad;
+    if (!waiting || gv.slowId !== p.id) {
+      clearTimeout(gv.slowT); gv.slow = false; gv.slowId = waiting ? p.id : "";
+      if (waiting) gv.slowT = setTimeout(function () { if (GV === gv) { gv.slow = true; paintLoad(); } }, 150);
+    }
+    var show = bad || (waiting && gv.slow);
+    $("gvLoad").hidden = !show;
+    if (!show) return;
+    $("gvSpin").hidden = bad; $("gvRetry").hidden = !bad;
+    var text = bad ? "사진을 못 불러왔어요" : "선명한 사진 불러오는 중…", l = gv.loading[p.id + "/m"] || gv.loading[p.id + "/f"];
+    if ($("gvLoadText").textContent !== text) $("gvLoadText").textContent = text;
+    $("gvPct").textContent = !bad && l && l.len ? " " + Math.min(99, Math.floor(l.got * 100 / l.len)) + "%" : "";
+  }
+  /** The small picture at once (blurred), then the mid one if the photo has it (p.m), then the original, downloaded
+   *  once: the same bytes are shown and saved. The pictures next to it come after the open one can be read. */
   function showPhoto(p) {
-    var gv = GV, img = $("gvImg"), got = gv.blobs[p.id];
-    var src = got ? got.url : got === null ? photoUrl(p, "f") : LOCAL[p.id] || photoUrl(p, "t");
+    var gv = GV, img = $("gvImg"), full = gv.blobs[p.id], sharp = full || gv.mids[p.id];
+    var src = sharp ? sharp.url : LOCAL[p.id] || photoUrl(p, "t");
     if (img.getAttribute("src") !== src) img.src = src;
+    img.classList.toggle("soft", !sharp);
     img.alt = p.t || "사진";
-    $("gvSave").disabled = got === undefined;
+    $("gvSave").disabled = full === undefined;   // failed: 저장 goes by the address
     prunePhotos();
-    if (got === undefined) { fetchPhoto(gv, p); return; }
     var list = viewList(), i = indexIn(list, p.id);
-    [list[i + 1], list[i - 1]].forEach(function (n) { if (n) fetchPhoto(gv, n); });
+    var near = sharp || full === null ? [list[i + 1], list[i - 1]].filter(Boolean) : [];
+    // on a slow line nothing else may compete with the picture being waited for
+    Object.keys(gv.loading).forEach(function (k) {
+      var id = gv.loading[k].id;
+      if (id !== p.id && !near.some(function (n) { return n.id === id; })) dropLoad(gv, k);
+    });
+    if (full === undefined && gv.renew !== p.id) fetchPhoto(gv, p, p.m && gv.mids[p.id] === undefined ? "m" : "f");
+    near.forEach(function (n) { if (gv.blobs[n.id] === undefined) fetchPhoto(gv, n, n.m && gv.mids[n.id] !== null ? "m" : "f"); });
+    paintLoad();
+  }
+  /** 다시 시도. A 403 means the signed link is past its time: the list is read again for a new one first. */
+  function retryPhoto() {
+    var gv = GV, p = curPhoto();
+    if (!p) return;
+    var expired = gv.failed[p.id] === 403;
+    delete gv.blobs[p.id]; delete gv.mids[p.id]; delete gv.failed[p.id];
+    if (!expired) { showPhoto(p); return; }
+    var seq = ++GAL.seq;
+    function go(r) {
+      gv.renew = "";
+      if (r && seq === GAL.seq) takeGal(r); else if (GV === gv && curPhoto()) showPhoto(curPhoto());
+    }
+    gv.renew = p.id; showPhoto(p);
+    run("getPhotos", S.me, tok(S.me)).then(go, function (e) { go(null); galFail(e, "사진을 불러오지 못했어요."); });
   }
   function stepView(d) {
     if (!GV) return;
     var list = viewList(), p = list[indexIn(list, GV.id) + d];
     if (!p) return;
+    if (GV.blobs[p.id] === null) { delete GV.blobs[p.id]; delete GV.mids[p.id]; }   // a step to it tries again
     GV.id = p.id; endRename(); drawView();
   }
   /* Zoom is the page's own: the Android app's WebView has no pinch zoom. The picture fills the stage and only its
@@ -4501,6 +4584,7 @@ body.gated { overflow: hidden; }
   $("gvForm").addEventListener("submit", function (e) { e.preventDefault(); saveTitle(); });
   $("gvPos").addEventListener("click", function () { zoomTo(1, 0, 0, true); });
   $("gvImg").addEventListener("load", function () { if (GV && Z.s > 1) zoomTo(Z.s, Z.x, Z.y); });   // the original has its own size
+  $("gvRetry").addEventListener("click", retryPhoto);
   $("gvDel").addEventListener("click", deletePhoto);
   // two fingers or the wheel = zoom, double tap (mouse: one click) = closer / whole again, one finger = move the zoomed
   // picture, or a sideways swipe to the next one while it is whole

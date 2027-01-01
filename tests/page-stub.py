@@ -13,7 +13,7 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 ?nightfail=2 (관리: 두왕점's nightly import failed that many nights in a row), ?autoout=1 (saveShift answers autoClosed: 전병훈 clocked out at the saved start), ?night=1 (둘리점: the night from two days ago to yesterday is missing; 김성휘's usual shift 22:00 – 08:00, for 내가 근무했어요).
 사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
 uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?movefail=1: movePhoto refuses (the order is kept over a reload, per tab), ?galerr=1: the list
-can't be read, ?galmax=3: the photo cap the list reports (300 without it), ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login.
+can't be read, ?galmax=3: the photo cap the list reports (300 without it), ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login, ?galm=1: every picture has a mid size (m).
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
@@ -307,7 +307,7 @@ stub = r'''
   function keep() { sessionStorage.setItem("stubPH", JSON.stringify(PH)); }
   function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
   function photos(st, me) {
-    return { base: location.origin, mv: !!me || !!Q.get("admin"), max: Number(Q.get("galmax") || 300), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
+    return { base: location.origin, mv: !!me || !!Q.get("admin"), max: Number(Q.get("galmax") || 300), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", m: !!Q.get("galm"), ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
   }
   F.getPhotos = function (st, me) { if (Q.get("galerr")) throw new Error("사진 목록을 읽지 못했어요 (stub)"); return photos(st, me); };
   F.movePhoto = function (st, id, next, me) {
@@ -419,7 +419,7 @@ for pid, color in (('a1', (255, 236, 179)), ('b2', (200, 230, 255)), ('c3', (214
     d = os.path.join(os.path.dirname(os.path.abspath(out)), 'photo', '25377', pid * 16)
     os.makedirs(d, exist_ok=True)
     data = png(900, 1200, bytes(color))
-    for kind in ('t', 'f'):
+    for kind in ('t', 'm', 'f'):
         with open(os.path.join(d, kind), 'wb') as f:
             f.write(data)
 print('stub page written')
