@@ -437,8 +437,10 @@ if (bad) console.log(srv.log().slice(-3000));
       if (st.fns['trigger:hoRefresh'] && st.fns['trigger:hoRefresh'].n >= 2) break;
       await sleep(100);
     }
-    const h = st.fns['trigger:hoRefresh'];
+    const h = st.fns['trigger:hoRefresh'], rt = st.recent['trigger:liveTick'], rh = st.recent['trigger:hoRefresh'];
     ok('D4 liveTick, then one 인수인계 call per store with a 전산 password', st.fns['trigger:liveTick'] && st.fns['trigger:liveTick'].n === 1 && h && h.n === 2 && h.err === 0, [st.fns, s.log().slice(-600)]);
+    // login (2) + the two slip searches; then 인수인계 of the store just read (its login is kept) and of the other (login + 1)
+    ok('D4 the import itself reads no 인수인계: that is the later call, also for the store just read', rt.reqs === 4 && rh.reqs === 4, [rt, rh]);
   } finally { await s.stop(); }
   // the host's side: a store waits in the queue once; a failed one does not stop the next
   {

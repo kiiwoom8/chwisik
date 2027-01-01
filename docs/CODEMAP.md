@@ -56,7 +56,7 @@ Naming rule in Code.gs: a name ending in `_` is private. **Any other top-level f
 - `askStores_(ui, list, all)` — menu prompt "which store?" (skipped when there is one).
 - `menuLiveNow` (every importing store), `menuJeoBackfill` (first store), `menuLiveOn`, `menuLiveOff`, `menuSetPassword` / `menuSetPassword2` / `menuSetPassword3` → `menuSetPasswordFor_(ui, st)`, `menuImportRange` (asks the store), `menuReclose` (asks the store and month → `closeMonth_`), `menuSetDevPw`, `menuClearMemberPw` (clears every matching full name) — each menu handler calls `SpreadsheetApp.getUi()` first to restrict it to the sheet.
 - `installNightlyTrigger()` (admin), `installLiveTrigger_()`, `removeLiveTrigger_()` — trigger management.
-- `liveTick(e)` — 5-min trigger: `autoOutAll_` for every store, `closeAll_()`, then `liveGate_` for the one store read longest ago. On the VM it returns the store ids for the 인수인계 reads (the host queues them).
+- `liveTick(e)` — 5-min trigger: `autoOutAll_` for every store, `closeAll_()`, then `liveGate_` for the one store read longest ago. On the VM it returns the store ids for the 인수인계 reads (the host queues them; `HO_LATER_` keeps `liveImport_` from reading one itself).
 - `onEdit(e)` — simple trigger: a hand edit of a store's 폐기목록 / 직원 / 출근일지 / 월별 마감 / 갤러리 moves that store's `VER` (and `SVER` for all but 직원).
 - `adminOnly_()` — throws unless the active user is the owner. `fromTrigger_(e)` — true when `e.triggerUid` is one of this project's triggers.
 

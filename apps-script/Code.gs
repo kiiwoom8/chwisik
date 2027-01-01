@@ -69,6 +69,7 @@ var CHAINS = {
   GS25: { system: 'GS25 점포 전산', pwKey: 'GS_PW', jeo: false }
 };
 
+var HO_LATER_ = false;   // this run leaves the 인수인계 read to its own call (liveTick on the VM)
 var CUR_ = null;   // the store this execution works for (one request = one store)
 function store_() { return CUR_ || STORES[0]; }
 function storeById_(id) {
@@ -422,13 +423,14 @@ function liveTick(e) {
   closeAll_();
   try { inStore_(STORES[0], octOnce_); } catch (x) {}
   var sts = importStores_().sort(function (a, b) { return Number(pget_('LIVE_AT', a) || 0) - Number(pget_('LIVE_AT', b) || 0); });
+  // On the VM the trigger hands the store ids back and the host queues one background 인수인계 call per store
+  // (vm/chwisik-api.mjs), the store read just now included, so a save waits for one short run at a time
+  HO_LATER_ = !!(onVm_() && e && e.triggerUid);
   if (sts.length) inStore_(sts[0], liveGate_);
   else liveGate_();   // keeps the trigger bookkeeping (LIVE_TRIGGER) right even with nothing to read
   // 인수인계 (owner, 2026-12-15): every store's list is kept current here, so opening the tab never waits for BGF (a store that
   // was just read by liveGate_ has a fresh one: hoRefresh_ leaves it)
-  // On the VM the trigger hands the store ids back instead and the host queues one background call per store
-  // (vm/chwisik-api.mjs), so a person's tap waits for one BGF read at most, not for every store's
-  if (onVm_() && e && e.triggerUid) return importStores_().map(function (st) { return st.id; });
+  if (HO_LATER_) return importStores_().map(function (st) { return st.id; });
   importStores_().forEach(function (st) { try { inStore_(st, hoRefresh_); } catch (x) {} });
 }
 
@@ -644,7 +646,7 @@ function liveImport_() {
       added += octImport_(r.session).added || 0;
     }
     var res = { added: added, ms: Date.now() - t0 };
-    hoRefresh_();   // after the 폐기 import, never changes its result
+    if (!HO_LATER_) hoRefresh_();   // after the 폐기 import, never changes its result
     return res;
   } catch (e) {
     var msg = String(e && e.message || e).slice(0, 200);
