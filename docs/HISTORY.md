@@ -86,6 +86,7 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 
 **사진첩 (picture gallery)**
 - **Pictures zoom in and out** (owner, 2026-12-30: "works great though i can't zoom in and out the pictures"). Wrong: one tap for one fixed size, pinching left to the browser. Right: pinch, double tap and mouse wheel, done by the page itself, so it is the same in the Android app, on the iPhone and on a PC.
+- **A picture that can't be read yet says that it is loading** (owner, 2027-01-01: "at first i can't see the text within it then have to wait for some secs, but a common user cannot know what to do in this situation"). Wrong: a soft thumbnail shown as if it were the picture. Right: blurred, with `선명한 사진 불러오는 중… 35%` until the readable one is on screen, and a [다시 시도] when it fails.
 
 **UI design**
 - **The page wears the chain's representative colour** (owner, 2026-12-25: "current skin for cu, and blue theme for gs for immersion (their representative colors)"): CU = the green look, GS25 = blue. It follows the store the phone is on; don't recolour the CU look or make the skin a per-phone setting.
@@ -710,3 +711,15 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - Lesson: a fix to a workflow triggers that workflow; check what its own push will do.
 - Not solved: a signed or by-hand run can still find no Mac. Rerun it later.
 - Checked: the project check on a good project and four broken ones (Windows), the Mac decision in 5 cases, actionlint.
+
+## 2027-01-01 — 사진첩: a loading sign in the viewer; 취식 opens faster
+
+- **Why** (owner): "need image load feedback for chwisik gallery. when i click the image, at first i can't see the text within it then have to wait for some secs, but a common user cannot know what to do in this situation. also, i think chwisik loading got slow? if it's true improve this smart".
+- **Viewer:** a tap showed the 45–51 KB thumbnail while the 1.7–3.8 MB original came down, with no sign of it. Now the small picture is blurred under a pill with a spinner and the percentage; a failure or 20 s of silence shows [다시 시도]. Downloads nobody waits for are stopped, and the neighbours wait until the open picture can be read.
+- **Mid size:** uploads also carry a 1600 px copy, shown first, so the text is readable sooner; the original still follows and is what 저장 saves. Older pictures get theirs when somebody who may edit them opens them once. None for very long pictures (docs/DEVNOTES.md → 사진첩).
+- **Was it slower? Yes.** `/api/stats`, 2026-12-14 (a 20-minute window) against several days up to today, so only loosely comparable: `getBoot` 403 → 964 ms (max 8,079), `getPage` 6 → 257 ms (191 of it waiting), `liveTick` 1.9–2.8 → 11.4 s (10.4 on BGF), `setTag` 1,708 ms (1,304 waiting).
+- **Causes:** (1) not the code: a cold `getBoot` is 16–23 ms of work on a PC with made-up data of real size. After a quiet time the process answers slowly (memory 41 MB idle, 75 MB within seconds of use, on a VM with 952 MB for three services): probably swapped out. Likely, not proven: that needs root on the VM. (2) `liveTick` read 인수인계 for every store in one go and held the one script thread for about 11 s every 5 minutes, and saves waited behind it.
+- **Changes:** `warm_` every 30 s (read-only; `warmMs`), `getPage` answered by the host without the queue, one background call per store for 인수인계, and the page's update check after the first `getBoot`.
+- Found in review and fixed before the push: the blur went away when the file was downloaded, not when it was on screen; the last picture stood under the next one's title; stepping back threw away a good mid size; a tall screenshot was unreadable at 1600 px.
+- Lesson (an agent's own mistake, caught before it was used): a profile with made-up data must use the cell types the importer writes. Date objects in the 폐기목록 date cells (real ones are text) made `formatDate` look like the cause.
+- Checked: `node tests/server.test.js` (514), `node vm/test.mjs` (163), `tests/gallery_drag_test.py` (51), the new `tests/gallery_view_test.py` (88; headless Chrome, 360 px touch and 1280 px mouse). Not verified: a real phone, the Android / iPhone apps. ChatGPT did not judge the pill's look.
