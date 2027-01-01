@@ -207,8 +207,8 @@ def run(browser, touch):
     ok(tag + " mid: readable picture shows", until(p, SHARP % 450), view(p))
     v = view(p)
     ok(tag + " mid: not blurred, no pill, 저장 waits", not v["soft"] and not v["pill"] and not v["save"], v)
-    ok(tag + " mid: asked before the original", ASKED.index((A1, "m")) < ASKED.index((A1, "f")), ASKED)
-    p.wait_for_timeout(300)
+    p.wait_for_timeout(500)   # the original's request is on its way
+    ok(tag + " mid: asked before the original", (A1, "f") in ASKED and ASKED.index((A1, "m")) < ASKED.index((A1, "f")), ASKED)
     ok(tag + " mid: neighbour preloads its mid, not its original", (B2, "m") in ASKED and (B2, "f") not in ASKED, ASKED)
     st = p.locator("#gvStage").bounding_box()
     centre = (st["x"] + st["width"] / 2, st["y"] + st["height"] / 2)

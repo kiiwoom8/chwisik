@@ -4118,7 +4118,7 @@ body.gated { overflow: hidden; }
   /* ----- viewer ----- */
   function openView(id) {
     // mids / blobs: id -> { blob, url }, null = failed; failed: id -> the original's HTTP status; loading: "id/m|f" -> the download
-    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "" };
+    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "", sent: {} };
     $("galView").hidden = false;
     pageZoomed();
     endRename(); drawView();
@@ -4242,6 +4242,8 @@ body.gated { overflow: hidden; }
     img.alt = p.t || "사진";
     $("gvSave").disabled = full === undefined;   // failed: 저장 goes by the address
     prunePhotos();
+    // an older picture has no mid size: the phone that may edit it makes one from the original, once per viewing
+    if (full && p.ed && !p.m && !gv.sent[p.id] && typeof sendMid === "function") { gv.sent[p.id] = true; sendMid(p, full.blob); }
     var list = viewList(), i = indexIn(list, p.id);
     var near = sharp || full === null ? [list[i + 1], list[i - 1]].filter(Boolean) : [];
     // on a slow line nothing else may compete with the picture being waited for
