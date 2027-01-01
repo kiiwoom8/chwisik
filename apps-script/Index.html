@@ -4049,7 +4049,9 @@ body.gated { overflow: hidden; }
   /** A 1600 px copy of the picture `size` bytes long, which the viewer shows while the whole one is still coming; null for
    *  a small picture, or one the copy would not make much smaller, and when it can't be made. */
   function midJpeg(img, size) {
-    if (size < 500 * 1024) return Promise.resolve(null);
+    // none for a very long picture: scaled by its long side its text would be unreadable, so the viewer takes the original
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (size < 500 * 1024 || Math.max(w, h) > 2.5 * Math.min(w, h)) return Promise.resolve(null);
     return toJpeg(img, 1600, 0.8).then(function (m) { return m.blob.size <= 1048576 && m.blob.size < size * 0.8 ? m.blob : null; },
       function () { return null; });
   }
