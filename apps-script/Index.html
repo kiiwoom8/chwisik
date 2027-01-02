@@ -969,7 +969,21 @@ body.gated { overflow: hidden; }
   function kinds() { return canCost() ? [T_EAT, T_COST, T_VOID] : [T_EAT, T_VOID]; }
   var fmt = function (n) { return Math.round(Number(n || 0)).toLocaleString("ko-KR"); };  // whole numbers only (원가 has no decimals)
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  var KEPT = "chwisik.cache.m.";   // past months kept on the phone (section data): the first thing a full storage gives up
+  function keptKeys() {
+    var out = [];
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEPT) === 0) out.push(k); } } catch (e) {}
+    return out;
+  }
+  function dropKept() { keptKeys().forEach(lsDel); }
+  /** setItem that never throws: true = stored. A full storage gives up the kept months and tries once more, so they
+   *  never crowd out a name, a token, the device key or the page (a kept month itself gets no second try here). */
+  function lsSet(k, v) {
+    try { localStorage.setItem(k, v); return true; } catch (e) {}
+    if (k.indexOf(KEPT) === 0) return false;
+    dropKept();
+    try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
+  }
   function mk(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
   var K_SUMVIEW = "chwisik.sumView";   // 월별 합계 보기: "eat" (취식, default), "cost" (원가) or "all" (폐기 + 취식); per phone, all stores
@@ -3646,23 +3660,11 @@ body.gated { overflow: hidden; }
   /* Past months are also kept on the phone (chwisik.cache.m.<store>.<yyyy-MM> = {at, me, month}; this month is in
      K("cache")), so after a restart or offline they draw at once too, then only ask whether they changed. The newest
      KEPT_MAX seen over all stores; gate() removes them with every chwisik.cache*. */
-  var KEPT = "chwisik.cache.m.", KEPT_MAX = 6, KEPT_CHARS = 600000, monthsGen = 0;
+  var KEPT_MAX = 6, KEPT_CHARS = 600000, monthsGen = 0;
   function keptKey(m) { return KEPT + sid() + "." + m; }
-  function keptKeys() {
-    var out = [];
-    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEPT) === 0) out.push(k); } } catch (e) {}
-    return out;
-  }
   function keptAt(k) { var m = /^\{"at":(\d+)/.exec(lsGet(k) || ""); return m ? +m[1] : 0; }
-  function dropKept() { keptKeys().forEach(lsDel); }
   /** What was seen no longer holds (another name or view, sheets rewritten): drop it in memory and on the phone. */
   function forgetMonths() { MONTHS = {}; monthsGen++; dropKept(); }
-  /** setItem that gives up the kept months before it gives up: they never crowd out what the page needs. */
-  function lsPut(k, v) {
-    try { localStorage.setItem(k, v); return true; } catch (e) {}
-    dropKept();
-    try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
-  }
   function keepMonth(res) {
     if (gateOn || !S.me || !(res.month < curMonth())) return;
     var key = keptKey(res.month), v = JSON.stringify({ at: Date.now(), me: S.me, month: res });
@@ -3670,7 +3672,7 @@ body.gated { overflow: hidden; }
     if (v.length > KEPT_CHARS) return;
     var old = keptKeys().sort(function (a, b) { return keptAt(a) - keptAt(b); });
     while (old.length >= KEPT_MAX) lsDel(old.shift());
-    lsSet(key, v);
+    while (!lsSet(key, v) && old.length) lsDel(old.shift());   // no room: the oldest go first, the newest seen stays
   }
   /** A save answered for a month no longer on screen: what is held of that month is from before the save. */
   function outdated(res) {
@@ -3723,7 +3725,7 @@ body.gated { overflow: hidden; }
   /* Last data seen (per store), so the next start draws at once and fixes itself when the server answers. */
   function saveCache(res) {
     if (res.month !== S.months[0]) return;
-    lsPut(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res, me: S.me }));
+    lsSet(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res, me: S.me }));
   }
   function loadCache() {
     try {
@@ -5006,7 +5008,7 @@ body.gated { overflow: hidden; }
     if (!pendingPage || reloadingPage || document.hidden || writesInFlight || snackUndoFn || UP.length ||
         document.querySelector(".sheet:not([hidden])") || document.activeElement === $("q")) return;
     // Only reload once the loader can read the new page. Storage can be full or disabled.
-    if (!lsPut("chwisik.page", JSON.stringify(pendingPage))) return;
+    if (!lsSet("chwisik.page", JSON.stringify(pendingPage))) return;
     reloadingPage = true;
     location.reload();
   }
