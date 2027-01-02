@@ -1113,6 +1113,7 @@ body.gated { overflow: hidden; }
     try {   // nothing kept from before stays on this phone's screen
       for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (/^chwisik\.cache(\.|$)/.test(k)) localStorage.removeItem(k); }
     } catch (e) {}
+    picForget();
     document.body.classList.add("gated");
     setAdmin(null);
     $("gate").hidden = false;
@@ -3926,18 +3927,330 @@ body.gated { overflow: hidden; }
 
   /* ---------- 사진첩: this store's pictures (조리 시간표 and the like) ----------
      List, name, delete and order go through run() (getPhotos, setPhotoTitle, deletePhoto, movePhoto); the picture is sent to the
-     VM's POST /api/photo and read from /photo/<store>/<id>/t|f?<signature>. Nothing is fetched until the button is
-     tapped. Uploads go one at a time and keep going with the sheet closed; store and name are fixed when picked. */
-  var GAL = { store: "", list: null, err: "", seq: 0, mv: false, moves: 0, chain: null, max: 300, base: API.replace(/\/api\/?$/, "") };
+     VM's POST /api/photo and read from /photo/<store>/<id>/t|m|f?<signature>. Nothing is fetched until the button is
+     tapped. Uploads go one at a time and keep going with the sheet closed; store and name are fixed when picked.
+     List metadata is cached in localStorage (chwisik.cache.gal.<sid>); image blobs live in IndexedDB ("chwisik-pic" v1). */
+  var GAL = { store: "", me: "", list: null, err: "", seq: 0, mv: false, mid: false, moves: 0, chain: null, max: 300, listBusy: false, base: API.replace(/\/api\/?$/, "") };
   var UP = [];        // uploads waiting, going or failed
   var LOCAL = {};     // photo id -> the thumbnail made on this phone (not downloaded back)
+  var LOCAL_STORE = {}; // photo id -> store id for LOCAL entries
   var TILE = {};      // photo id -> its grid button (kept, so a refresh doesn't blink)
+  var THUMB = {};     // photo id -> object URL for the thumbnail blob of GAL.store
+  var THUMB_BUSY = {}; // photo id -> true while a thumbnail load is in flight
+  var THUMB_WAIT = {}; // photo id -> true while waiting for a fresh list (expired link)
+  var GAL_IO = null;  // IntersectionObserver for visible thumbnails (root = scrolling card, margin 300 px)
+  var GAL_GEN = 0;    // bumped on store switch / gate so stale async thumbnail reads never leak object URLs
+  var GAL_TTL = 30 * 86400000;
   var GV = null;      // the open viewer: { id, mids, blobs (originals), loading, ... } (openView)
   var TOP = [];       // ids picked since the sheet was opened, newest first: a finished upload stays where its tile was
   var MIME = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
   var upBusy = false, upOk = 0, upBad = 0;
 
+  /* ----- photo blob cache (IndexedDB "chwisik-pic" v1) -----
+     pic (<sid>/<id>/<kind> -> Blob) + info (same key -> { n, at, kind, sid }).
+     Every call resolves (never rejects); no IndexedDB or a slow/failed open falls back to the network. */
+  var PIC_DB = "chwisik-pic", PIC_CAP = 150 * 1024 * 1024, PIC_WAIT = 500;
+  var PIC_RANK = { f: 0, m: 1, t: 2 };
+  var picDbP = null, picNoWrite = false, picGen = 0, picWriteQ = Promise.resolve();
+
+  function picKey(store, id, kind) { return store + "/" + id + "/" + kind; }
+  function isQuotaErr(e) { return !!e && (e.name === "QuotaExceededError" || e.code === 22); }
+  function picOpen() {
+    if (picDbP) return picDbP;
+    picDbP = new Promise(function (resolve) {
+      try {
+        if (typeof indexedDB === "undefined" || !indexedDB) { resolve(null); return; }
+        var req = indexedDB.open(PIC_DB, 1);
+        req.onupgradeneeded = function () {
+          var db = req.result;
+          if (!db.objectStoreNames.contains("pic")) db.createObjectStore("pic");
+          if (!db.objectStoreNames.contains("info")) db.createObjectStore("info");
+        };
+        req.onsuccess = function () {
+          var db = req.result;
+          db.onversionchange = function () { try { db.close(); } catch (e) {} picDbP = null; };
+          db.onclose = function () { picDbP = null; };
+          resolve(db);
+        };
+        req.onerror = function () { picDbP = Promise.resolve(null); resolve(null); };
+      } catch (e) { picDbP = Promise.resolve(null); resolve(null); }
+    });
+    return picDbP;
+  }
+  function picCap() {
+    return new Promise(function (resolve) {
+      var cap = PIC_CAP;
+      try {
+        if (navigator.storage && typeof navigator.storage.estimate === "function") {
+          var done = false;
+          var t = setTimeout(function () { if (!done) { done = true; resolve(cap); } }, PIC_WAIT);
+          navigator.storage.estimate().then(function (est) {
+            if (done) return;
+            done = true; clearTimeout(t);
+            var q = est && typeof est.quota === "number" && est.quota > 0 ? Math.floor(est.quota * 0.1) : cap;
+            resolve(Math.min(cap, q));
+          }, function () { if (!done) { done = true; clearTimeout(t); resolve(cap); } });
+          return;
+        }
+      } catch (e) {}
+      resolve(cap);
+    });
+  }
+  function picTouch(db, key, gen) {
+    if (picNoWrite || gen !== picGen) return;
+    try {
+      var tx = db.transaction(["info"], "readwrite"), st = tx.objectStore("info"), r = st.get(key);
+      r.onsuccess = function () {
+        if (gen !== picGen) return;
+        var v = r.result;
+        if (v) { v.at = Date.now(); try { st.put(v, key); } catch (e) {} }
+      };
+      tx.onerror = tx.onabort = function () {};
+    } catch (e) {}
+  }
+  function picGet(store, id, kind) {
+    if (!store || !id || !kind) return Promise.resolve(null);
+    var gen = picGen;
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(null); } }, PIC_WAIT);
+      function finish(val) { if (!done) { done = true; clearTimeout(timer); resolve(gen === picGen ? val : null); } }
+      picOpen().then(function (db) {
+        if (!db || done || gen !== picGen) { finish(null); return; }
+        try {
+          var key = picKey(store, id, kind);
+          var tx = db.transaction(["pic"], "readonly");
+          var req = tx.objectStore("pic").get(key);
+          req.onsuccess = function () {
+            var b = req.result;
+            if (b && typeof b.size === "number" && b.size > 0 && typeof b.slice === "function") {
+              finish(b);
+              picTouch(db, key, gen);
+            } else finish(null);
+          };
+          req.onerror = tx.onerror = tx.onabort = function () { finish(null); };
+        } catch (e) { finish(null); }
+      });
+    });
+  }
+  function picReadInfo(db) {
+    return new Promise(function (resolve) {
+      var items = [];
+      try {
+        var tx = db.transaction(["info"], "readonly"), req = tx.objectStore("info").openCursor();
+        req.onsuccess = function () {
+          var c = req.result;
+          if (!c) { resolve(items); return; }
+          var v = c.value || {};
+          items.push({ key: c.key, n: Number(v.n) || 0, at: Number(v.at) || 0, kind: v.kind || "f", sid: v.sid || "" });
+          c.continue();
+        };
+        req.onerror = tx.onerror = tx.onabort = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function picDropKind(db, kind) {
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction(["pic", "info"], "readwrite");
+        var ps = tx.objectStore("pic"), is = tx.objectStore("info"), req = is.openCursor();
+        req.onsuccess = function () {
+          var c = req.result;
+          if (!c) return;
+          if (c.value && c.value.kind === kind) { ps.delete(c.key); is.delete(c.key); }
+          c.continue();
+        };
+        tx.oncomplete = tx.onerror = tx.onabort = function () { resolve(); };
+      } catch (e) { resolve(); }
+    });
+  }
+  function picWriteOnce(db, key, blob, info, evictKeys) {
+    return new Promise(function (resolve) {
+      var settled = false, lastErr = null;
+      function done(err) { if (!settled) { settled = true; resolve(err || null); } }
+      try {
+        var tx = db.transaction(["pic", "info"], "readwrite");
+        var ps = tx.objectStore("pic"), is = tx.objectStore("info");
+        for (var i = 0; i < evictKeys.length; i++) { ps.delete(evictKeys[i]); is.delete(evictKeys[i]); }
+        var r1 = ps.put(blob, key), r2 = is.put(info, key);
+        r1.onerror = function () { if (!lastErr) lastErr = r1.error; };
+        r2.onerror = function () { if (!lastErr) lastErr = r2.error; };
+        tx.oncomplete = function () { done(null); };
+        tx.onerror = tx.onabort = function () { done(lastErr || tx.error || new Error("abort")); };
+      } catch (e) { done(e); }
+    });
+  }
+  function picEnq(fn) {
+    var p = picWriteQ.then(fn, fn);
+    picWriteQ = p.then(function () {}, function () {});
+    return p;
+  }
+  function picPut(store, id, kind, blob) {
+    if (picNoWrite || !store || !id || !kind || !blob || typeof blob.size !== "number" || blob.size <= 0) return Promise.resolve();
+    var gen = picGen, key = picKey(store, id, kind), need = blob.size;
+    return picEnq(function () {
+      if (picNoWrite || gen !== picGen) return;
+      return Promise.all([picOpen(), picCap()]).then(function (both) {
+        var db = both[0], cap = both[1];
+        if (!db || picNoWrite || gen !== picGen || need > cap) return;
+        function tryWrite(retried) {
+          if (picNoWrite || gen !== picGen) return;
+          return picReadInfo(db).then(function (items) {
+            if (!items || gen !== picGen) return;
+            var total = 0, others = [];
+            for (var i = 0; i < items.length; i++) {
+              if (items[i].key === key) continue;
+              total += items[i].n;
+              others.push(items[i]);
+            }
+            var evict = [];
+            if (total + need > cap) {
+              others.sort(function (a, b) {
+                var ra = PIC_RANK[a.kind], rb = PIC_RANK[b.kind];
+                if (ra === undefined) ra = 0;
+                if (rb === undefined) rb = 0;
+                return (ra - rb) || (a.at - b.at);
+              });
+              for (var j = 0; j < others.length && total + need > cap; j++) {
+                evict.push(others[j].key);
+                total -= others[j].n;
+              }
+            }
+            var info = { n: need, at: Date.now(), kind: kind, sid: store };
+            return picWriteOnce(db, key, blob, info, evict).then(function (err) {
+              if (!err) return;
+              if (isQuotaErr(err)) {
+                if (!retried) return picDropKind(db, "f").then(function () { return tryWrite(true); });
+                picNoWrite = true;
+              }
+            });
+          });
+        }
+        return tryWrite(false);
+      });
+    }).then(null, function () {});
+  }
+  function picDel(store, id, kind) {
+    if (!store || !id || !kind) return Promise.resolve();
+    var gen = picGen, key = picKey(store, id, kind);
+    return picEnq(function () {
+      if (gen !== picGen) return;
+      return picOpen().then(function (db) {
+        if (!db || gen !== picGen) return;
+        return new Promise(function (resolve) {
+          try {
+            var tx = db.transaction(["pic", "info"], "readwrite");
+            tx.objectStore("pic").delete(key);
+            tx.objectStore("info").delete(key);
+            tx.oncomplete = tx.onerror = tx.onabort = function () { resolve(); };
+          } catch (e) { resolve(); }
+        });
+      });
+    }).then(null, function () {});
+  }
+  function picPrune(store, liveIds) {
+    if (!store) return Promise.resolve();
+    var gen = picGen, live = {};
+    if (Array.isArray(liveIds)) { for (var i = 0; i < liveIds.length; i++) live[liveIds[i]] = true; }
+    else if (liveIds && typeof liveIds === "object") live = liveIds;
+    return picEnq(function () {
+      if (gen !== picGen) return;
+      return picOpen().then(function (db) {
+        if (!db || gen !== picGen) return;
+        return new Promise(function (resolve) {
+          try {
+            var tx = db.transaction(["pic", "info"], "readwrite");
+            var ps = tx.objectStore("pic"), is = tx.objectStore("info"), prefix = store + "/";
+            var req = is.openCursor();
+            req.onsuccess = function () {
+              var c = req.result;
+              if (!c) return;
+              var k = String(c.key || ""), v = c.value;
+              if ((v && v.sid === store) || k.indexOf(prefix) === 0) {
+                var id = k.split("/")[1];
+                if (!live[id]) { ps.delete(c.key); is.delete(c.key); }
+              }
+              c.continue();
+            };
+            tx.oncomplete = tx.onerror = tx.onabort = function () { resolve(); };
+          } catch (e) { resolve(); }
+        });
+      });
+    }).then(null, function () {});
+  }
+  function picForget() {
+    picGen++;
+    picNoWrite = false;
+    if (GAL) { closeGal(); galReset(true); }
+    return new Promise(function (resolve) {
+      try {
+        if (typeof indexedDB === "undefined" || !indexedDB) { resolve(); return; }
+        var cur = picDbP, done = false;
+        picDbP = null;
+        function finish() { if (!done) { done = true; resolve(); } }
+        function del() {
+          try {
+            var req = indexedDB.deleteDatabase(PIC_DB || "chwisik-pic");
+            req.onsuccess = req.onerror = req.onblocked = finish;
+          } catch (e) { finish(); }
+        }
+        if (!cur) { del(); return; }
+        var timer = setTimeout(function () { del(); }, PIC_WAIT);
+        cur.then(function (db) {
+          clearTimeout(timer);
+          if (done) return;
+          if (!db) { del(); return; }
+          try {
+            var tx = db.transaction(["pic", "info"], "readwrite");
+            tx.objectStore("pic").clear();
+            tx.objectStore("info").clear();
+            tx.oncomplete = tx.onerror = tx.onabort = function () {
+              try { db.close(); } catch (e) {}
+              del();
+            };
+          } catch (e) {
+            try { db.close(); } catch (e2) {}
+            del();
+          }
+        });
+      } catch (e) { resolve(); }
+    }).then(null, function () {});
+  }
+
+  /* ----- photo list cache (localStorage chwisik.cache.gal.<sid>) ----- */
+  function galCacheKey(store) { return "chwisik.cache.gal." + store; }
+  function loadGalCache(store) {
+    if (!store) return null;
+    var raw = lsGet(galCacheKey(store));
+    if (!raw) return null;
+    try {
+      var d = JSON.parse(raw);
+      if (!d || typeof d !== "object" || typeof d.at !== "number" || Date.now() - d.at >= GAL_TTL ||
+          !d.r || !Array.isArray(d.r.list)) {
+        lsDel(galCacheKey(store));
+        return null;
+      }
+      if (d.me !== (S.me || "")) return null;
+      return d.r;
+    } catch (e) { lsDel(galCacheKey(store)); return null; }
+  }
+  function saveGalCache(store, me, r) {
+    if (!store || !r || !Array.isArray(r.list)) return;
+    var clean = { base: r.base || GAL.base, mv: !!r.mv, mid: !!r.mid, list: r.list, max: r.max || 300 };
+    lsSet(galCacheKey(store), JSON.stringify({ me: me || "", at: Date.now(), r: clean }));
+  }
+  function saveGalState(store, me) {
+    if (!store || !GAL.list) return;
+    saveGalCache(store, me, { base: GAL.base, mv: GAL.mv, mid: !!GAL.mid, list: GAL.list, max: GAL.max });
+  }
+
   function photoUrl(p, kind) { return GAL.base + "/photo/" + GAL.store + "/" + p.id + "/" + kind + "?" + p.q; }
+  function photoExpired(p) {
+    var m = p && p.q ? /(?:^|&)e=(\d+)/.exec(p.q) : null;
+    if (!m) return false;
+    var e = Number(m[1]);
+    return (e < 1e11 ? e * 1000 : e) <= Date.now();
+  }
   function photoIndex(id) { var l = GAL.list || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return i; return -1; }
   function curPhoto() { return GV ? (GAL.list || [])[photoIndex(GV.id)] : null; }
   function topFirst(list) {
@@ -3946,39 +4259,218 @@ body.gated { overflow: hidden; }
   }
   function galFail(e, dflt) { if (isAuthErr(e) && memberOf(S.me)) openPw("login", S.me); snack(errMsg(e, dflt)); }
 
+  function revokeThumb(id, store) {
+    if (THUMB[id]) { URL.revokeObjectURL(THUMB[id]); delete THUMB[id]; }
+    delete THUMB_BUSY[id]; delete THUMB_WAIT[id];
+    if (TILE[id]) { if (GAL_IO) try { GAL_IO.unobserve(TILE[id]); } catch (e) {} delete TILE[id]; }
+    if (store && LOCAL[id] && LOCAL_STORE[id] === store && !UP.some(function (u) { return u.id === id; })) {
+      URL.revokeObjectURL(LOCAL[id]); delete LOCAL[id]; delete LOCAL_STORE[id];
+    }
+  }
+  function revokeThumbsExcept(keep, store) {
+    Object.keys(THUMB).forEach(function (id) { if (!keep[id]) { URL.revokeObjectURL(THUMB[id]); delete THUMB[id]; } });
+    Object.keys(TILE).forEach(function (id) {
+      if (!keep[id]) {
+        if (GAL_IO) try { GAL_IO.unobserve(TILE[id]); } catch (e) {}
+        delete TILE[id]; delete THUMB_BUSY[id]; delete THUMB_WAIT[id];
+      }
+    });
+    if (store) {
+      Object.keys(LOCAL).forEach(function (id) {
+        if (LOCAL_STORE[id] === store && !keep[id] && !UP.some(function (u) { return u.id === id; })) {
+          URL.revokeObjectURL(LOCAL[id]); delete LOCAL[id]; delete LOCAL_STORE[id];
+        }
+      });
+    }
+  }
+  function galReset(wipeLocal) {
+    GAL_GEN++;
+    GAL.seq++;
+    if (GAL_IO) { try { GAL_IO.disconnect(); } catch (e) {} GAL_IO = null; }
+    Object.keys(THUMB).forEach(function (id) { URL.revokeObjectURL(THUMB[id]); });
+    THUMB = {}; THUMB_BUSY = {}; THUMB_WAIT = {}; TILE = {};
+    if (wipeLocal) {
+      Object.keys(LOCAL).forEach(function (id) { URL.revokeObjectURL(LOCAL[id]); });
+      LOCAL = {}; LOCAL_STORE = {};
+    }
+    GAL.store = ""; GAL.me = ""; GAL.list = null; GAL.mv = false; GAL.mid = false;
+    GAL.err = ""; GAL.moves = 0; GAL.chain = null; GAL.max = 300; GAL.listBusy = false;
+  }
+  function ensureGalIO() {
+    if (GAL_IO || typeof IntersectionObserver === "undefined") return GAL_IO;
+    var root = $("gal").firstElementChild;
+    GAL_IO = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (!entries[i].isIntersecting) continue;
+        var el = entries[i].target, id = el.getAttribute("data-id");
+        GAL_IO.unobserve(el);
+        if (id) loadThumb(id);
+      }
+    }, { root: root, rootMargin: "300px" });
+    return GAL_IO;
+  }
+  function observeThumb(el) {
+    var id = el.getAttribute("data-id");
+    if (!id || LOCAL[id] || THUMB[id] || THUMB_BUSY[id] || THUMB_WAIT[id] || el.classList.contains("gerr")) return;
+    var io = ensureGalIO();
+    if (io) io.observe(el);
+    else loadThumb(id);
+  }
+  function setThumbImg(tile, url) {
+    if (!tile) return;
+    var img = tile.querySelector("img");
+    tile.classList.remove("gerr");
+    if (img && img.getAttribute("src") !== url) img.src = url;
+  }
+  function useThumbBlob(id, blob) {
+    var tile = TILE[id];
+    if (LOCAL[id]) { setThumbImg(tile, LOCAL[id]); return; }
+    if (THUMB[id]) URL.revokeObjectURL(THUMB[id]);
+    var url = URL.createObjectURL(blob);
+    THUMB[id] = url;
+    setThumbImg(tile, url);
+    if (GV && GV.id === id && GV.painted !== id && !GV.blobs[id] && !GV.mids[id]) {
+      var gimg = $("gvImg");
+      if (gimg.getAttribute("src") !== url) gimg.src = url;
+    }
+  }
+  function loadThumb(id) {
+    var p = (GAL.list || [])[photoIndex(id)], tile = TILE[id];
+    if (!p) return;
+    if (LOCAL[id]) { setThumbImg(tile, LOCAL[id]); return; }
+    if (THUMB[id]) { setThumbImg(tile, THUMB[id]); return; }
+    if (THUMB_BUSY[id]) return;
+    var store = GAL.store, gen = GAL_GEN;
+    THUMB_BUSY[id] = true;
+    delete THUMB_WAIT[id];
+    picGet(store, id, "t").then(function (blob) {
+      if (gen !== GAL_GEN || GAL.store !== store) return;
+      var curP = (GAL.list || [])[photoIndex(id)], curTile = TILE[id];
+      if (!curP) { delete THUMB_BUSY[id]; return; }
+      if (blob) {
+        delete THUMB_BUSY[id];
+        useThumbBlob(id, blob);
+        return;
+      }
+      if (photoExpired(curP)) {
+        delete THUMB_BUSY[id];
+        if (GAL.listBusy) { THUMB_WAIT[id] = true; return; }
+        if (curTile) curTile.classList.add("gerr");
+        return;
+      }
+      fetch(photoUrl(curP, "t")).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.blob();
+      }).then(function (netBlob) {
+        if (gen !== GAL_GEN || GAL.store !== store) return;
+        if (!netBlob || !netBlob.size) throw new Error("empty");
+        delete THUMB_BUSY[id];
+        if (photoIndex(id) < 0) return;   // left the list while fetching: never leak an object URL
+        picPut(store, id, "t", netBlob);
+        useThumbBlob(id, netBlob);
+      }, function () {
+        if (gen !== GAL_GEN || GAL.store !== store) return;
+        delete THUMB_BUSY[id];
+        if (TILE[id]) TILE[id].classList.add("gerr");
+      });
+    });
+  }
+  function clearWaitingLoads(gv, failed) {
+    if (!gv) return;
+    var changed = false;
+    Object.keys(gv.loading).forEach(function (k) {
+      var l = gv.loading[k];
+      if (!l || !l.wait) return;
+      delete gv.loading[k]; clearTimeout(l.timer);
+      if (failed) {
+        var parts = k.split("/"), id = parts[0], kind = parts[1];
+        var have = kind === "m" ? gv.mids : gv.blobs;
+        have[id] = null;
+        if (kind === "f") gv.failed[id] = 403;
+        changed = true;
+      }
+    });
+    if (changed && GV === gv && curPhoto()) showPhoto(curPhoto());
+  }
+
   function openGal() {
-    if (GAL.store !== sid()) { GAL.store = sid(); GAL.list = null; TILE = {}; GAL.moves = 0; GAL.chain = null; GAL.max = 300; $("galQ").value = ""; }
+    var st = sid(), me = S.me || "";
+    if (GAL.store !== st) { galReset(false); GAL.store = st; $("galQ").value = ""; }
+    if (GAL.me !== me) { GAL.seq++; GAL.list = null; GAL.mv = false; GAL.me = me; }
+    if (!GAL.list) {
+      var cached = loadGalCache(st);
+      if (cached) takeGal(cached, false);
+    }
     GAL.err = "";
+    GAL.listBusy = true;
     $("gal").hidden = false;
     drawGal(); loadGal();
   }
   function closeGal() {
     endDrag(); closeView(); $("gal").hidden = true; $("galQ").value = "";
     pruneTop();
+    if (GAL.store && GAL.store !== sid()) galReset(false);
   }
   /** Finished uploads leave TOP: they sit where GAL.list has them. */
   function pruneTop() { TOP = TOP.filter(function (id) { return UP.some(function (u) { return u.id === id; }); }); }
-  function takeGal(r) {
-    GAL.base = r.base || GAL.base; GAL.list = topFirst(r.list || []); GAL.mv = !!r.mv; GAL.mid = !!r.mid; GAL.err = ""; GAL.max = r.max || 300;
+  function takeGal(r, fromServer) {
+    var list = r.list || [];
+    GAL.base = r.base || GAL.base; GAL.list = topFirst(list); GAL.mv = !!r.mv; GAL.mid = !!r.mid; GAL.err = ""; GAL.max = r.max || 300;
+    if (fromServer) {
+      GAL.listBusy = false;
+      saveGalCache(GAL.store, S.me, { base: GAL.base, mv: GAL.mv, mid: GAL.mid, list: list, max: GAL.max });
+      var keep = {}, liveIds = [];
+      for (var i = 0; i < list.length; i++) { keep[list[i].id] = true; liveIds.push(list[i].id); }
+      revokeThumbsExcept(keep, GAL.store);
+      picPrune(GAL.store, liveIds);
+    }
     Object.keys(TILE).forEach(function (id) { if (TILE[id].classList.contains("gerr")) delete TILE[id]; });   // try those pictures again
-    drawGal();
-    if (GV) drawView();
+    if (fromServer) {
+      var waiting = Object.keys(THUMB_WAIT);
+      THUMB_WAIT = {};
+      if (GV) clearWaitingLoads(GV, false);
+      drawGal();
+      waiting.forEach(function (id) { if (TILE[id]) loadThumb(id); });
+      if (GV) drawView();
+    } else {
+      drawGal();
+      if (GV) drawView();
+    }
   }
   function loadGal() {
-    var seq = ++GAL.seq;
-    run("getPhotos", S.me, tok(S.me)).then(function (r) { if (seq === GAL.seq) takeGal(r); },
-      function (e) { if (seq === GAL.seq) { GAL.err = errMsg(e, "사진을 불러오지 못했어요."); drawGal(); } });
+    var seq = ++GAL.seq, st = GAL.store, me = S.me || "";
+    GAL.listBusy = true;
+    run("getPhotos", S.me, tok(S.me)).then(function (r) {
+      if (seq === GAL.seq && GAL.store === st && (S.me || "") === me) takeGal(r, true);
+    }, function (e) {
+      if (seq !== GAL.seq || GAL.store !== st || (S.me || "") !== me) return;
+      GAL.listBusy = false;
+      GAL.err = errMsg(e, "사진을 불러오지 못했어요.");
+      var waiting = Object.keys(THUMB_WAIT);
+      THUMB_WAIT = {};
+      waiting.forEach(function (id) { if (TILE[id]) TILE[id].classList.add("gerr"); });
+      if (GV) clearWaitingLoads(GV, true);
+      drawGal();
+    });
   }
   function photoTile(p) {
-    var src = LOCAL[p.id] || photoUrl(p, "t"), b = TILE[p.id];
-    if (!b || b.getAttribute("data-src") !== src) {
-      b = TILE[p.id] = mk("button", "gtile"); b.type = "button"; b.setAttribute("data-src", src);
-      var img = mk("img"), tile = b; img.loading = "lazy"; img.decoding = "async"; img.alt = "";
-      img.draggable = false; b.setAttribute("data-id", p.id);
-      img.onerror = function () { tile.classList.add("gerr"); }; img.src = src;
+    var b = TILE[p.id];
+    if (!b) {
+      b = TILE[p.id] = mk("button", "gtile"); b.type = "button";
+      var img = mk("img"), tile = b, pid = p.id, st = GAL.store; img.decoding = "async"; img.alt = "";
+      img.draggable = false; b.setAttribute("data-id", pid);
+      img.onerror = function () {
+        tile.classList.add("gerr");
+        if (THUMB[pid] && img.getAttribute("src") === THUMB[pid]) {
+          URL.revokeObjectURL(THUMB[pid]); delete THUMB[pid];
+          picDel(st, pid, "t");
+        }
+      };
       b.appendChild(mk("span", "gpic")).appendChild(img); b.appendChild(mk("span", "gcap"));
-      b.addEventListener("click", function () { openView(p.id); });
+      b.addEventListener("click", function () { openView(pid); });
     }
+    var src = LOCAL[p.id] || THUMB[p.id];
+    if (src) setThumbImg(b, src);
     b.lastChild.textContent = p.t; b.setAttribute("aria-label", p.t || "이름 없는 사진");
     return b;
   }
@@ -4051,7 +4543,7 @@ body.gated { overflow: hidden; }
     });
     (GAL.list || []).forEach(function (p) { if (TOP.indexOf(p.id) < 0 && galMatch(p, words)) nodes.push(photoTile(p)); });
     var grid = $("galGrid"); grid.textContent = "";
-    nodes.forEach(function (n) { grid.appendChild(n); });
+    nodes.forEach(function (n) { grid.appendChild(n); if (n.getAttribute("data-id")) observeThumb(n); });
     msg.textContent = "";
     if (GAL.err) {
       msg.appendChild(document.createTextNode(GAL.err + " "));
@@ -4136,7 +4628,13 @@ body.gated { overflow: hidden; }
       if (!mid) return;
       var head = JSON.stringify({ store: store, dev: lsGet(K_DEV) || "", member: member, token: tok(member), id: p.id, midOnly: true, mid: mid.size }) + "\n";
       return fetch(GAL.base + "/api/photo", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: new Blob([head, mid]) })
-        .then(function (r) { return r.json(); }).then(function (j) { if (j && j.ok) p.m = true; });
+        .then(function (r) { return r.json(); }).then(function (j) {
+          if (j && j.ok) {
+            p.m = true;
+            picPut(store, p.id, "m", mid);
+            if (GAL.store === store && (S.me || "") === (member || "") && GAL.list) saveGalState(store, member);
+          }
+        });
     }).then(null, function () {});
   }
   /** The thumbnail and the picture to send: the file as it is when small enough (text stays sharp), else made smaller. */
@@ -4184,8 +4682,17 @@ body.gated { overflow: hidden; }
     upBusy = true; u.since = Date.now(); setUp(u, "send");
     var tick = setInterval(function () { paintUp(u); }, 1000);
     prepare(u).then(function () { return sendPhoto(u); }).then(function (photo) {
-      upOk++; LOCAL[photo.id] = u.url; dropUp(u);
-      if (GAL.store === u.store && GAL.list && photoIndex(photo.id) < 0) GAL.list = topFirst([photo].concat(GAL.list));
+      upOk++; LOCAL[photo.id] = u.url; LOCAL_STORE[photo.id] = u.store;
+      if (u.ready) {
+        if (u.ready.thumb) picPut(u.store, photo.id, "t", u.ready.thumb);
+        if (u.ready.blob) picPut(u.store, photo.id, "f", u.ready.blob);
+        if (photo.m && u.ready.mid) picPut(u.store, photo.id, "m", u.ready.mid);
+      }
+      dropUp(u);
+      if (GAL.store === u.store && GAL.list && photoIndex(photo.id) < 0) {
+        GAL.list = topFirst([photo].concat(GAL.list));
+        if ((S.me || "") === (u.member || "")) saveGalState(u.store, u.member);
+      }
     }).then(null, function (e) {
       var access = isAccessErr(e), auth = !access && isAuthErr(e), why = errMsg(e, "올리지 못했어요.");
       UP.filter(function (x) { return x === u || (x.state === "wait" && (access || (auth && x.store === u.store && x.member === u.member))); })
@@ -4208,14 +4715,22 @@ body.gated { overflow: hidden; }
    *  uploads its missing password stopped go again. */
   function galSignedIn(name) {
     UP.forEach(function (u) { if (u.state === "fail" && u.stop === "auth" && u.store === sid() && u.member === name) { u.pct = 0; setUp(u, "wait"); } });
-    if (!$("gal").hidden) { drawGal(); loadGal(); }
+    var me = name || "";
+    if (GAL.me !== me) {
+      GAL.seq++; GAL.list = null; GAL.mv = false; GAL.me = me; GAL.listBusy = false;
+      closeView();
+    }
+    if (!$("gal").hidden) {
+      if (!GAL.list) { var cached = loadGalCache(GAL.store); if (cached) takeGal(cached, false); }
+      drawGal(); loadGal();
+    }
     pump();
   }
 
   /* ----- viewer ----- */
   function openView(id) {
     // painted: the id whose mid or original is on screen; mids / blobs: id -> { blob, url }, null = failed; failed: id -> the original's HTTP status; loading: "id/m|f" -> the download
-    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "", sent: {}, painted: "" };
+    GV = { id: id, mids: {}, blobs: {}, failed: {}, loading: {}, slow: false, slowId: "", slowT: 0, renew: "", renewTried: {}, skipCache: {}, sent: {}, painted: "" };
     $("galView").hidden = false;
     pageZoomed();
     endRename(); drawView();
@@ -4280,37 +4795,61 @@ body.gated { overflow: hidden; }
     delete gv.loading[key]; clearTimeout(l.timer);
     if (l.ctl) l.ctl.abort();
   }
-  /** Download one size of a picture ("m" = mid, "f" = original), counting the bytes. 20 s without one = failed. */
+  /** Download one size of a picture ("m" = mid, "f" = original), checking IndexedDB first, then counting the bytes. 20 s without one = failed. */
   function fetchPhoto(gv, p, kind) {
     var key = p.id + "/" + kind, have = kind === "m" ? gv.mids : gv.blobs;
     if (have[p.id] !== undefined || gv.loading[key]) return;
-    var l = gv.loading[key] = { id: p.id, ctl: window.AbortController ? new AbortController() : null, got: 0, len: 0, timer: 0 };
-    function over(blob, status) {
+    var store = GAL.store;
+    var l = gv.loading[key] = { id: p.id, ctl: window.AbortController ? new AbortController() : null, got: 0, len: 0, timer: 0, wait: false };
+    function over(blob, status, fromCache) {
       if (GV !== gv || gv.loading[key] !== l) return;   // closed or given up: never drawn
       delete gv.loading[key]; clearTimeout(l.timer);
-      have[p.id] = blob ? { blob: blob, url: URL.createObjectURL(blob) } : null;
-      if (kind === "f" && !blob) gv.failed[p.id] = status;
+      if (blob) {
+        var entry = { blob: blob, url: URL.createObjectURL(blob), save: null };
+        if (!fromCache) {
+          if (gv.id === p.id) entry.save = { store: store, id: p.id, kind: kind };
+          else picPut(store, p.id, kind, blob);
+        }
+        have[p.id] = entry;
+      } else {
+        have[p.id] = null;
+        if (kind === "f") gv.failed[p.id] = status;
+      }
       if (curPhoto()) showPhoto(curPhoto());
     }
     function alive() {
       clearTimeout(l.timer);
-      l.timer = setTimeout(function () { var ctl = l.ctl; over(null, 0); if (ctl) ctl.abort(); }, 20000);
+      l.timer = setTimeout(function () { var ctl = l.ctl; over(null, 0, false); if (ctl) ctl.abort(); }, 20000);
     }
-    alive();
-    fetch(photoUrl(p, kind), l.ctl ? { signal: l.ctl.signal } : {}).then(function (r) {
-      if (!r.ok) { var e = new Error(); e.status = r.status; throw e; }
-      l.len = Number(r.headers.get("Content-Length")) || 0;
-      if (!r.body || !r.body.getReader) { clearTimeout(l.timer); return r.blob(); }   // an old browser: no count, no time limit
-      var reader = r.body.getReader(), parts = [];
-      return (function next() {
-        return reader.read().then(function (x) {
-          if (x.done) return new Blob(parts, { type: r.headers.get("Content-Type") || "" });
-          parts.push(x.value); l.got += x.value.length; alive();
-          if (GV === gv && gv.id === p.id) paintLoad();
-          return next();
-        });
-      })();
-    }).then(function (b) { over(b, 0); }, function (e) { over(null, e && e.status || 0); });
+    function fromNet(cur) {
+      if (photoExpired(cur)) {
+        if (GAL.listBusy) { l.wait = true; return; }
+        if (!GAL.err && !gv.renewTried[p.id]) { gv.renewTried[p.id] = true; l.wait = true; loadGal(); return; }
+        over(null, 403, false);
+        return;
+      }
+      alive();
+      fetch(photoUrl(cur, kind), l.ctl ? { signal: l.ctl.signal } : {}).then(function (r) {
+        if (!r.ok) { var e = new Error(); e.status = r.status; throw e; }
+        l.len = Number(r.headers.get("Content-Length")) || 0;
+        if (!r.body || !r.body.getReader) { clearTimeout(l.timer); return r.blob(); }   // an old browser: no count, no time limit
+        var reader = r.body.getReader(), parts = [];
+        return (function next() {
+          return reader.read().then(function (x) {
+            if (x.done) return new Blob(parts, { type: r.headers.get("Content-Type") || "" });
+            parts.push(x.value); l.got += x.value.length; alive();
+            if (GV === gv && gv.id === p.id) paintLoad();
+            return next();
+          });
+        })();
+      }).then(function (b) { over(b, 0, false); }, function (e) { over(null, e && e.status || 0, false); });
+    }
+    if (gv.skipCache[key]) { delete gv.skipCache[key]; fromNet(p); return; }
+    picGet(store, p.id, kind).then(function (cached) {
+      if (GV !== gv || gv.loading[key] !== l || GAL.store !== store) return;
+      if (cached) { over(cached, 0, true); return; }
+      fromNet((GAL.list || [])[photoIndex(p.id)] || p);
+    });
   }
   /** The blur and the pill over the open picture: while only the small one is on screen (the pill after 150 ms, so a kept
    *  picture doesn't flash it), and when the original failed and there is no mid one to read. */
@@ -4335,8 +4874,12 @@ body.gated { overflow: hidden; }
    *  once: the same bytes are shown and saved. The pictures next to it come after the open one can be read. */
   function showPhoto(p) {
     var gv = GV, img = $("gvImg"), full = gv.blobs[p.id], sharp = full || gv.mids[p.id];
-    var src = sharp ? sharp.url : LOCAL[p.id] || photoUrl(p, "t");
-    if (img.getAttribute("src") !== src) img.src = src;   // downloaded is not yet on screen: pictureDone unblurs it
+    var src = sharp ? sharp.url : LOCAL[p.id] || THUMB[p.id] || "";
+    if (src) {
+      if (img.getAttribute("src") !== src) img.src = src;   // downloaded is not yet on screen: pictureDone unblurs it
+    } else {
+      loadThumb(p.id);
+    }
     img.alt = p.t || "사진";
     $("gvSave").disabled = full === undefined;   // failed: 저장 goes by the address
     prunePhotos();
@@ -4358,25 +4901,42 @@ body.gated { overflow: hidden; }
     var p = curPhoto();
     if (!p) return;
     var src = $("gvImg").getAttribute("src"), m = GV.mids[p.id], f = GV.blobs[p.id];
-    var had = f && f.url === src ? GV.blobs : m && m.url === src ? GV.mids : null;
+    var isFull = !!(f && f.url === src), isMid = !isFull && !!(m && m.url === src);
+    var had = isFull ? GV.blobs : isMid ? GV.mids : null;
     if (!had) return;   // the small one
-    if (drawn) { GV.painted = p.id; paintLoad(); return; }
+    var entry = had[p.id];
+    if (drawn) {
+      if (entry && entry.save) { var s = entry.save; entry.save = null; picPut(s.store, s.id, s.kind, entry.blob); }
+      GV.painted = p.id; paintLoad(); return;
+    }
+    var kind = isFull ? "f" : "m";
+    picDel(GAL.store, p.id, kind);
+    GV.skipCache[p.id + "/" + kind] = true;
     URL.revokeObjectURL(src); had[p.id] = null; GV.painted = ""; showPhoto(p);
   }
-  /** 다시 시도. A 403 means the signed link is past its time: the list is read again for a new one first. */
+  /** 다시 시도. A 403 or expired link: the list is read again for a new one first. */
   function retryPhoto() {
     var gv = GV, p = curPhoto();
     if (!p) return;
-    var expired = gv.failed[p.id] === 403;
+    var expired = gv.failed[p.id] === 403 || photoExpired(p);
     delete gv.blobs[p.id]; delete gv.mids[p.id]; delete gv.failed[p.id];
+    delete gv.renewTried[p.id];
     if (!expired) { showPhoto(p); return; }
-    var seq = ++GAL.seq;
+    var seq = ++GAL.seq, st = GAL.store, me = S.me || "";
+    GAL.listBusy = true;
     function go(r) {
       gv.renew = "";
-      if (r && seq === GAL.seq) takeGal(r); else if (GV === gv && curPhoto()) showPhoto(curPhoto());
+      if (r && seq === GAL.seq && GAL.store === st && (S.me || "") === me) takeGal(r, true);
+      else {
+        if (seq === GAL.seq && GAL.store === st) GAL.listBusy = false;
+        if (GV === gv && curPhoto()) showPhoto(curPhoto());
+      }
     }
     gv.renew = p.id; showPhoto(p);
-    run("getPhotos", S.me, tok(S.me)).then(go, function (e) { go(null); galFail(e, "사진을 불러오지 못했어요."); });
+    run("getPhotos", S.me, tok(S.me)).then(go, function (e) {
+      if (seq === GAL.seq && GAL.store === st) { GAL.listBusy = false; GAL.err = errMsg(e, "사진을 불러오지 못했어요."); }
+      go(null); galFail(e, "사진을 불러오지 못했어요.");
+    });
   }
   function stepView(d) {
     if (!GV) return;
@@ -4450,10 +5010,12 @@ body.gated { overflow: hidden; }
     var p = curPhoto(), t = $("gvInput").value.trim().slice(0, 40);
     endRename();
     if (!p || t === p.t) return;
-    var was = p.t, id = p.id;
+    var was = p.t, id = p.id, st = GAL.store, me = S.me || "";
     function put(value) { var q = (GAL.list || [])[photoIndex(id)]; if (q) q.t = value; drawGal(); if (GV) drawView(); }
     GAL.seq++; put(t);
-    run("setPhotoTitle", id, t, S.me, tok(S.me)).then(function (r) { put(r.t); }, function (e) { put(was); galFail(e, "이름을 저장하지 못했어요."); });
+    run("setPhotoTitle", id, t, S.me, tok(S.me)).then(function (r) {
+      if (GAL.store === st && (S.me || "") === me) { put(r.t); saveGalState(st, me); }
+    }, function (e) { if (GAL.store === st) put(was); galFail(e, "이름을 저장하지 못했어요."); });
   }
   /** 지우기 asks first; it is soft on the server, so the snack's 되돌리기 brings it back. */
   function deletePhoto() {
@@ -4464,18 +5026,25 @@ body.gated { overflow: hidden; }
     });
   }
   function removePhoto(p, st) {
-    var seq = ++GAL.seq;
+    var seq = ++GAL.seq, me = S.me || "";
     GAL.list.splice(photoIndex(p.id), 1);
+    revokeThumb(p.id, st);
     closeView(); drawGal();
     run("deletePhoto", p.id, true, S.me, tok(S.me)).then(function (r) {
-      if (seq === GAL.seq) takeGal(r);
+      if (seq === GAL.seq && GAL.store === st && (S.me || "") === me) takeGal(r, true);
+      else {
+        saveGalCache(st, me, r);
+        picPrune(st, (r.list || []).map(function (x) { return x.id; }));
+      }
       snack("사진을 지웠어요.", function () {
         if (sid() !== st) return;
-        var back = ++GAL.seq;
-        run("deletePhoto", p.id, false, S.me, tok(S.me)).then(function (r2) { if (back === GAL.seq) takeGal(r2); },
-          function (e) { galFail(e, "되돌리지 못했어요."); });
+        var back = ++GAL.seq, backMe = S.me || "";
+        run("deletePhoto", p.id, false, S.me, tok(S.me)).then(function (r2) {
+          if (back === GAL.seq && GAL.store === st && (S.me || "") === backMe) takeGal(r2, true);
+          else saveGalCache(st, backMe, r2);
+        }, function (e) { galFail(e, "되돌리지 못했어요."); });
       });
-    }, function (e) { loadGal(); galFail(e, "지우지 못했어요."); });
+    }, function (e) { if (GAL.store === st) loadGal(); galFail(e, "지우지 못했어요."); });
   }
 
   /* ----- order: drag a photo (mouse: press and move; finger or pen: hold, then drag) ----- */
@@ -4580,16 +5149,20 @@ body.gated { overflow: hidden; }
       GAL.list.splice(j < 0 ? GAL.list.length : j, 0, p);
       pruneTop(); drawGal();
     }
-    var seq = ++GAL.seq, member = S.me;
+    var seq = ++GAL.seq, member = S.me || "";
     function send() {
       if (sid() !== st) return null;
       return run("movePhoto", id, next, member, tok(member)).then(function (r) {
         GAL.moves--;
-        if (seq === GAL.seq) takeGal(r); else if (!GAL.moves) loadGal();   // something else asked meanwhile: read once more
+        if (seq === GAL.seq && GAL.store === st && (S.me || "") === member) takeGal(r, true);
+        else {
+          saveGalCache(st, member, r);
+          if (!GAL.moves && GAL.store === st) loadGal();   // something else asked meanwhile: read once more
+        }
         if (undo) snack("순서를 바꿨어요.", undo);
       }, function (e) {
         GAL.moves--;
-        if (seq === GAL.seq) loadGal();
+        if (seq === GAL.seq && GAL.store === st) loadGal();
         galFail(e, "순서를 바꾸지 못했어요.");
       });
     }
