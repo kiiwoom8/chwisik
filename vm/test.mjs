@@ -721,13 +721,51 @@ if (bad) console.log(srv.log().slice(-3000));
     r = await up({ id: pid('e') });
     ok('H ...and works once they are gone', r.ok, r);
 
+    // PDF: the file itself as the original, page 1 as the jpg thumbnail and mid-size copy
+    const pdf = len => { const b = Buffer.alloc(len, 0x20); b.write('%PDF-1.7\n', 0); b.write('%%EOF', len - 5); return b; };
+    const doc = pdf(4000), dThumb = jpg(500, 41), dMid = jpg(1200, 42);
+    r = await up({ id: pid('4'), t: '위생 교육', pg: 3 }, doc, dThumb, dMid);
+    const dp = (r.r || {}).photo || {};
+    ok('H pdf upload: answered with x pdf, three files', r.ok && dp.x === 'pdf' && dp.pg === 3 && dp.m === true && dp.n === 4000 && [pid('4') + '.pdf', pid('4') + '.t.jpg', pid('4') + '.m.jpg'].every(f => files(A).includes(f)), [r, files(A)]);
+    g = await get(A, pid('4'), 'f', dp.q);
+    ok('H pdf comes back byte for byte as application/pdf, private and nosniff', g.status === 200 && (await bytes(g)).equals(doc) && g.headers.get('content-type') === 'application/pdf' && /private/.test(g.headers.get('cache-control')) && g.headers.get('x-content-type-options') === 'nosniff', [g.status, [...g.headers]]);
+    ok('H ...only with a good link', (await get(A, pid('4'), 'f', '')).status === 403);
+    for (const [kind, want] of [['t', dThumb], ['m', dMid]]) {
+      g = await get(A, pid('4'), kind, dp.q);
+      ok('H pdf preview ' + kind + ' is the jpg', g.status === 200 && g.headers.get('content-type') === 'image/jpeg' && (await bytes(g)).equals(want), g.status);
+    }
+    g = await get(A, pid('4'), 'f', dp.q, '&dl=1&n=' + encodeURIComponent('위생 교육'));
+    ok('H pdf 저장 is named .pdf', g.status === 200 && decodeURIComponent((g.headers.get('content-disposition') || '').split("filename*=UTF-8''")[1] || '').split(';')[0].endsWith('.pdf'), g.headers.get('content-disposition'));
+    const pdfWas = [files(A).join(), (await list()).list.length];
+    for (const [why, o, t, m] of [['pdf as the thumbnail', jpg(2000), pdf(500)], ['pdf as the mid-size copy', jpg(2000), jpg(500), pdf(900)], ['pdf mark not at the start', Buffer.concat([Buffer.from('<html>'), pdf(900)])], ['pdf too big', pdf(5 * 1024 * 1024 + 1)]]) {
+      r = await up({ id: pid('5') }, o, t, m).catch(e => ({ ok: false, err: String(e) }));
+      ok('H refused: ' + why, r.ok === false, r);
+    }
+    for (const [why, h, o] of [['a page count on a photo', { pg: 2 }, jpg(2000)], ['page count 1001', { pg: 1001 }, pdf(900)], ['page count not a whole number', { pg: 1.5 }, pdf(900)]]) {
+      r = await up(Object.assign({ id: pid('5') }, h), o);
+      ok('H refused: ' + why, r.ok === false, r);
+    }
+    r = await up({ id: pid('5'), pg: 2 }, pdf(5 * 1024 * 1024 + 1));
+    ok('H a too big pdf says so', r.ok === false && /PDF가 너무 커요/.test(r.err), r);
+    ok('H ... none of them left a file or a row', files(A).join() === pdfWas[0] && (await list()).list.length === pdfWas[1], files(A));
+
+    r = await up({ id: pid('6'), pg: 1 }, Buffer.from('%PDF-1.4\n%%EOF'), jpg(500), jpg(900));
+    await call('deletePhoto', [pid('6'), true, '사진하나', tU]);
+    ok('H a deleted pdf keeps its file for 되돌리기', r.ok && files(A).includes(pid('6') + '.pdf'), [r, files(A)]);
+
     const dump2 = await (await fetch(s.base + '/api/backup')).json();
     ok('H the backup export has the list and not the key', dump2.ok && dump2.r.sheets.some(x => x.name === '갤러리') && !JSON.stringify(dump2).includes(key), dump2.ok ? dump2.r.sheets.map(x => x.name) : dump2);
     ok('H getPhotos never carries the key', !JSON.stringify(await list()).includes(key));
     await s.stop();
     const stray = path.join(PH, A, pid('9') + '.jpg.tmp');   // as a restart in the middle of an upload leaves it
     fs.writeFileSync(stray, 'half');
+    { const e5 = createGasEnv({ dataDir: DATA, appDir: APP, serverFiles: SERVER_FILES });   // that deletion was over 30 days ago
+      e5.run(ctx => { const sh = ctx.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('갤러리');
+        sh.getDataRange().getValues().forEach((row, i) => { if (row[0] === pid('6')) sh.getRange(i + 1, 9).setValue('2020-01-01 00:00'); }); });
+      e5.close(); }
     s = await startServer(DATA, cfg);
+    r = await up({ id: pid('0') });
+    ok('H the next upload purges it, .pdf and previews', r.ok && !files(A).some(f => f.startsWith(pid('6'))), [r, files(A)]);
     ok('H a leftover .tmp is removed at start', !fs.existsSync(stray) && fs.existsSync(path.join(PH, A, pid('a') + '.jpg')));
     g = await get(A, pid('a'), 'f', p.q);
     ok('H after a restart the key is the same and old links still work', fs.readFileSync(keyFile, 'utf8').trim() === key && g.status === 200, g.status);
@@ -745,7 +783,7 @@ if (bad) console.log(srv.log().slice(-3000));
       const run = () => new Promise(res => { let o = ''; const c = spawn(process.execPath, [path.join(HERE, 'backup.mjs')], { env: Object.assign({}, process.env, { CHWISIK_API_DATA: DATA, CHWISIK_BACKUP_DIR: work, CHWISIK_BACKUP_REPO: repo }) }); c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { o += d; }); c.on('exit', code => res([code, o])); });
       const [code, out] = await run();
       const names = (await git(['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'main'])).split('\n').filter(Boolean);
-      ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + A + '/' + pid('1') + '.m.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
+      ok('H backup: the pictures and thumbnails are pushed, no key, no .tmp', code === 0 && names.includes('photos/' + A + '/' + pid('a') + '.jpg') && names.includes('photos/' + A + '/' + pid('a') + '.t.jpg') && names.includes('photos/' + A + '/' + pid('1') + '.m.jpg') && names.includes('photos/' + B + '/' + pid('b') + '.png') && names.includes('photos/' + A + '/' + pid('4') + '.pdf') && !names.some(x => /\.key|\.tmp/.test(x)), [code, out, names]);
       const again = await run();
       ok('H backup: a second run copies nothing twice', again[0] === 0 && !/[1-9]\d* new photo files/.test(again[1]), again);
       // a picture that can't be copied must not keep the sheets out of the backup

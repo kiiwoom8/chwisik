@@ -1553,6 +1553,26 @@ ok('L access menu needs the spreadsheet ui', /no ui/.test(threw), threw);
   ok('BB ...nor for a picture that is not in this store', !midAdd(id('a'), M, tM).ok && !midAdd(id('b'), M, tM, B).ok);
   ok('BB ...and it writes nothing in the sheet', JSON.stringify(rows('갤러리')) === midRows);
 
+  // PDF: x 'pdf', the page count pg kept in the 형식 column as pdf:N and signed by the host in that form
+  const pdfSig = (m, fx) => addSig(A, Object.assign({}, m, { x: fx }));
+  const pdfMeta = (c, pg) => Object.assign(meta(c, '교육 자료'), { x: 'pdf' }, pg === undefined ? {} : { pg });
+  const bad = rows('갤러리').length;
+  for (const [why, m, fx] of [['pg on a photo', Object.assign(meta('7'), { pg: 3 }), 'jpg'], ['pg over 1000', pdfMeta('7', 1001), 'pdf:1001'], ['pg not a whole number', pdfMeta('7', 2.5), 'pdf:2.5'], ['a signature without the page count', pdfMeta('7', 3), 'pdf']]) {
+    r = add(m, U, tU, A, pdfSig(m, fx));
+    ok('BB pdf refused: ' + why, !r.ok && rows('갤러리').length === bad, r);
+  }
+  r = add(pdfMeta('7', 3), U, tU, A, pdfSig(pdfMeta('7', 3), 'pdf:3'));
+  const pp = (r.r || {}).photo || {};
+  ok('BB a pdf is added with its page count', r.ok && pp.x === 'pdf' && pp.pg === 3 && rows('갤러리').find(x => x[0] === id('7'))[7] === 'pdf:3', r);
+  r = add(pdfMeta('8'), U, tU, A, pdfSig(pdfMeta('8'), 'pdf'));
+  ok('BB a pdf without a page count is still a pdf', r.ok && r.r.photo.x === 'pdf' && !r.r.photo.pg, r);
+  const lp = list(U, tU).r.list;
+  ok('BB the list reads both back; photos carry no pg', lp.find(x => x.id === id('7')).pg === 3 && lp.find(x => x.id === id('8')).x === 'pdf' && lp.filter(x => x.x === 'jpg').every(x => !('pg' in x)), lp);
+
+  call('setPhotoTitle', [id('7'), '고친 이름', U, tU]);
+  r = call('movePhoto', [id('7'), '', U, tU]);
+  ok('BB rename and move keep the page count', r.ok && r.r.list[r.r.list.length - 1].pg === 3 && rows('갤러리').find(x => x[0] === id('7'))[7] === 'pdf:3', r);
+
   // signed out (Google access on): nothing
   delete props.ACCESS_OFF;
   r = list(U, tU);

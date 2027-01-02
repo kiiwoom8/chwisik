@@ -14,6 +14,8 @@ Address options: ?delay=ms (server answer time, to see the loading screen), ?fai
 사진첩: three sample pictures in 둘리점 (drawn here into <out dir>/photo/, so keep serving that folder), none elsewhere;
 uploads are kept in the page's memory. ?galfail=1: the first try of every upload fails (다시 works), ?movefail=1: movePhoto refuses (the order is kept over a reload, per tab), ?galerr=1: the list
 can't be read, ?galmax=3: the photo cap the list reports (300 without it), ?galempty=1: no sample pictures, ?galauth=1: uploads answer [비밀번호] until a login, ?galm=1: every picture has a mid size (m).
+?galpdf=1: two PDFs after the samples (3 pages d4…, 1 page e5…; the test puts their t / m / f files in <out dir>/photo/25377/<id>/).
+Upload headers are kept in window.STUB_UPS.
 ?ios=1 = iPhone Safari, ?ios=2 = iPhone home-screen app; ?api=1 = the hosted copy's fetch mode.
 비번 (the 비번 button on a 기록 없음 row; 되돌리기 takes it back) is kept per store; ?offfail=1: setOff refuses.
 Google sign-in for the stub: after the gate's button, gPoll answers none, none, wait (staff@gmail.com), then ok
@@ -304,6 +306,9 @@ stub = r'''
     { id: "a1".repeat(16), t: "튀김 조리 시간", by: "김성휘", at: d(1) + " 09:12" },
     { id: "b2".repeat(16), t: "즉석 커피 기계 청소하는 방법 (아침 근무자)", by: "전병훈", at: d(3) + " 14:40" },
     { id: "c3".repeat(16), t: "", by: "이국환", at: d(9) + " 22:05" }] };
+  if (Q.get("galpdf")) PH["25377"] = PH["25377"].concat([
+    { id: "d4".repeat(16), t: "위생 교육 자료", by: "김성휘", at: d(10) + " 11:00", x: "pdf", pg: 3, m: true },
+    { id: "e5".repeat(16), t: "공지 한 장", by: "전병훈", at: d(11) + " 11:00", x: "pdf", pg: 1, m: true }]);
   var GONE = {}, FAILED = {};
   try { PH = JSON.parse(sessionStorage.getItem("stubPH")) || PH; } catch (e) {}
   // ?galn=N: N pictures with ids 0000…, 0101… (hex of i, 32 characters); ?galonly=id,id: keep only those (a picture deleted on the server)
@@ -351,6 +356,7 @@ stub = r'''
     x.send = function (body) {
       body.text().then(function (s) {
         var h = JSON.parse(s.slice(0, s.indexOf("\n"))), step = 0;
+        (window.STUB_UPS = window.STUB_UPS || []).push(h);
         calls.push(h.store + ":upload:" + h.thumb + "/" + body.size + " " + h.w + "x" + h.h + " " + url);
         var t = setInterval(function () {
           step += 1;
@@ -361,7 +367,7 @@ stub = r'''
           if (Q.get("galauth") && !window.STUB_LOGGED) out = { ok: false, err: "[비밀번호] 비밀번호를 다시 넣어 주세요 (stub)" };
           else if (Q.get("galfail") && !FAILED[h.id]) { FAILED[h.id] = 1; out = { ok: false, err: "올리지 못했어요 (stub)" }; }
           else {
-            (PH[h.store] = PH[h.store] || []).unshift({ id: h.id, t: h.t, by: h.member, at: d(0) + " 10:00" });
+            (PH[h.store] = PH[h.store] || []).unshift(Object.assign({ id: h.id, t: h.t, by: h.member, at: d(0) + " 10:00" }, h.pg ? { x: "pdf", pg: h.pg, m: !!h.mid } : {}));
             keep();
             out = { ok: true, r: { photo: photos(h.store, h.member).list[0] } };
           }
