@@ -21,6 +21,7 @@ on:
       - "!app/make-icons.py"
       - "!app/icon-source.*"
       - "!app/icon-preview.png"
+      - "!app/www/sw.js"   # the installable page only; the app never uses it
       - "!app/android-res/**"
       - "!app/android-java/**"
   schedule:
