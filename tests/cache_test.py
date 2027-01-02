@@ -44,6 +44,14 @@ NO_IDB = "Object.defineProperty(window, 'indexedDB', { value: undefined, configu
 HANG_IDB = "IDBFactory.prototype.open = function () { return {}; };"   # never answers
 FULL_IDB = "IDBObjectStore.prototype.put = IDBObjectStore.prototype.add = function () { throw new DOMException('full', 'QuotaExceededError'); };"
 FULL_LS = "Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); };"
+# full until the kept months are given up: a write works only once no chwisik.cache.m.* is left
+FULL_WHILE_KEPT = """(function () {
+  var real = Storage.prototype.setItem; window.__refused = 0;
+  Storage.prototype.setItem = function () {
+    for (var i = 0; i < localStorage.length; i++) if (localStorage.key(i).indexOf('chwisik.cache.m.') === 0) { window.__refused++; throw new DOMException('full', 'QuotaExceededError'); }
+    return real.apply(this, arguments);
+  };
+})();"""
 QUOTA_20MB = "navigator.storage.estimate = function () { return Promise.resolve({ quota: 20 * 1024 * 1024, usage: 0 }); };"
 
 VOID_TAB = ".tab[data-view=void]"   # the 폐기 tab of the month
@@ -160,6 +168,21 @@ def idb_keys(page):
     return page.evaluate(IDB_KEYS)
 
 
+def wait_idb(page, want, timeout=5000):
+    """Waits until the phone holds what `want` (a test on the list of kept picture keys) asks for; returns the keys."""
+    t0 = time.time()
+    while True:
+        keys = [k for k, _ in (idb_keys(page) or [])]
+        if want(keys) or time.time() - t0 > timeout / 1000:
+            return keys
+        page.wait_for_timeout(50)
+
+
+def kept_ls(page):
+    """Names of the kept lists in localStorage: this month (chwisik.cache), past months (.m.), the photo list (.gal.)."""
+    return page.evaluate("Object.keys(localStorage).filter(function (k) { return /^chwisik\\.cache(\\.|$)/.test(k); }).sort()")
+
+
 def go_offline(ctx):
     """Offline the way a phone with the page already open sees it: the page reads navigator.onLine = false (the stub's
     fake server then fails), and its picture requests fail. The page itself still comes from this machine."""
@@ -214,14 +237,15 @@ def case_restart_last_month_no_skeleton(browser):
 def case_same_answer_no_redraw(browser):
     ctx = new_ctx(browser)
     p = open_page(ctx, "pastver=1"); wait_list(p); past_month(p); p.close()
-    p = open_page(ctx, "pastver=1", delay=600); wait_list(p); p.wait_for_timeout(1200)
+    p = open_page(ctx, "pastver=1&pastsalt=2", delay=600); wait_list(p); p.wait_for_timeout(1200)   # same rows under a new version: a full answer comes
     p.click("#mPrev"); p.click(VOID_TAB)
     p.evaluate("window.__muts = 0; window.__obs = new MutationObserver(function (r) { window.__muts += r.length; });"
                " window.__obs.observe(document.querySelector('#list'), { childList: true, subtree: true, characterData: true });")
-    p.wait_for_timeout(1200)                                           # the answers (same version) come in
+    p.wait_for_timeout(1200)
     muts = p.evaluate("window.__muts")
+    came = p.evaluate("Object.keys(localStorage).some(function (k) { return k.indexOf('chwisik.cache.m.') === 0 && JSON.parse(localStorage.getItem(k)).month.version.indexOf('p1s2') > 0; })")
     ctx.close()
-    return muts == 0, "same answer: the list is not redrawn (%s DOM changes after the kept draw)" % muts
+    return muts == 0 and came, "same rows in a new answer (came: %s): the list is not redrawn (%s DOM changes after the kept draw)" % (came, muts)
 
 
 def case_changed_month_replaced(browser):
@@ -251,24 +275,36 @@ def case_other_name_no_kept(browser):
 
 def case_view_switch_no_kept(browser):
     ctx = new_ctx(browser)
-    p = open_page(ctx, "admin=1&own=1&view=name"); wait_list(p); p.close()
-    set_ls(ctx, {"chwisik.me": "전병훈"})
-    p = open_page(ctx, "admin=1&own=1&view=account", delay=3000)
-    p.wait_for_timeout(400)
-    ok = not p.evaluate(LOADED)                                        # the kept list was the other view's: not drawn
+    p = open_page(ctx, "admin=1&own=1&view=name&pastver=1", delay=900); wait_list(p); past_month(p)
+    p.click("#mNext"); p.wait_for_function(LOADED, timeout=8000); p.wait_for_timeout(1200)
+    before = kept_ls(p)
+    p.click("#moreBtn"); p.wait_for_timeout(500); p.click("#viewItem")   # the same person, the other view (the menu slides open first)
+    try:                                                                # the moment the kept months go, this month's list is gone too
+        p.wait_for_function("!Object.keys(localStorage).some(function (k) { return k === 'chwisik.cache' || k.indexOf('chwisik.cache.m.') === 0; })", timeout=5000, polling=10)
+        wiped = True
+    except Exception:
+        wiped = False
+    p.click("#mPrev")
+    skeleton = not p.evaluate(LOADED)                                   # nor is it still held in memory
     ctx.close()
-    return ok, "view switch (보기 기준 by name -> by account): the kept list of the other view is not drawn"
+    had = "chwisik.cache" in before and any(".m." in k for k in before)
+    return had and wiped and skeleton, "view switch (이름 기준으로 보기): kept before %s, wiped %s, last month waits for the answer %s" % (had, wiped, skeleton)
 
 
 def case_gate_wipes_kept(browser):
     ctx = new_ctx(browser)
-    p = open_page(ctx, "pastver=1"); wait_list(p); past_month(p); p.close()
+    q = "pastver=1&galn=3&galm=1&linkv=1"
+    p = open_page(ctx, q); wait_list(p); past_month(p); open_gallery(p, 3)
+    had = len(wait_idb(p, lambda ks: len(ks) >= 3)) >= 3 and len(kept_ls(p)) >= 3   # this month, last month, the photo list
+    p.close()
     set_ls(ctx, None, remove=["chwisik.dev"])                           # the phone's Google sign-in is gone
-    p = open_page(ctx, "pastver=1", delay=600)
+    p = open_page(ctx, q, delay=600)
     p.wait_for_function("document.body.classList.contains('gated')", timeout=15000)
-    keys = p.evaluate("Object.keys(localStorage).filter(function (k) { return /^chwisik\\.cache(\\.|$)/.test(k); })")
+    lists = kept_ls(p)
+    p.wait_for_timeout(500)
+    pics = wait_idb(p, lambda ks: not ks, timeout=3000)
     ctx.close()
-    return keys == [], "gate: every kept list is wiped (left: %s)" % keys
+    return had and lists == [] and pics == [], "gate: kept before %s; every kept list (left: %s) and picture (left: %d) is wiped" % (had, lists, len(pics))
 
 
 def case_other_store_no_kept(browser):
@@ -314,27 +350,29 @@ def case_renewed_links_no_download(browser):
 
 def case_offline_reopen(browser):
     ctx = new_ctx(browser)
-    p = open_page(ctx, "galn=3&galm=1&linkv=1"); wait_list(p); open_gallery(p, 3); open_view(p, 0, kind="f"); p.close()
+    q = "pastver=1&galn=3&galm=1&linkv=1"
+    p = open_page(ctx, q); wait_list(p); past_month(p); open_gallery(p, 3); open_view(p, 0, kind="f")
+    wait_idb(p, lambda ks: any(k.endswith(IDS[0] + "/f") for k in ks)); p.close()
     go_offline(ctx)
-    p = open_page(ctx, "galn=3&galm=1&linkv=1", delay=3000)
-    try:
-        p.wait_for_function(LOADED, timeout=3000, polling=20)
-        list_ok = True
-    except Exception:
-        list_ok = False
-    try:
-        open_gallery(p, 3, timeout=3000)
-        tiles_ok = True
-    except Exception:
-        tiles_ok = False
-    view_ok = False
-    try:
+    p = open_page(ctx, q, delay=3000)
+    got = {}
+    def step(name, f):
+        try:
+            f(); got[name] = True
+        except Exception:
+            got[name] = False
+    def last_month():
+        prev_void(p)
+        p.wait_for_function("(t) => document.body.innerText.indexOf(t) >= 0", arg="검증 상품 v1", timeout=2000, polling=20)
+    def original():                                                     # the original's own width: no smaller size standing in for it
         open_view(p, 0, timeout=3000)
-        view_ok = True
-    except Exception:
-        pass
+        p.wait_for_function("(w) => { var i = document.getElementById('gvImg'); return i.naturalWidth === w && !i.classList.contains('soft'); }", arg=SIZES["f"][0], timeout=3000, polling=20)
+    step("list", lambda: p.wait_for_function(LOADED, timeout=2500, polling=20))
+    step("last month", last_month)
+    step("pictures", lambda: open_gallery(p, 3, timeout=3000))
+    step("original", original)
     ctx.close()
-    return list_ok and tiles_ok and view_ok, "offline reopen: list %s, pictures %s, viewer %s" % (list_ok, tiles_ok, view_ok)
+    return all(got.values()), "offline reopen: " + ", ".join("%s %s" % x for x in got.items())
 
 
 def idb_case(browser, init, label):
@@ -359,7 +397,20 @@ def case_localstorage_full_updates(browser):
     p.wait_for_function("(t) => document.body.innerText.indexOf(t) >= 0", arg="검증 상품 v2", timeout=8000)
     ok = not p.errors
     ctx.close()
-    return ok, "localStorage full: the page still shows the server's month, no error (errors: %s)" % p.errors[:2]
+    return ok, "localStorage takes nothing: the page still shows the server's month, no error (errors: %s)" % p.errors[:2]
+
+
+def case_localstorage_full_gives_up_months(browser):
+    ctx = new_ctx(browser)
+    p = open_page(ctx, "pastver=1"); wait_list(p); past_month(p); had = any(".m." in k for k in kept_ls(p)); p.close()
+    set_ls(ctx, None, remove=["chwisik.cache"])
+    ctx.add_init_script(FULL_WHILE_KEPT)
+    p = open_page(ctx, "pastver=1", delay=300); wait_list(p)            # the first answer wants to keep this month
+    p.wait_for_timeout(300)
+    refused, stored = p.evaluate("[window.__refused, !!localStorage.getItem('chwisik.cache')]")
+    ok = had and refused > 0 and stored and not p.errors
+    ctx.close()
+    return ok, "localStorage full of kept months: a refused write (%d) gives them up and then works (%s)" % (refused, stored)
 
 
 def case_cap_eviction_order(browser):
@@ -374,7 +425,7 @@ def case_cap_eviction_order(browser):
     total = sum(size for _, size in keys)
     kinds = {k: [x for x, _ in keys if x.endswith("/" + k)] for k in ("t", "m", "f")}
     newest_f = "/%s/f" % IDS[3]
-    ok = total <= 2 * 1024 * 1024 and len(kinds["m"]) == 4 and len(kinds["t"]) == 4 and len(kinds["f"]) <= 1 \
+    ok = total <= 2 * 1024 * 1024 and len(kinds["m"]) == 4 and len(kinds["t"]) == 4 and len(kinds["f"]) == 1 \
         and all(k.endswith(newest_f) for k in kinds["f"])
     ctx.close()
     return ok, "cap 2 MB: %d bytes kept; f %d (newest only), m %d, t %d" % (total, len(kinds["f"]), len(kinds["m"]), len(kinds["t"]))
@@ -383,7 +434,8 @@ def case_cap_eviction_order(browser):
 CASES = [case_late_boot_keeps_month, case_restart_last_month_no_skeleton, case_same_answer_no_redraw, case_changed_month_replaced,
          case_other_name_no_kept, case_view_switch_no_kept, case_gate_wipes_kept, case_other_store_no_kept,
          case_deleted_photo_blob_gone, case_renewed_links_no_download, case_offline_reopen,
-         case_idb_missing, case_idb_hanging, case_idb_full, case_localstorage_full_updates, case_cap_eviction_order]
+         case_idb_missing, case_idb_hanging, case_idb_full, case_localstorage_full_updates,
+         case_localstorage_full_gives_up_months, case_cap_eviction_order]
 
 
 def run_cases(browser, cases=None):

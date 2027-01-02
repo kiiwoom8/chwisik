@@ -110,7 +110,7 @@ stub = r'''
     var y = +m.slice(0, 4), mm = +m.slice(5, 7), prev = new Date(Date.UTC(y, mm - 1, 0)).toISOString().slice(0, 10), next = new Date(Date.UTC(y, mm, 1)).toISOString().slice(0, 10);
     return function (s) { return (s[2] >= prev && s[2] <= m + "-31") || (s[2] === next && s[4] === "00:00"); };
   }
-  /* ?pastver=N: last month has one untagged 폐기 row named 검증 상품 vN (a changed past month = another N) */
+  /* ?pastver=N: last month has one untagged 폐기 row named 검증 상품 vN (a changed past month = another N); ?pastsalt=N: the same rows under another version */
   function pastRows(m) { return Q.get("pastver") && m === prevMon ? [[1001, "pv" + Q.get("pastver"), prevMon + "-15 12:00:00", "검증 상품 v" + Q.get("pastver"), 1, 1200, 1200, 2000, "폐기", "김성휘", "김성휘", prevMon + "-15", "", ""]] : []; }
   function month(st, m, me) {
     var o = DB[st];
@@ -118,7 +118,7 @@ stub = r'''
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100, 10000], ["전병훈", 1, 1200, 2, 2400, 0, 0, 4000]], todo: [4, 4800] } : null;
-    var out = { version: String(o.ver) + (m === prevMon && Q.get("pastver") ? "p" + Q.get("pastver") : ""), store: st, month: m, rows: ok ? o.rows : pastRows(m), cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), offs: (o.offs || []).filter(function (x) { return win(m)([0, 0, x[0], 0, x[1]]); }), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
+    var out = { version: String(o.ver) + (m === prevMon && Q.get("pastver") ? "p" + Q.get("pastver") + (Q.get("pastsalt") ? "s" + Q.get("pastsalt") : "") : ""), store: st, month: m, rows: ok ? o.rows : pastRows(m), cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), offs: (o.offs || []).filter(function (x) { return win(m)([0, 0, x[0], 0, x[1]]); }), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
     return Q.get("own") && (!Q.get("admin") || VIEW === "name") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */
@@ -316,7 +316,7 @@ stub = r'''
     if (Q.get("linkexp")) return "e=1&s=stub";
     if (Q.get("linkv")) return "e=" + (Date.now() + 12 * 3600000) + "&s=stub" + Q.get("linkv");
     var le = Number(localStorage.getItem("stubLE"));
-    if (!(le > Date.now() + 3600000)) { le = Date.now() + 12 * 3600000; localStorage.setItem("stubLE", String(le)); }
+    if (!(le > Date.now() + 3600000)) { le = Date.now() + 12 * 3600000; try { localStorage.setItem("stubLE", String(le)); } catch (x) {} }
     return "e=" + le + "&s=stub";
   }
   function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
