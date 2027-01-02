@@ -2677,6 +2677,7 @@ body.gated { overflow: hidden; }
     }, function (e) {
       busy(-1);
       r[8] = prev.type; r[9] = prev.member; r[10] = prev.who; r[12] = prev.note || ""; render();
+      if (S.busy === 0 && me !== S.me) load(true);   // the name picked meanwhile could not load while this was on its way
       if (isAuthErr(e)) { openPw("login", S.me); snack(errMsg(e)); return; }
       setOnline(false);
       snack("저장하지 못했어요: " + errMsg(e));
@@ -3664,7 +3665,7 @@ body.gated { overflow: hidden; }
   function keptKey(m) { return KEPT + sid() + "." + m; }
   function keptAt(k) { var m = /^\{"at":(\d+)/.exec(lsGet(k) || ""); return m ? +m[1] : 0; }
   /** What was seen no longer holds (another name or view, sheets rewritten): drop it in memory and on the phone. */
-  function forgetMonths() { MONTHS = {}; monthsGen++; dropKept(); }
+  function forgetMonths() { MONTHS = {}; monthsGen++; dropKept(); lsDel(K("cache")); }
   function keepMonth(res) {
     if (gateOn || !S.me || !(res.month < curMonth())) return;
     var key = keptKey(res.month), v = JSON.stringify({ at: Date.now(), me: S.me, month: res });
@@ -3678,9 +3679,11 @@ body.gated { overflow: hidden; }
   function outdated(res) {
     if (!res || !res.month || res.month === S.month || (res.store && res.store !== sid())) return;
     delete MONTHS[res.month]; lsDel(keptKey(res.month));
+    if (res.month === S.months[0]) lsDel(K("cache"));
   }
   /** Month m of this store as the picked name last saw it, or null. */
   function keptMonth(m) {
+    if (!S.me) return null;
     var key = keptKey(m), raw = lsGet(key);
     if (!raw) return null;
     try {
@@ -3739,11 +3742,12 @@ body.gated { overflow: hidden; }
   /** force: ask for the data even if the version is the same. fresh: also skip the server's kept answer (manual refresh). */
   function load(force, fresh) {
     if (S.busy || !S.month) return Promise.resolve();
-    var month = S.month, me = S.me, bar = force;
+    var month = S.month, me = S.me, gen = monthsGen, bar = force;
     if (bar) pend(1);
     return run("getMonth", month, force ? "" : S.version, !!fresh, me, tok(me)).then(function (res) {
       if (bar) pend(-1);
       setOnline(true);
+      if (gen !== monthsGen) { if (month === S.month && !S.ready && !gateOn) load(true); return; }   // asked before forgetMonths(): ask again if nothing is drawn
       if (res && S.busy === 0 && month === S.month && me === S.me) take(res);
     }, function () { if (bar) pend(-1); setOnline(false); });
   }
@@ -5008,7 +5012,11 @@ body.gated { overflow: hidden; }
     if (!pendingPage || reloadingPage || document.hidden || writesInFlight || snackUndoFn || UP.length ||
         document.querySelector(".sheet:not([hidden])") || document.activeElement === $("q")) return;
     // Only reload once the loader can read the new page. Storage can be full or disabled.
-    if (!lsSet("chwisik.page", JSON.stringify(pendingPage))) return;
+    var page = JSON.stringify(pendingPage);
+    if (!lsSet("chwisik.page", page)) {   // no cache may keep the new page out: give them all up, once more
+      try { Object.keys(localStorage).forEach(function (k) { if (/^chwisik\.cache(\.|$)/.test(k)) lsDel(k); }); } catch (e) {}
+      if (!lsSet("chwisik.page", page)) return;
+    }
     reloadingPage = true;
     location.reload();
   }
