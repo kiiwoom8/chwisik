@@ -630,6 +630,9 @@ body.gated { overflow: hidden; }
 .gtile { min-width: 0; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .gpic { display: block; position: relative; width: 100%; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--band); }
 .gpic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gbadge { position: absolute; top: 6px; left: 6px; max-width: calc(100% - 12px); overflow: hidden; white-space: nowrap; padding: 2px 6px; border-radius: 6px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 1.4; }
+.gvpages { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 12px 0; }
+.gvpages span { min-width: 64px; text-align: center; font-size: 14px; }
 .gcap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.35; }
 .gtile.up { cursor: default; }
 .gtile.up img { opacity: .55; }
@@ -767,11 +770,11 @@ body.gated { overflow: hidden; }
   <div class="card gal" role="dialog" aria-modal="true" aria-labelledby="galTitle">
     <div class="gtop">
     <div class="ghd"><h2 id="galTitle">사진첩</h2><span class="gcount num" id="galCount"></span><button type="button" class="gx" id="galX" aria-label="닫기">×</button></div>
-    <button type="button" class="primary" id="galAdd">사진 올리기</button>
+    <button type="button" class="primary" id="galAdd">사진 · PDF 올리기</button>
     <div class="gfull" id="galFull" role="status" hidden></div>
     <input class="search" id="galQ" type="search" placeholder="사진 이름 · 올린 사람 검색" aria-label="사진 검색" autocomplete="off" hidden>
     </div>
-    <input type="file" id="galFile" accept="image/jpeg,image/png,image/webp" multiple hidden>
+    <input type="file" id="galFile" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple hidden>
     <div><div class="ghint" id="galHint" hidden></div><div class="ggrid" id="galGrid"></div><div class="gnote" id="galMsg" role="status"></div></div>
   </div>
 </div>
@@ -782,6 +785,7 @@ body.gated { overflow: hidden; }
     <div class="gvload" id="gvLoad" hidden><i class="gvspin" id="gvSpin" aria-hidden="true"></i><span><span id="gvLoadText" role="status"></span><span class="num" id="gvPct" aria-hidden="true"></span></span><button type="button" id="gvRetry" hidden>다시 시도</button></div>
     <button type="button" class="gvnav prev" id="gvPrev" aria-label="이전 사진">‹</button>
     <button type="button" class="gvnav next" id="gvNext" aria-label="다음 사진">›</button>
+    <div class="gvpages" id="gvPages" hidden><button type="button" id="gvPgPrev">‹ 이전 쪽</button><span class="num" id="gvPgNum" role="status"></span><button type="button" id="gvPgNext">다음 쪽 ›</button></div>
     <div class="gvfoot">
       <div class="gvinfo" id="gvInfo"><button type="button" id="gvTitle"></button><span id="gvMeta"></span></div>
       <button type="button" id="gvDel">지우기</button>
@@ -4482,13 +4486,15 @@ body.gated { overflow: hidden; }
         }
       };
       b.appendChild(mk("span", "gpic")).appendChild(img); b.appendChild(mk("span", "gcap"));
+      if (p.x === "pdf") b.firstChild.appendChild(mk("span", "gbadge", pdfBadge(p.pg)));
       b.addEventListener("click", function () { openView(pid); });
     }
     var src = LOCAL[p.id] || THUMB[p.id];
     if (src) setThumbImg(b, src);
-    b.lastChild.textContent = p.t; b.setAttribute("aria-label", p.t || "이름 없는 사진");
+    b.lastChild.textContent = p.t; b.setAttribute("aria-label", (p.x === "pdf" ? pdfBadge(p.pg) + " " : "") + (p.t || (p.x === "pdf" ? "이름 없는 문서" : "이름 없는 사진")));
     return b;
   }
+  function pdfBadge(pg) { return pg > 1 ? "PDF · " + pg + "쪽" : "PDF"; }
   function upTile(u) {
     if (!u.el) {
       u.el = mk("div", "gtile");
@@ -4503,6 +4509,7 @@ body.gated { overflow: hidden; }
   function paintUp(u) {
     if (!u.el) return;
     if (u.url && u.img.getAttribute("src") !== u.url) u.img.src = u.url;
+    if (u.ready && u.ready.pdf && !u.badge) u.badge = u.img.parentNode.appendChild(mk("span", "gbadge", pdfBadge(u.ready.pg)));
     u.img.hidden = !u.url;
     u.fill.style.width = u.pct + "%";
     if (u.state !== "fail") {
@@ -4855,6 +4862,7 @@ body.gated { overflow: hidden; }
     if (GV) {
       Object.keys(GV.loading).forEach(function (k) { dropLoad(GV, k); });
       clearTimeout(GV.slowT);
+      dropPdf(GV);
       [GV.mids, GV.blobs].forEach(function (o) { Object.keys(o).forEach(function (k) { if (o[k]) URL.revokeObjectURL(o[k].url); }); });
     }
     GV = null;
@@ -4914,17 +4922,18 @@ body.gated { overflow: hidden; }
   /** Download one size of a picture ("m" = mid, "f" = original), checking IndexedDB first, then counting the bytes. 20 s without one = failed. */
   function fetchPhoto(gv, p, kind) {
     var key = p.id + "/" + kind, have = kind === "m" ? gv.mids : gv.blobs;
+    var keep = kind === "f" && p.x === "pdf" ? "p" : kind;   // never under "f": an img can't draw a PDF
     if (have[p.id] !== undefined || gv.loading[key]) return;
     var store = GAL.store;
-    var l = gv.loading[key] = { id: p.id, ctl: window.AbortController ? new AbortController() : null, got: 0, len: 0, timer: 0, wait: false };
+    var l = gv.loading[key] = { id: p.id, ctl: window.AbortController ? new AbortController() : null, got: 0, len: 0, timer: 0, wait: false, pdf: keep === "p" };
     function over(blob, status, fromCache) {
       if (GV !== gv || gv.loading[key] !== l) return;   // closed or given up: never drawn
       delete gv.loading[key]; clearTimeout(l.timer);
       if (blob) {
         var entry = { blob: blob, url: URL.createObjectURL(blob), save: null };
         if (!fromCache) {
-          if (gv.id === p.id) entry.save = { store: store, id: p.id, kind: kind };
-          else picPut(store, p.id, kind, blob);
+          if (gv.id === p.id) entry.save = { store: store, id: p.id, kind: keep };
+          else picPut(store, p.id, keep, blob);
         }
         have[p.id] = entry;
       } else {
@@ -4961,7 +4970,7 @@ body.gated { overflow: hidden; }
       }).then(function (b) { over(b, 0, false); }, function (e) { over(null, e && e.status || 0, false); });
     }
     if (gv.skipCache[key]) { delete gv.skipCache[key]; fromNet(p); return; }
-    picGet(store, p.id, kind).then(function (cached) {
+    picGet(store, p.id, keep).then(function (cached) {
       if (GV !== gv || gv.loading[key] !== l || GAL.store !== store) return;
       if (cached) { over(cached, 0, true); return; }
       fromNet((GAL.list || [])[photoIndex(p.id)] || p);
@@ -4972,24 +4981,29 @@ body.gated { overflow: hidden; }
   function paintLoad() {
     var gv = GV, p = curPhoto();
     if (!p) return;
-    var shown = gv.painted === p.id, bad = !shown && gv.blobs[p.id] === null && !gv.mids[p.id], waiting = !shown && !bad;
+    var d = p.x === "pdf" ? gv.pdf : null, what = d ? p.id + "/" + d.page : p.id;
+    var shown = d ? d.shown === d.page : gv.painted === p.id;
+    var bad = !shown && (d ? !!d.err : gv.blobs[p.id] === null && !gv.mids[p.id]), waiting = !shown && !bad;
     $("gvImg").classList.toggle("soft", !shown);
-    if (!waiting || gv.slowId !== p.id) {
-      clearTimeout(gv.slowT); gv.slow = false; gv.slowId = waiting ? p.id : "";
+    if (!waiting || gv.slowId !== what) {
+      clearTimeout(gv.slowT); gv.slow = false; gv.slowId = waiting ? what : "";
       if (waiting) gv.slowT = setTimeout(function () { if (GV === gv) { gv.slow = true; paintLoad(); } }, 150);
     }
     var show = bad || (waiting && gv.slow);
     $("gvLoad").hidden = !show;
     if (!show) return;
     $("gvSpin").hidden = bad; $("gvRetry").hidden = !bad;
-    var text = bad ? "사진을 못 불러왔어요" : "선명한 사진 불러오는 중…", l = gv.loading[p.id + "/m"] || gv.loading[p.id + "/f"];
+    var text = d ? (bad ? d.err : "PDF 불러오는 중…") : bad ? "사진을 못 불러왔어요" : "선명한 사진 불러오는 중…";
+    var l = gv.loading[p.id + "/m"] || gv.loading[p.id + "/f"];
     if ($("gvLoadText").textContent !== text) $("gvLoadText").textContent = text;
     $("gvPct").textContent = !bad && l && l.len ? " " + Math.min(99, Math.floor(l.got * 100 / l.len)) + "%" : "";
   }
   /** The small picture at once (blurred), then the mid one if the photo has it (p.m), then the original, downloaded
    *  once: the same bytes are shown and saved. The pictures next to it come after the open one can be read. */
   function showPhoto(p) {
+    if (p.x === "pdf") { showPdf(p); return; }
     var gv = GV, img = $("gvImg"), full = gv.blobs[p.id], sharp = full || gv.mids[p.id];
+    dropPdf(gv);
     var src = sharp ? sharp.url : LOCAL[p.id] || THUMB[p.id] || "";
     if (src) {
       if (img.getAttribute("src") !== src) img.src = src;   // downloaded is not yet on screen: pictureDone unblurs it
@@ -5001,28 +5015,133 @@ body.gated { overflow: hidden; }
     prunePhotos();
     // an older picture has no mid size: the phone that may edit it makes one from the original, once per viewing
     if (full && p.ed && !p.m && !gv.sent[p.id] && typeof sendMid === "function") { gv.sent[p.id] = true; sendMid(p, full.blob); }
+    fetchAround(gv, p, !!sharp || full === null, full !== undefined ? "" : p.m && gv.mids[p.id] === undefined ? "m" : "f");
+    paintLoad();
+  }
+  /** Downloads for the viewer: the open one's first (`kind`, if any is still needed); those no longer wanted are given up,
+   *  and once the open one can be read (`ready`) the ones next to it follow. A PDF next to it gets its first page's
+   *  picture only, never the file. */
+  function fetchAround(gv, p, ready, kind) {
     var list = viewList(), i = indexIn(list, p.id);
-    var near = sharp || full === null ? [list[i + 1], list[i - 1]].filter(Boolean) : [];
+    var near = ready ? [list[i + 1], list[i - 1]].filter(Boolean) : [];
     // on a slow line nothing else may compete with the picture being waited for
     Object.keys(gv.loading).forEach(function (k) {
-      var id = gv.loading[k].id;
-      if (id !== p.id && !near.some(function (n) { return n.id === id; })) dropLoad(gv, k);
+      var l = gv.loading[k];
+      if (l.id !== p.id && (l.pdf || !near.some(function (n) { return n.id === l.id; }))) dropLoad(gv, k);
     });
-    if (full === undefined && gv.renew !== p.id) fetchPhoto(gv, p, p.m && gv.mids[p.id] === undefined ? "m" : "f");
-    near.forEach(function (n) { if (gv.blobs[n.id] === undefined) fetchPhoto(gv, n, n.m && gv.mids[n.id] !== null ? "m" : "f"); });
+    if (kind && gv.renew !== p.id) fetchPhoto(gv, p, kind);
+    near.forEach(function (n) {
+      if (n.x === "pdf") { if (n.m) fetchPhoto(gv, n, "m"); return; }
+      if (gv.blobs[n.id] === undefined) fetchPhoto(gv, n, n.m && gv.mids[n.id] !== null ? "m" : "f");
+    });
+  }
+  /** A PDF in the viewer. Page 1 is the picture made at upload (the mid copy), shown like a photo's. The file itself
+   *  (gv.blobs) and the PDF library are read only for another page, or when that picture can't be had. gv.pdf: the open
+   *  one's page asked for, page on screen (shown), page count and drawn pages. */
+  function showPdf(p) {
+    var gv = GV, img = $("gvImg"), file = gv.blobs[p.id], mid = gv.mids[p.id];
+    if (gv.pdf && gv.pdf.id !== p.id) dropPdf(gv);
+    var d = gv.pdf || (gv.pdf = { id: p.id, page: 1, pages: p.pg || 0, shown: 0, doc: null, busy: false, err: "", urls: {} });
+    var sharp = d.urls[d.page] || (d.page === 1 ? mid : null);
+    var src = sharp ? sharp.url : d.page === 1 ? LOCAL[p.id] || THUMB[p.id] || "" : "";   // else the last page stays, blurred
+    if (src) {
+      if (img.getAttribute("src") !== src) img.src = src;
+    } else if (d.page === 1) {
+      loadThumb(p.id);
+    }
+    img.alt = (p.t || "PDF") + " " + d.page + "쪽";
+    $("gvSave").disabled = false;   // not downloaded: 저장 goes by the address
+    prunePhotos();
+    var need = !d.pages || (!d.urls[d.page] && (d.page > 1 || !p.m || mid === null));
+    if (need && file === null && !d.err) d.err = "PDF를 못 불러왔어요";
+    var kind = d.page === 1 && p.m && mid === undefined ? "m" : need && file === undefined && !d.err ? "f" : "";
+    fetchAround(gv, p, !!sharp || !!d.err, kind);
+    if (need && file && !d.err) loadPage(gv, p, d);
+    paintPages();
     paintLoad();
+  }
+  /** Draw the page asked for from the downloaded file, opening it first. One at a time: a page asked for meanwhile is
+   *  drawn next, and an answer for a PDF no longer open is dropped. */
+  function loadPage(gv, p, d) {
+    var file = gv.blobs[p.id], store = GAL.store;
+    if (d.busy) return;
+    d.busy = true;
+    function live() { return GV === gv && gv.pdf === d; }
+    var opened = d.doc ? Promise.resolve() : new Response(file.blob).arrayBuffer().then(function (buf) {
+      return openPdfDoc(new Uint8Array(buf));
+    }).then(function (doc) {
+      if (!live()) { doc.destroy(); return; }
+      d.doc = doc; d.pages = doc.numPages; d.page = Math.min(d.page, d.pages);
+      if (file.save) { picPut(file.save.store, file.save.id, file.save.kind, file.blob); file.save = null; }   // it opens: keep it
+    });
+    opened.then(function () {
+      if (!live()) return;
+      var n = d.page;
+      return renderPdfPage(d.doc, n, 1600, 0.82).then(function (r) {
+        if (!live()) return;
+        d.urls[n] = { url: URL.createObjectURL(r.blob) };
+        Object.keys(d.urls).forEach(function (k) {   // a few pages, not a whole long PDF
+          if (Math.abs(k - d.page) > 2) { URL.revokeObjectURL(d.urls[k].url); delete d.urls[k]; }
+        });
+      });
+    }).then(function () {
+      d.busy = false;
+      if (live() && curPhoto()) showPhoto(curPhoto());
+    }, function (e) {
+      d.busy = false;
+      if (!live() || !curPhoto()) return;
+      var offline = /연결/.test(e && e.message);
+      d.err = offline ? "연결을 확인해 주세요." : "PDF를 못 불러왔어요";
+      if (!d.doc && !offline) {   // the file itself won't open: not from the phone's copy again
+        picDel(store, p.id, "p"); gv.skipCache[p.id + "/f"] = true;
+        URL.revokeObjectURL(file.url); delete gv.blobs[p.id];
+      }
+      showPhoto(curPhoto());
+    });
+  }
+  function paintPages() {
+    var d = GV && GV.pdf, many = !!d && d.pages > 1;
+    $("gvPages").hidden = !many;
+    if (!many) return;
+    $("gvPgNum").textContent = d.page + " / " + d.pages + "쪽";
+    $("gvPgPrev").disabled = d.page <= 1; $("gvPgNext").disabled = d.page >= d.pages;
+  }
+  function stepPage(by) {
+    var p = curPhoto(), d = GV && GV.pdf;
+    if (!p || !d) return;
+    var n = Math.max(1, Math.min(d.pages, d.page + by));
+    if (n === d.page) return;
+    d.page = n; d.err = "";
+    if (GV.blobs[p.id] === null) delete GV.blobs[p.id];   // a step tries a failed download again
+    zoomTo(1, 0, 0); showPhoto(p);
+  }
+  function dropPdf(gv) {
+    var d = gv.pdf;
+    $("gvPages").hidden = true;
+    if (!d) return;
+    gv.pdf = null;
+    if (d.doc) d.doc.destroy();
+    Object.keys(d.urls).forEach(function (n) { URL.revokeObjectURL(d.urls[n].url); });
   }
   /** The img finished with its address. Only now is a downloaded picture on screen; one that can't be drawn failed. */
   function pictureDone(drawn) {
     var p = curPhoto();
     if (!p) return;
-    var src = $("gvImg").getAttribute("src"), m = GV.mids[p.id], f = GV.blobs[p.id];
+    var src = $("gvImg").getAttribute("src"), d = p.x === "pdf" ? GV.pdf : null;
+    var m = GV.mids[p.id], f = d ? null : GV.blobs[p.id];   // a PDF's file is never in the img
+    var page = d ? Object.keys(d.urls).filter(function (k) { return d.urls[k].url === src; })[0] : null;
+    if (page) {
+      if (drawn) { d.shown = +page; GV.painted = p.id; }
+      else { URL.revokeObjectURL(src); delete d.urls[page]; d.err = "PDF를 못 불러왔어요"; }
+      paintLoad(); return;
+    }
     var isFull = !!(f && f.url === src), isMid = !isFull && !!(m && m.url === src);
     var had = isFull ? GV.blobs : isMid ? GV.mids : null;
     if (!had) return;   // the small one
     var entry = had[p.id];
     if (drawn) {
       if (entry && entry.save) { var s = entry.save; entry.save = null; picPut(s.store, s.id, s.kind, entry.blob); }
+      if (d) d.shown = 1;   // the mid copy is page 1
       GV.painted = p.id; paintLoad(); return;
     }
     var kind = isFull ? "f" : "m";
@@ -5037,6 +5156,7 @@ body.gated { overflow: hidden; }
     var expired = gv.failed[p.id] === 403 || photoExpired(p);
     delete gv.blobs[p.id]; delete gv.mids[p.id]; delete gv.failed[p.id];
     delete gv.renewTried[p.id];
+    if (gv.pdf) gv.pdf.err = "";
     if (!expired) { showPhoto(p); return; }
     var seq = ++GAL.seq, st = GAL.store, me = S.me || "";
     GAL.listBusy = true;
@@ -5103,8 +5223,8 @@ body.gated { overflow: hidden; }
   function savePhoto() {
     var p = curPhoto();
     if (!p) return;
-    var got = GV.blobs[p.id], name = p.t || "사진", file = name.replace(/[\\\/:*?"<>|\r\n]+/g, " ").trim();
-    file = (file || "사진") + "." + p.x;
+    var got = GV.blobs[p.id], dflt = p.x === "pdf" ? "문서" : "사진", name = p.t || dflt, file = name.replace(/[\\\/:*?"<>|\r\n]+/g, " ").trim();
+    file = (file || dflt) + "." + p.x;
     var link = photoUrl(p, "f") + "&dl=1&n=" + encodeURIComponent(name);
     if (window.Capacitor && !IOS) { openOutside(link); snack("브라우저에서 저장해요."); return; }
     if (IOS) {
@@ -5140,7 +5260,8 @@ body.gated { overflow: hidden; }
   function deletePhoto() {
     var p = curPhoto(), st = sid();
     if (!p || !p.ed) return;
-    confirmBox("사진 지우기", (p.t ? "‘" + p.t + "’ " : "이 ") + "사진을 지울까요?", "지우기", true, function () {
+    var what = p.x === "pdf" ? "PDF" : "사진";
+    confirmBox(what + " 지우기", (p.t ? "‘" + p.t + "’ " : "이 ") + what + (p.x === "pdf" ? "를" : "을") + " 지울까요?", "지우기", true, function () {
       if (sid() === st && photoIndex(p.id) >= 0) removePhoto(p, st);
     });
   }
@@ -5155,7 +5276,7 @@ body.gated { overflow: hidden; }
         if ((S.me || "") === me) saveGalCache(st, me, r);
         picPrune(st, (r.list || []).map(function (x) { return x.id; }));
       }
-      snack("사진을 지웠어요.", function () {
+      snack(p.x === "pdf" ? "PDF를 지웠어요." : "사진을 지웠어요.", function () {
         if (sid() !== st) return;
         var back = ++GAL.seq, backMe = S.me || "";
         run("deletePhoto", p.id, false, S.me, tok(S.me)).then(function (r2) {
@@ -5389,6 +5510,8 @@ body.gated { overflow: hidden; }
   $("gvImg").addEventListener("load", function () { pictureDone(true); });
   $("gvImg").addEventListener("error", function () { pictureDone(false); });
   $("gvRetry").addEventListener("click", retryPhoto);
+  $("gvPgPrev").addEventListener("click", function () { stepPage(-1); });
+  $("gvPgNext").addEventListener("click", function () { stepPage(1); });
   $("gvDel").addEventListener("click", deletePhoto);
   // two fingers or the wheel = zoom, double tap (mouse: one click) = closer / whole again, one finger = move the zoomed
   // picture, or a sideways swipe to the next one while it is whole
