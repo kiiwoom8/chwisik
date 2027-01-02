@@ -295,13 +295,13 @@ class Mailer {
 }
 
 // ---- 사진첩: the image files (docs/DEVNOTES.md → 사진첩). The script keeps the rows (Code.gs addPhoto, getPhotos, ...), the
-// bytes never go through it: <data>/photos/<store>/<id>.<jpg|png|webp> + <id>.t.jpg + <id>.m.jpg (1600 px, made by the
-// phone; small and older pictures have none). <data>/photos/.key (made once, never
+// bytes never go through it: <data>/photos/<store>/<id>.<jpg|png|webp|pdf> + <id>.t.jpg + <id>.m.jpg (1600 px, made by the
+// phone; small and older pictures have none; a PDF's two are its page 1). <data>/photos/.key (made once, never
 // backed up or answered) signs the upload for addPhoto and the view links getPhotos hands out.
 const PHOTO = { orig: 5 * 1024 * 1024, thumb: 300 * 1024, mid: 1024 * 1024, body: 6.5 * 1024 * 1024, header: 4096, atOnce: 4, readMs: 180000 };
 const PHOTO_ID = /^[0-9a-f]{32}$/, PHOTO_STORE = /^[A-Za-z0-9-]{1,40}$/;
-const PHOTO_TYPE = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
-const PHOTO_BAD = '올리기 요청이 이상해요.', PHOTO_BIG = '사진이 너무 커요 (5MB까지).';
+const PHOTO_TYPE = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' };
+const PHOTO_BAD = '올리기 요청이 이상해요.', PHOTO_BIG = '사진이 너무 커요 (5MB까지).', PDF_BIG = 'PDF가 너무 커요 (5MB까지).';
 const photoDir = () => path.join(CFG.data, 'photos');
 const photoSign = (key, msg) => createHmac('sha256', key).update(msg, 'utf8').digest('base64url');
 
@@ -329,8 +329,11 @@ function imageExt(b) {
   return '';
 }
 
+/** the uploaded file itself may also be a PDF (the thumbnail and the mid never) */
+const isPdf = (b) => b.length > 7 && b.toString('latin1', 0, 5) === '%PDF-';
+
 /**
- * One upload: a JSON header line {store, dev, member, token, id, t, w, h, thumb: <bytes>, mid: <bytes, may be absent>},
+ * One upload: a JSON header line {store, dev, member, token, id, t, w, h, thumb: <bytes>, mid: <bytes, may be absent>, pg: <a PDF's page count>},
  * then the thumbnail (jpeg), then the picture, then the mid-size copy (jpeg). The mid comes last so that bytes a server
  * doesn't know about trail the picture and don't hide it. The files wait as .tmp until the script has accepted the row
  * (it checks the account, the name and the store); the same id again is a retry and only fills in a file that is
@@ -350,9 +353,11 @@ async function photoUpload(buf, script, key) {
   let thumb = buf.subarray(nl + 1, nl + 1 + h.thumb), orig = buf.subarray(nl + 1 + h.thumb, buf.length - midLen), mid = buf.subarray(buf.length - midLen);
   if (thumb.length !== h.thumb || buf.length - nl - 1 - h.thumb <= midLen) return fail(PHOTO_BAD);
   if (!midLen) mid = null;
-  if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig || (mid && mid.length > PHOTO.mid)) return fail(PHOTO_BIG);
-  const x = imageExt(orig);
-  if (!x || imageExt(thumb) !== 'jpg' || (mid && imageExt(mid) !== 'jpg')) return fail('jpg · png · webp 사진만 올릴 수 있어요.');
+  const x = imageExt(orig) || (isPdf(orig) ? 'pdf' : '');
+  if (thumb.length > PHOTO.thumb || orig.length > PHOTO.orig || (mid && mid.length > PHOTO.mid)) return fail(x === 'pdf' && orig.length > PHOTO.orig ? PDF_BIG : PHOTO_BIG);
+  if (!x || imageExt(thumb) !== 'jpg' || (mid && imageExt(mid) !== 'jpg')) return fail('jpg · png · webp 사진이나 PDF만 올릴 수 있어요.');
+  const pg = h.pg === undefined ? 0 : h.pg;
+  if (h.pg !== undefined && !(x === 'pdf' && Number.isInteger(pg) && pg >= 1 && pg <= 1000)) return fail(PHOTO_BAD);
 
   const dir = photoDir(), part = path.join(dir, randomBytes(12).toString('hex'));
   const tmpOrig = part + '.f.tmp', tmpThumb = part + '.t.tmp', tmpMid = part + '.m.tmp';
@@ -360,9 +365,9 @@ async function photoUpload(buf, script, key) {
     await fs.promises.writeFile(tmpOrig, orig, { mode: 0o600 });
     await fs.promises.writeFile(tmpThumb, thumb, { mode: 0o600 });
     if (mid) await fs.promises.writeFile(tmpMid, mid, { mode: 0o600 });
-    const meta = { id: h.id, t: String(h.t || ''), w: h.w, h: h.h, n: orig.length, x };
+    const meta = { id: h.id, t: String(h.t || ''), w: h.w, h: h.h, n: orig.length, x, pg: pg || undefined };
     buf = thumb = orig = mid = null;   // the call below may wait behind a BGF read: 4 uploads of 6 MB must not stay in memory
-    const sig = photoSign(key, ['add', h.store, meta.id, meta.w, meta.h, meta.n, x].join('|'));
+    const sig = photoSign(key, ['add', h.store, meta.id, meta.w, meta.h, meta.n, pg ? 'pdf:' + pg : x].join('|'));
     const body = JSON.stringify({ fn: 'addPhoto', args: [meta, sig, String(h.member || ''), String(h.token || '')], store: h.store, dev: String(h.dev || '') });
     const ts = Date.now(), job = { type: 'post', fn: 'addPhoto', body }, m = await script.call(job);
     timeFn('addPhoto', ts, job, !m.err && typeof m.text === 'string' && m.text.startsWith('{"ok":true'), m);
@@ -382,7 +387,7 @@ async function photoUpload(buf, script, key) {
     if (midLen && (!r.dup || (r.photo.ed && r.photo.n === meta.n))) await place(tmpMid, h.id + '.m.jpg');
     for (const id of r.purge || []) {
       if (!PHOTO_ID.test(id)) continue;
-      for (const end of ['.t.jpg', '.m.jpg', '.jpg', '.png', '.webp']) await fs.promises.rm(path.join(sdir, id + end), { force: true });
+      for (const end of ['.t.jpg', '.m.jpg', '.jpg', '.png', '.webp', '.pdf']) await fs.promises.rm(path.join(sdir, id + end), { force: true });
     }
     r.photo.m = fs.existsSync(path.join(sdir, h.id + '.m.jpg'));   // the script answered before the files were placed
     return { ok: true, r: { photo: r.photo } };
@@ -447,9 +452,9 @@ async function photoFile(req, res, store, id, kind, params) {
   }
   if (params.get('dl') === '1') {
     const title = (params.get('n') || '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').trim();
-    const name = Array.from(title).slice(0, 60).join('') || '사진';   // by characters: half an emoji can't be encoded
+    const name = Array.from(title).slice(0, 60).join('') || (ext === 'pdf' ? '문서' : '사진');   // by characters: half an emoji can't be encoded
     const enc = encodeURIComponent(name + '.' + ext).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-    headers['Content-Disposition'] = 'attachment; filename="photo.' + ext + '"; filename*=UTF-8\'\'' + enc;
+    headers['Content-Disposition'] = 'attachment; filename="' + (ext === 'pdf' ? 'document.' : 'photo.') + ext + '"; filename*=UTF-8\'\'' + enc;
   }
   res.writeHead(200, headers);
   if (req.method === 'HEAD') { res.end(); return; }

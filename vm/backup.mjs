@@ -49,7 +49,7 @@ function mirrorPhotos() {
     if (!s.isDirectory()) continue;
     const to = path.join(DIR, 'photos', s.name);
     for (const f of fs.readdirSync(path.join(from, s.name))) {
-      if (!/^[0-9a-f]{32}(\.t\.jpg|\.m\.jpg|\.jpg|\.png|\.webp)$/.test(f) || fs.existsSync(path.join(to, f))) continue;
+      if (!/^[0-9a-f]{32}(\.t\.jpg|\.m\.jpg|\.jpg|\.png|\.webp|\.pdf)$/.test(f) || fs.existsSync(path.join(to, f))) continue;
       fs.mkdirSync(to, { recursive: true });
       try { fs.copyFileSync(path.join(from, s.name, f), tmp); fs.renameSync(tmp, path.join(to, f)); n++; }
       catch (e) {

@@ -3495,7 +3495,7 @@ function setOff(parts, on, memberFull, month, token) {
  * store's photos; a picked name uploads and changes the order; the uploader, a 관리자 / 매니저 or the owner's account renames and deletes. A
  * delete only marks the row (it can be taken back) and the files go PHOTO_KEEP_DAYS later, at the next upload. */
 var PHOTO_HEADERS = ['id', '제목', '올린 사람', '올린 시각', '가로', '세로', '크기', '형식', '지운 시각', '지운 사람'];
-var PHOTO_MAX = 300, PHOTO_TITLE_MAX = 40, PHOTO_BYTES_MAX = 5 * 1024 * 1024, PHOTO_SIDE_MAX = 20000, PHOTO_KEEP_DAYS = 30;
+var PHOTO_MAX = 300, PHOTO_TITLE_MAX = 40, PHOTO_BYTES_MAX = 5 * 1024 * 1024, PHOTO_SIDE_MAX = 20000, PHOTO_KEEP_DAYS = 30, PHOTO_PAGES_MAX = 1000;
 var PHOTO_ID_RE = /^[0-9a-f]{32}$/;
 var PHOTO_URL_STEP_MS = 12 * 3600000;   // view links live 12-24 h and stay the same for 12 h, so the phone's cache works
 var PHOTO_GONE_MSG = '없는 사진이에요. 새로고침해 주세요.';
@@ -3520,7 +3520,9 @@ function photoRows_() {
   var sh = doc_().getSheetByName(sheetName_(SH_PHOTO)), n = sh ? sh.getLastRow() - 1 : 0;
   if (n < 1) return [];
   return sh.getRange(2, 1, n, PHOTO_HEADERS.length).getDisplayValues().map(function (r, i) {
-    return { row: i + 2, id: r[0], t: r[1], by: r[2], at: r[3], w: Number(r[4]) || 0, h: Number(r[5]) || 0, n: Number(r[6]) || 0, x: r[7], delAt: r[8], delBy: r[9] };
+    var pdf = /^pdf(?::([1-9]\d{0,3}))?$/.exec(r[7]);   // 형식 of a PDF: 'pdf:<pages>'
+    return { row: i + 2, id: r[0], t: r[1], by: r[2], at: r[3], w: Number(r[4]) || 0, h: Number(r[5]) || 0, n: Number(r[6]) || 0,
+      x: pdf ? 'pdf' : r[7], pg: pdf ? Number(pdf[1]) || 0 : 0, delAt: r[8], delBy: r[9] };
   }).filter(function (p) { return PHOTO_ID_RE.test(p.id); });
 }
 function photoLive_(rows) { return rows.filter(function (p) { return !p.delAt; }); }
@@ -3543,8 +3545,10 @@ function photoMids_() {
 }
 function photoOut_(p, mayEdit, mids) {
   var exp = (Math.floor(Date.now() / PHOTO_URL_STEP_MS) + 2) * PHOTO_URL_STEP_MS;
-  return { id: p.id, t: p.t, by: p.by, at: p.at, w: p.w, h: p.h, n: p.n, x: p.x, ed: mayEdit, m: !!(mids || photoMids_())[p.id],
+  var out = { id: p.id, t: p.t, by: p.by, at: p.at, w: p.w, h: p.h, n: p.n, x: p.x, ed: mayEdit, m: !!(mids || photoMids_())[p.id],
     q: 'e=' + exp + '&s=' + photoSig_('get|' + store_().id + '|' + p.id + '|' + exp).slice(0, 32) };
+  if (p.pg) out.pg = p.pg;   // a PDF's page count
+  return out;
 }
 function photoStamp_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd HH:mm'); }
 
@@ -3580,9 +3584,11 @@ function addPhoto(meta, sig, member, token) {
   access_();
   photoNeedKey_();
   var m = meta || {}, id = String(m.id || ''), w = Number(m.w), h = Number(m.h), n = Number(m.n), x = String(m.x || '');
-  if (String(sig || '') !== photoSig_(['add', store_().id, id, w, h, n, x].join('|'))) throw new Error('올리기 요청이 이상해요.');
+  var pg = m.pg === undefined ? 0 : Number(m.pg), fx = x === 'pdf' && pg ? 'pdf:' + pg : x;   // fx: what the 형식 cell keeps
+  if (String(sig || '') !== photoSig_(['add', store_().id, id, w, h, n, fx].join('|'))) throw new Error('올리기 요청이 이상해요.');
+  if (m.pg !== undefined && !(x === 'pdf' && pg % 1 === 0 && pg >= 1 && pg <= PHOTO_PAGES_MAX)) throw new Error('올리기 요청이 이상해요.');
   var side = function (v) { return v % 1 === 0 && v >= 1 && v <= PHOTO_SIDE_MAX; };
-  if (!PHOTO_ID_RE.test(id) || !side(w) || !side(h) || !(n % 1 === 0 && n >= 1 && n <= PHOTO_BYTES_MAX) || !/^(jpg|png|webp)$/.test(x)) throw new Error('올리기 요청이 이상해요.');
+  if (!PHOTO_ID_RE.test(id) || !side(w) || !side(h) || !(n % 1 === 0 && n >= 1 && n <= PHOTO_BYTES_MAX) || !/^(jpg|png|webp|pdf)$/.test(x)) throw new Error('올리기 요청이 이상해요.');
   var out = withLock_(function () {
     var who = authMember_(member, token).full;
     var rows = photoRows_(), had = rows.filter(function (p) { return p.id === id; })[0];
@@ -3592,9 +3598,9 @@ function addPhoto(meta, sig, member, token) {
     rows.slice().reverse().forEach(function (p) {   // from the bottom: the rows above keep their numbers
       if (p.delAt && p.delAt < cut) { sh.deleteRow(p.row); purge.push(p.id); }
     });
-    var p = { id: id, t: photoTitle_(m.t), by: who, at: photoStamp_(Date.now()), w: w, h: h, n: n, x: x };
+    var p = { id: id, t: photoTitle_(m.t), by: who, at: photoStamp_(Date.now()), w: w, h: h, n: n, x: x, pg: pg };
     var at = sh.getLastRow() + 1;
-    sh.getRange(at, 1, 1, PHOTO_HEADERS.length).setNumberFormat('@').setValues([[p.id, p.t, p.by, p.at, String(w), String(h), String(n), x, '', '']]);
+    sh.getRange(at, 1, 1, PHOTO_HEADERS.length).setNumberFormat('@').setValues([[p.id, p.t, p.by, p.at, String(w), String(h), String(n), fx, '', '']]);
     return { photo: photoOut_(p, true), dup: false, purge: purge };
   });
   noteActor_(member);

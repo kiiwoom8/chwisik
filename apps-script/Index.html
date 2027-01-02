@@ -3943,14 +3943,14 @@ body.gated { overflow: hidden; }
   var GAL_TTL = 30 * 86400000;
   var GV = null;      // the open viewer: { id, mids, blobs (originals), loading, ... } (openView)
   var TOP = [];       // ids picked since the sheet was opened, newest first: a finished upload stays where its tile was
-  var MIME = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
+  var MIME = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", pdf: "application/pdf" };
   var upBusy = false, upOk = 0, upBad = 0;
 
   /* ----- photo blob cache (IndexedDB "chwisik-pic" v1) -----
      pic (<sid>/<id>/<kind> -> Blob) + info (same key -> { n, at, kind, sid }).
      Every call resolves (never rejects); no IndexedDB or a slow/failed open falls back to the network. */
   var PIC_DB = "chwisik-pic", PIC_CAP = 150 * 1024 * 1024, PIC_WAIT = 500;
-  var PIC_RANK = { f: 0, m: 1, t: 2 };
+  var PIC_RANK = { p: 0, f: 0, m: 1, t: 2 };   // what goes first when full: PDF files and originals, then mids
   var picDbP = null, picNoWrite = false, picGen = 0, picWriteQ = Promise.resolve();
 
   function picKey(store, id, kind) { return store + "/" + id + "/" + kind; }
@@ -4127,7 +4127,7 @@ body.gated { overflow: hidden; }
             return picWriteOnce(db, key, blob, info, evict).then(function (err) {
               if (!err) return;
               if (isQuotaErr(err)) {
-                if (!retried) return picDropKind(db, "f").then(function () { return tryWrite(true); });
+                if (!retried) return picDropKind(db, "f").then(function () { return picDropKind(db, "p"); }).then(function () { return tryWrite(true); });
                 picNoWrite = true;
               }
             });
@@ -4637,7 +4637,7 @@ body.gated { overflow: hidden; }
    *  Quiet, and once per list read: after a failure a later visit tries again. */
   function sendMid(p, blob) {
     var store = GAL.store, member = S.me;
-    if (!GAL.mid || !p.ed || p.m || p.midTried || upBusy || !blob || blob.size < 500 * 1024) return;
+    if (p.x === "pdf" || !GAL.mid || !p.ed || p.m || p.midTried || upBusy || !blob || blob.size < 500 * 1024) return;
     p.midTried = true;
     decodeImage(blob).then(function (img) { return midJpeg(img, blob.size); }).then(function (mid) {
       if (!mid) return;
@@ -4652,9 +4652,107 @@ body.gated { overflow: hidden; }
         });
     }).then(null, function () {});
   }
+  /* ----- PDF: pdf.js draws the pages. Nothing of it is loaded until a PDF is picked or opened. ----- */
+  var PDF_BYTES_MAX = 5 * 1048576, PDF_PAGES_MAX = 1000, PDF_WAIT = 30000, PDF_LIB_WAIT = 90000;
+  var PDFJS_URL = window.CHWISIK_PDFJS_URL || "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
+  var PDFJS_MAIN = "legacy/build/pdf.min.mjs", PDFJS_WORKER = "legacy/build/pdf.worker.min.mjs";
+  var PDFJS_SRI = {};   // this page holds staff sign-ins: code from the CDN runs only if it is byte for byte the checked one
+  PDFJS_SRI[PDFJS_MAIN] = "sha384-z/XbAtvhBXJoK+yvYimnFuTCF6/2wTCDSIFD09/HtIfwFtvDKOMdAe5Z3wOChkmW";
+  PDFJS_SRI[PDFJS_WORKER] = "sha384-vbNBYP03jHFPlgtK4qSXtazEmGfmpTWlSsfq9OiU20MroW/Q9TbaEXiM7PpeWg+6";
+  var PDF_BAD_MSG = "PDF 파일을 열 수 없어요.", PDF_NET_MSG = "연결을 확인해 주세요.";
+  var pdfLibP = null;
+
+  function within(promise, ms, msg) {
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () { reject(new Error(msg)); }, ms);
+      promise.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+    });
+  }
+  function pdfScript(path) {
+    return fetch(PDFJS_URL + path, window.CHWISIK_PDFJS_URL ? {} : { integrity: PDFJS_SRI[path] }).then(function (r) {
+      if (!r.ok) throw new Error(PDF_NET_MSG);
+      return r.blob();
+    }).then(function (b) { return URL.createObjectURL(new Blob([b], { type: "text/javascript" })); },
+      function () { throw new Error(PDF_NET_MSG); });
+  }
+  /** The library, loaded once; a failed load is tried again next time. */
+  function pdfLib() {
+    if (window.CHWISIK_PDFJS) return Promise.resolve(window.CHWISIK_PDFJS);
+    if (pdfLibP) return pdfLibP;
+    pdfLibP = within(Promise.all([pdfScript(PDFJS_MAIN), pdfScript(PDFJS_WORKER)]).then(function (urls) {
+      // import() made from text: written out, it would be a syntax error on an old WebView and stop the whole page
+      return new Promise(function (resolve) { resolve(new Function("u", "return import(u)")(urls[0])); }).then(function (lib) {
+        lib.GlobalWorkerOptions.workerSrc = urls[1];
+        return lib;
+      }, function () { throw new Error("이 기기에서는 PDF를 열 수 없어요."); });
+    }), PDF_LIB_WAIT, PDF_NET_MSG);
+    pdfLibP.then(null, function () { pdfLibP = null; });
+    return pdfLibP;
+  }
+  /** -> the open document of `bytes` (ArrayBuffer or Uint8Array; copied, pdf.js takes over what it is given). The caller
+   *  ends it with doc.destroy(). Rejects with the words to show. */
+  function openPdfDoc(bytes) {
+    return pdfLib().then(function (lib) {
+      var task = lib.getDocument({ data: new Uint8Array(new Uint8Array(bytes)), cMapUrl: PDFJS_URL + "cmaps/", cMapPacked: true,
+        standardFontDataUrl: PDFJS_URL + "standard_fonts/", isEvalSupported: false });
+      return within(task.promise, PDF_WAIT, PDF_BAD_MSG).then(function (doc) {
+        if (doc.numPages >= 1 && doc.numPages <= PDF_PAGES_MAX) return doc;
+        doc.destroy();
+        throw new Error(doc.numPages > PDF_PAGES_MAX ? "PDF 쪽수가 너무 많아요 (" + PDF_PAGES_MAX + "쪽까지)." : PDF_BAD_MSG);
+      }, function (e) {
+        task.destroy();
+        throw new Error(e && e.name === "PasswordException" ? "암호가 걸린 PDF는 올릴 수 없어요." : PDF_BAD_MSG);
+      });
+    });
+  }
+  /** One page as a JPEG no wider or taller than maxSide -> { blob, w, h }. */
+  function renderPdfPage(doc, pageNum, maxSide, quality) {
+    var c = document.createElement("canvas");
+    function free() { c.width = c.height = 0; }
+    return within(doc.getPage(pageNum).then(function (page) {
+      var one = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(4, maxSide / Math.max(one.width, one.height)) });
+      c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height));
+      var g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      // "print" does not wait for screen frames, which a page in the background never gets
+      return page.render({ canvasContext: g, viewport: vp, intent: document.hidden ? "print" : "display" }).promise.then(function () {
+        var w = c.width, h = c.height;
+        return new Promise(function (resolve, reject) {
+          c.toBlob(function (b) { if (b) resolve({ blob: b, w: w, h: h }); else reject(new Error(PDF_BAD_MSG)); }, "image/jpeg", quality);
+        });
+      });
+    }), PDF_WAIT, PDF_BAD_MSG).then(function (out) { free(); return out; }, function () { free(); throw new Error(PDF_BAD_MSG); });
+  }
+  function isImgFile(f) { return /^image\/(jpeg|png|webp)$/.test(f.type); }
+  /** Some Android pickers give no type, so the name counts too; what the file really is, its first bytes say (preparePdf). */
+  function isPdfFile(f) { return f.type === MIME.pdf || (!isImgFile(f) && /\.pdf$/i.test(f.name || "")); }
+  /** A PDF goes up as it is, with pictures of page 1 for the tile and the viewer (always both: the viewer shows the mid
+   *  one without fetching the file). */
+  function preparePdf(u) {
+    if (u.file.size > PDF_BYTES_MAX) return Promise.reject(new Error("PDF가 너무 커요 (5MB까지)."));
+    return new Response(u.file).arrayBuffer().then(null, function () { throw new Error(PDF_BAD_MSG); }).then(function (buf) {
+      // the server's rule: refused here before the library is loaded for a file that is no PDF
+      if (String.fromCharCode.apply(null, new Uint8Array(buf.slice(0, 5))) !== "%PDF-") throw new Error(PDF_BAD_MSG);
+      return openPdfDoc(buf).then(function (doc) {
+        function end() { doc.destroy(); }
+        function mid(sizes) {   // the server takes a mid of 1 MB at most
+          return renderPdfPage(doc, 1, sizes[0][0], sizes[0][1]).then(function (m) {
+            return m.blob.size <= 1048576 || sizes.length === 1 ? m : mid(sizes.slice(1));
+          });
+        }
+        return renderPdfPage(doc, 1, 480, 0.75).then(function (small) {
+          return mid([[1600, 0.82], [1280, 0.72], [960, 0.6]]).then(function (m) {
+            u.ready = { thumb: small.blob, blob: new Blob([buf], { type: MIME.pdf }), mid: m.blob, w: m.w, h: m.h, pg: doc.numPages, pdf: true };
+            u.url = URL.createObjectURL(small.blob); paintUp(u);
+          });
+        }).then(end, function (e) { end(); throw e; });
+      });
+    });
+  }
   /** The thumbnail and the picture to send: the file as it is when small enough (text stays sharp), else made smaller. */
   function prepare(u) {
     if (u.ready) return Promise.resolve();
+    if (isPdfFile(u.file)) return preparePdf(u);
     var LIMIT = 4 * 1048576;
     return decodeImage(u.file).then(function (img) {
       return toJpeg(img, 480, 0.75).then(function (small) {
@@ -4673,8 +4771,8 @@ body.gated { overflow: hidden; }
   /** One JSON line, then the thumbnail's bytes, the picture's, and the mid-size copy's (only to a server that said it takes
    *  one: an older one would keep it as part of the picture). A retry sends the same id: never a second copy. */
   function sendPhoto(u) {
-    var mid = GAL.mid ? u.ready.mid : null;
-    var head = JSON.stringify({ store: u.store, dev: lsGet(K_DEV) || "", member: u.member, token: tok(u.member), id: u.id, t: u.title, w: u.ready.w, h: u.ready.h, thumb: u.ready.thumb.size, mid: mid ? mid.size : undefined }) + "\n";
+    var mid = GAL.mid || u.ready.pdf ? u.ready.mid : null;
+    var head = JSON.stringify({ store: u.store, dev: lsGet(K_DEV) || "", member: u.member, token: tok(u.member), id: u.id, t: u.title, w: u.ready.w, h: u.ready.h, thumb: u.ready.thumb.size, mid: mid ? mid.size : undefined, pg: u.ready.pg }) + "\n";
     return new Promise(function (resolve, reject) {
       var x = new XMLHttpRequest();
       x.open("POST", GAL.base + "/api/photo");
@@ -4700,7 +4798,7 @@ body.gated { overflow: hidden; }
       upOk++; LOCAL[photo.id] = u.url; LOCAL_STORE[photo.id] = u.store;
       if (u.ready) {
         if (u.ready.thumb) picPut(u.store, photo.id, "t", u.ready.thumb);
-        if (u.ready.blob) picPut(u.store, photo.id, "f", u.ready.blob);
+        if (u.ready.blob) picPut(u.store, photo.id, u.ready.pdf ? "p" : "f", u.ready.blob);   // "f" is what <img> shows
         if (photo.m && u.ready.mid) picPut(u.store, photo.id, "m", u.ready.mid);
       }
       dropUp(u);
@@ -5249,8 +5347,8 @@ body.gated { overflow: hidden; }
     return !DRAG && !$("gal").hidden && $("galView").hidden && !document.querySelector("#pwSheet:not([hidden]), #picker:not([hidden]), #confirm:not([hidden]), #storeSheet:not([hidden])");
   }
   function galTake(files) {
-    var ok = Array.prototype.filter.call(files, function (f) { return /^image\/(jpeg|png|webp)$/.test(f.type); });
-    if (!ok.length) { snack("JPG · PNG · WEBP 사진만 올릴 수 있어요."); return; }
+    var ok = Array.prototype.filter.call(files, function (f) { return isImgFile(f) || isPdfFile(f); });
+    if (!ok.length) { snack("JPG · PNG · WEBP 사진과 PDF만 올릴 수 있어요."); return; }
     var m = memberOf(S.me);
     if (!m) openPicker();
     else if (needPw(m)) openPw("login", m.full);
