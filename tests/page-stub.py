@@ -110,13 +110,15 @@ stub = r'''
     var y = +m.slice(0, 4), mm = +m.slice(5, 7), prev = new Date(Date.UTC(y, mm - 1, 0)).toISOString().slice(0, 10), next = new Date(Date.UTC(y, mm, 1)).toISOString().slice(0, 10);
     return function (s) { return (s[2] >= prev && s[2] <= m + "-31") || (s[2] === next && s[4] === "00:00"); };
   }
+  /* ?pastver=N: last month has one untagged 폐기 row named 검증 상품 vN (a changed past month = another N) */
+  function pastRows(m) { return Q.get("pastver") && m === prevMon ? [[1001, "pv" + Q.get("pastver"), prevMon + "-15 12:00:00", "검증 상품 v" + Q.get("pastver"), 1, 1200, 1200, 2000, "폐기", "김성휘", "김성휘", prevMon + "-15", "", ""]] : []; }
   function month(st, m, me) {
     var o = DB[st];
     var others = STORES.filter(function (x) { return x.id !== st; }).map(function (x) {
       return { id: x.id, short: x.short, shifts: DB[x.id].shifts.filter(win(m)).map(function (s) { return [s[2], s[3], s[4], s[5]]; }), eat: m === mon ? eatOf(DB[x.id].rows) : { rows: [], todo: [0, 0] } };
     });
     var ok = m === mon, closed = !ok && Q.get("closed") ? { at: mon + "-02 00:01", rows: [["김성휘", 3, 3600, 5, 6000, 1, 1100, 10000], ["전병훈", 1, 1200, 2, 2400, 0, 0, 4000]], todo: [4, 4800] } : null;
-    var out = { version: String(o.ver), store: st, month: m, rows: ok ? o.rows : [], cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), offs: (o.offs || []).filter(function (x) { return win(m)([0, 0, x[0], 0, x[1]]); }), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
+    var out = { version: String(o.ver) + (m === prevMon && Q.get("pastver") ? "p" + Q.get("pastver") : ""), store: st, month: m, rows: ok ? o.rows : pastRows(m), cancels: [], closed: closed, shifts: o.shifts.filter(win(m)), offs: (o.offs || []).filter(function (x) { return win(m)([0, 0, x[0], 0, x[1]]); }), usual: USUAL, usualEnd: USUAL_END, members: o.members, others: others };
     return Q.get("own") && (!Q.get("admin") || VIEW === "name") ? ownView(out, me) : out;
   }
   /* ?own=1: 등급 on (서버 viewFor_ 와 같음): 김성휘 = 관리자, the rest 직원 see their own 취식 only */
@@ -136,7 +138,7 @@ stub = r'''
   var HN_SEQ = 3;
   HOBY[d(1) + "|01|2640"] = "전병훈";
   var F = {
-    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined, share: shareOf(st, me) || undefined }, month: month(st, mon, me) }; },
+    getBoot: function (st, me, tok) { return { init: { members: DB[st].members, months: Q.get("closed") || Q.get("edge") || Q.get("pastver") ? [mon, prevMon] : [mon], version: String(DB[st].ver), live: { label: st === "25377" ? "21:31" : "", off: false, error: false, added: 0, wait: st === "25377" ? "" : st === "31949" ? "pw" : "adapter" }, store: st, stores: STORES, meOk: true, admin: Q.get("admin") ? { wait: ACC.filter(function (a) { return a.s === "wait"; }).length, view: VIEW } : undefined, share: shareOf(st, me) || undefined }, month: month(st, mon, me) }; },
     getShare: function (st, me) { return shareOf(st, me); },
     setShare: function (st, me, tok, x) {
       if (Q.get("sharefail")) throw new Error("다른 분이 먼저 고쳤어요 (stub)");
@@ -304,10 +306,22 @@ stub = r'''
     { id: "c3".repeat(16), t: "", by: "이국환", at: d(9) + " 22:05" }] };
   var GONE = {}, FAILED = {};
   try { PH = JSON.parse(sessionStorage.getItem("stubPH")) || PH; } catch (e) {}
+  // ?galn=N: N pictures with ids 0000…, 0101… (hex of i, 32 characters); ?galonly=id,id: keep only those (a picture deleted on the server)
+  if (Q.get("galn")) PH["25377"] = Array.apply(null, Array(Number(Q.get("galn")))).map(function (x, i) { return { id: ("0" + i.toString(16)).slice(-2).repeat(16), t: "사진 " + (i + 1), by: "김성휘", at: d(1) + " 09:" + ("0" + i).slice(-2) }; });
+  if (Q.get("galonly")) PH["25377"] = PH["25377"].filter(function (p) { return Q.get("galonly").split(",").indexOf(p.id) >= 0; });
   function keep() { sessionStorage.setItem("stubPH", JSON.stringify(PH)); }
+  // photo links: e = expiry in MILLISECONDS (Date.now()), like Code.gs / vm. Default: one link kept for 12 h (a revisit gets the same one).
+  // ?linkexp=1: already expired. ?linkv=N: a renewed link (new signature s=stubN, 12 h from now).
+  function photoQ() {
+    if (Q.get("linkexp")) return "e=1&s=stub";
+    if (Q.get("linkv")) return "e=" + (Date.now() + 12 * 3600000) + "&s=stub" + Q.get("linkv");
+    var le = Number(localStorage.getItem("stubLE"));
+    if (!(le > Date.now() + 3600000)) { le = Date.now() + 12 * 3600000; localStorage.setItem("stubLE", String(le)); }
+    return "e=" + le + "&s=stub";
+  }
   function lead(me) { return me === "김성휘" || !!Q.get("admin"); }
   function photos(st, me) {
-    return { base: location.origin, mv: !!me || !!Q.get("admin"), max: Number(Q.get("galmax") || 300), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", m: !!Q.get("galm"), ed: p.by === me || lead(me), q: "e=1&s=stub" }, p); }) };
+    return { base: location.origin, mv: !!me || !!Q.get("admin"), max: Number(Q.get("galmax") || 300), list: (PH[st] || []).map(function (p) { return Object.assign({ w: 900, h: 1200, n: 50000, x: "png", m: !!Q.get("galm"), ed: p.by === me || lead(me), q: photoQ() }, p); }) };
   }
   F.getPhotos = function (st, me) { if (Q.get("galerr")) throw new Error("사진 목록을 읽지 못했어요 (stub)"); return photos(st, me); };
   F.movePhoto = function (st, id, next, me) {
@@ -364,6 +378,7 @@ stub = r'''
       api: function (st, fn, args, dev) {
         calls.push(st + ":" + fn);
         setTimeout(function () {
+          if (navigator.onLine === false) { bad(new Error("인터넷에 연결되지 않았어요 (stub)")); return; }   // ?offline: Playwright set_offline
           if (fn !== "getPage" && fn !== "gPoll" && !/^g:/.test(dev || "")) { bad(new Error("[접근] Google 계정으로 들어와 주세요.")); return; }
           if (FAIL > 0 && fn === "getBoot") { FAIL--; bad(new Error("stub fail")); return; }
           if (!DB[st]) { bad(new Error("없는 점포예요. 점포를 다시 골라 주세요.")); return; }
@@ -384,6 +399,7 @@ stub = r'''
     window.fetch = function (url, opt) {
       if (url !== window.CHWISIK_API) return realFetch.apply(this, arguments);
       var b = JSON.parse(opt.body);
+      if (navigator.onLine === false) return Promise.reject(new TypeError("Failed to fetch"));
       return new Promise(function (resolve) {
         calls.push((b.store || "") + ":" + b.fn);
         setTimeout(function () {

@@ -174,7 +174,7 @@ def run(browser, touch):
     ctx, p = open_page(browser, touch, modes={(A1, "f"): "hold"})
     open_photo(p, A1)
     v = view(p)
-    ok(tag + " slow: the small picture at once, blurred", v["soft"] and "blur" in v["blur"] and "/t?" in v["src"], v)
+    ok(tag + " slow: the small picture at once, blurred", v["soft"] and "blur" in v["blur"] and ("/t?" in v["src"] or v["src"].startswith("blob:")), v)   # blob: = the kept thumbnail (IndexedDB)
     p.wait_for_timeout(500)
     v = view(p)
     ok(tag + " slow: pill with spinner text and percent", v["pill"] and "선명한 사진 불러오는 중" in v["text"] and "%" in v["text"] and not v["retry"], v)
@@ -208,10 +208,11 @@ def run(browser, touch):
     p.wait_for_timeout(400)
     v = view(p)
     ok(tag + " step: B stays on screen, no pill", v["src"] == b_src and not v["pill"] and p.inner_text("#gvPos").replace(" ", "") == "2/3", v)
-    MODE[(C3, "f")] = "hold"
-    press(p, "#gvX")
-    p.evaluate("() => { window.PILL = 0; }")
-    del p.failed[:]
+    ctx.close()
+
+    # closing while C3's original is still on its way gives the download up. A fresh page: B2's
+    # neighbour step would have kept C3's original in IndexedDB before a hold could be set on it.
+    ctx, p = open_page(browser, touch, modes={(C3, "f"): "hold"})
     open_photo(p, C3)
     p.wait_for_timeout(400)
     press(p, "#gvX")
