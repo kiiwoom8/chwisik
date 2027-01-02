@@ -4653,7 +4653,7 @@ body.gated { overflow: hidden; }
     }).then(null, function () {});
   }
   /* ----- PDF: pdf.js draws the pages. Nothing of it is loaded until a PDF is picked or opened. ----- */
-  var PDF_BYTES_MAX = 5 * 1048576, PDF_PAGES_MAX = 1000, PDF_WAIT = 30000, PDF_LIB_WAIT = 90000;
+  var PDF_BYTES_MAX = 5 * 1048576, PDF_PAGES_MAX = 1000, PDF_WAIT = 30000, PDF_LIB_WAIT = 60000;
   var PDFJS_URL = window.CHWISIK_PDFJS_URL || "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/";
   var PDFJS_MAIN = "legacy/build/pdf.min.mjs", PDFJS_WORKER = "legacy/build/pdf.worker.min.mjs";
   var PDFJS_SRI = {};   // this page holds staff sign-ins: code from the CDN runs only if it is byte for byte the checked one
@@ -4668,8 +4668,10 @@ body.gated { overflow: hidden; }
       promise.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
     });
   }
-  function pdfScript(path) {
-    return fetch(PDFJS_URL + path, window.CHWISIK_PDFJS_URL ? {} : { integrity: PDFJS_SRI[path] }).then(function (r) {
+  function pdfScript(path, signal) {
+    var opts = window.CHWISIK_PDFJS_URL ? {} : { integrity: PDFJS_SRI[path] };
+    if (signal) opts.signal = signal;
+    return fetch(PDFJS_URL + path, opts).then(function (r) {
       if (!r.ok) throw new Error(PDF_NET_MSG);
       return r.blob();
     }).then(function (b) { return URL.createObjectURL(new Blob([b], { type: "text/javascript" })); },
@@ -4679,14 +4681,15 @@ body.gated { overflow: hidden; }
   function pdfLib() {
     if (window.CHWISIK_PDFJS) return Promise.resolve(window.CHWISIK_PDFJS);
     if (pdfLibP) return pdfLibP;
-    pdfLibP = within(Promise.all([pdfScript(PDFJS_MAIN), pdfScript(PDFJS_WORKER)]).then(function (urls) {
+    var ctl = window.AbortController ? new AbortController() : null, signal = ctl ? ctl.signal : null;
+    pdfLibP = within(Promise.all([pdfScript(PDFJS_MAIN, signal), pdfScript(PDFJS_WORKER, signal)]).then(function (urls) {
       // import() made from text: written out, it would be a syntax error on an old WebView and stop the whole page
       return new Promise(function (resolve) { resolve(new Function("u", "return import(u)")(urls[0])); }).then(function (lib) {
         lib.GlobalWorkerOptions.workerSrc = urls[1];
         return lib;
       }, function () { throw new Error("이 기기에서는 PDF를 열 수 없어요."); });
     }), PDF_LIB_WAIT, PDF_NET_MSG);
-    pdfLibP.then(null, function () { pdfLibP = null; });
+    pdfLibP.then(null, function () { pdfLibP = null; if (ctl) ctl.abort(); });   // a download still hanging is given up
     return pdfLibP;
   }
   /** -> the open document of `bytes` (ArrayBuffer or Uint8Array; copied, pdf.js takes over what it is given). The caller
