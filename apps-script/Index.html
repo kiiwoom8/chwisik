@@ -1117,7 +1117,7 @@ body.gated { overflow: hidden; }
     document.body.classList.add("gated");
     setAdmin(null);
     $("gate").hidden = false;
-    MONTHS = {}; monthsGen++;   // (the kept months went with the chwisik.cache keys above)
+    MONTHS = {}; monthsGen++; opened = "";   // (the kept months went with the chwisik.cache keys above)
     // a service worker from before v4 answers every navigation with the page, so it would open the page instead of
     // login.html: have the browser fetch the new one now, before the button is tapped
     try { if (navigator.serviceWorker && API) navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update(); }).catch(function () {}); } catch (e) {}
@@ -3829,7 +3829,7 @@ body.gated { overflow: hidden; }
     loadIdentity();
     S.busy = 0; PEND = {}; S.refreshing = false; pend(-S.pend);
     S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
-    S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {}; monthsGen++;
+    S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {}; monthsGen++; opened = "";
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {}; HO_NEW = {}; HO_AGAIN = "";
     S.share = null; SH_SEQ++; SHE = null;
     ["picker", "pwSheet", "shiftEd", "hoNoteEd", "shareEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
@@ -5663,13 +5663,14 @@ body.gated { overflow: hidden; }
       else if (mon) { MONTHS[mon.month] = mon; saveCache(mon); }
       if (again) render();
       else if (!S.ready) { S.ready = true; render(); arrive(); }
-      if (init.meOk === false) forgetMonths();
+      var refused = init.meOk === false && name === (S.me || name);   // the answer is about the name asked with, not one picked since
+      if (refused) forgetMonths();
       var checked = memberOf(name);
       if (checked && checked.hasPw && tok(name) === token) {
         if (init.meOk === false) setTok(name, "");
         else if (token && lsGet(tokenKey(name)) === null) setTok(name, token);
       }
-      if (again) load(!S.ready);   // the month on screen: has it changed?
+      if (again) load(!S.ready || refused);   // the month on screen: has it changed?
       afterBoot(init, name);
       if (started) return;
       started = true;
@@ -5709,7 +5710,7 @@ body.gated { overflow: hidden; }
       else if (carried) { choose(carried.full); snack(carried.full + " 님으로 볼게요."); }
       else openPicker();
     }
-    else if (init && init.meOk === false && !tok(S.me)) openPw("login", S.me);
+    else if (init && init.meOk === false && checkedName === S.me && !tok(S.me)) openPw("login", S.me);
   }
   $("failRetry").addEventListener("click", function () { bootTries = 0; boot(); });
   window.addEventListener("online", function () {
