@@ -1102,6 +1102,7 @@ body.gated { overflow: hidden; }
     document.body.classList.add("gated");
     setAdmin(null);
     $("gate").hidden = false;
+    MONTHS = {}; monthsGen++;   // (the kept months went with the chwisik.cache keys above)
     // a service worker from before v4 answers every navigation with the page, so it would open the page instead of
     // login.html: have the browser fetch the new one now, before the button is tapped
     try { if (navigator.serviceWorker && API) navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update(); }).catch(function () {}); } catch (e) {}
@@ -2652,10 +2653,12 @@ body.gated { overflow: hidden; }
     render();
   }
   function send(r, type, prev, asMember, note) {
+    var me = S.me;
     busy(1);
-    run("setTag", r[0], r[1], type, asMember || S.me, S.month, note || "", S.me, tok()).then(function (res) {
+    run("setTag", r[0], r[1], type, asMember || me, S.month, note || "", me, tok()).then(function (res) {
       busy(-1);
-      if (S.busy === 0 && res) take(res);
+      outdated(res);
+      if (S.busy === 0 && res) { if (me === S.me) take(res); else load(true); }
       setOnline(true);
     }, function (e) {
       busy(-1);
@@ -2682,7 +2685,7 @@ body.gated { overflow: hidden; }
    *  taken (the server may run two calls in either order), and not at all if it was refused.
    *  Resolves true when the server took it. */
   function shiftCall(fn, args, key, ok, bad, after) {
-    var keys = [].concat(key), store = sid();
+    var keys = [].concat(key), store = sid(), me = S.me;
     busy(1); keys.forEach(function (k) { PEND[k] = (PEND[k] || 0) + 1; });
     function send(first) {
       if (first === false) return false;
@@ -2691,10 +2694,11 @@ body.gated { overflow: hidden; }
     }
     return (after ? after.then(send) : send()).then(function (res) {
       keys.forEach(unpend); busy(-1);
-      if (res === false) { if (S.busy === 0) load(true); else render(); return false; }
+      if (res === false) { render(); if (S.busy === 0) load(true); return false; }
       setOnline(true);
       if (ok) ok(res);
-      if (S.busy === 0) take(res, true); else render();
+      outdated(res);
+      if (S.busy) render(); else if (me === S.me) take(res, true); else { render(); load(true); }
       return true;
     }, function (e) {
       keys.forEach(unpend); busy(-1);
@@ -3096,7 +3100,7 @@ body.gated { overflow: hidden; }
     run("setOwnerView", next).then(function () {
       if (seq !== viewSeq) return;
       item.classList.remove("pending");
-      MONTHS = {}; load(true); shLoad();
+      forgetMonths(); render(); load(true); shLoad();
     }, function (e) {
       if (seq !== viewSeq) return;
       item.classList.remove("pending");
@@ -3449,7 +3453,7 @@ body.gated { overflow: hidden; }
         confirmBox("백업에서 되살리기", b.when + " 백업으로 모든 시트를 바꿔요. 지금 내용은 먼저 [되살리기 직전] 백업에 남겨요.", "되살리기", true, function () {
           admAct(go, "adminRestore", [b.slot, null], function (r) {
             snack("되살렸어요: " + ((r && r.done) || []).join(", "));
-            admFetch(true); MONTHS = {}; refresh();
+            admFetch(true); forgetMonths(); refresh();
           });
         });
       });
@@ -3544,7 +3548,7 @@ body.gated { overflow: hidden; }
     if (!st || !m) return;
     confirmBox("월 마감 다시 하기", (name ? name.textContent + " · " : "") + m + "\n그 달 합계를 지금 폐기목록 숫자로 다시 적어요.", "다시 하기", true, function () {
       admOut("admCloseOut", "");
-      admAct(btn, "adminReclose", [st, m], function (r) { admOut("admCloseOut", r); MONTHS = {}; }, function (t) { admOut("admCloseOut", t, true); });
+      admAct(btn, "adminReclose", [st, m], function (r) { admOut("admCloseOut", r); forgetMonths(); }, function (t) { admOut("admCloseOut", t, true); });
     });
   });
   $("admBak").addEventListener("click", function () {
@@ -3571,7 +3575,7 @@ body.gated { overflow: hidden; }
       admAct(btn, "adminClearPw", [n], function (r) {
         admOut("admPwOut", r);
         var m = memberOf(n); if (m) m.hasPw = false;   // the next load brings the real list
-        if (S.me === n) { MONTHS = {}; refresh(); }
+        if (S.me === n) { forgetMonths(); refresh(); }
       }, function (t) { admOut("admPwOut", t, true); });
     });
   });
@@ -3639,16 +3643,77 @@ body.gated { overflow: hidden; }
 
   /* ---------- data ---------- */
   var MONTHS = {};   // months seen in this session (this store): going back to one draws at once, then checks its version
+  /* Past months are also kept on the phone (chwisik.cache.m.<store>.<yyyy-MM> = {at, me, month}; this month is in
+     K("cache")), so after a restart or offline they draw at once too, then only ask whether they changed. The newest
+     KEPT_MAX seen over all stores; gate() removes them with every chwisik.cache*. */
+  var KEPT = "chwisik.cache.m.", KEPT_MAX = 6, KEPT_CHARS = 600000, monthsGen = 0;
+  function keptKey(m) { return KEPT + sid() + "." + m; }
+  function keptKeys() {
+    var out = [];
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(KEPT) === 0) out.push(k); } } catch (e) {}
+    return out;
+  }
+  function keptAt(k) { var m = /^\{"at":(\d+)/.exec(lsGet(k) || ""); return m ? +m[1] : 0; }
+  function dropKept() { keptKeys().forEach(lsDel); }
+  /** What was seen no longer holds (another name or view, sheets rewritten): drop it in memory and on the phone. */
+  function forgetMonths() { MONTHS = {}; monthsGen++; dropKept(); }
+  /** setItem that gives up the kept months before it gives up: they never crowd out what the page needs. */
+  function lsPut(k, v) {
+    try { localStorage.setItem(k, v); return true; } catch (e) {}
+    dropKept();
+    try { localStorage.setItem(k, v); return true; } catch (e) { return false; }
+  }
+  function keepMonth(res) {
+    if (gateOn || !S.me || !(res.month < curMonth())) return;
+    var key = keptKey(res.month), v = JSON.stringify({ at: Date.now(), me: S.me, month: res });
+    lsDel(key);
+    if (v.length > KEPT_CHARS) return;
+    var old = keptKeys().sort(function (a, b) { return keptAt(a) - keptAt(b); });
+    while (old.length >= KEPT_MAX) lsDel(old.shift());
+    lsSet(key, v);
+  }
+  /** A save answered for a month no longer on screen: what is held of that month is from before the save. */
+  function outdated(res) {
+    if (!res || !res.month || res.month === S.month || (res.store && res.store !== sid())) return;
+    delete MONTHS[res.month]; lsDel(keptKey(res.month));
+  }
+  /** Month m of this store as the picked name last saw it, or null. */
+  function keptMonth(m) {
+    var key = keptKey(m), raw = lsGet(key);
+    if (!raw) return null;
+    try {
+      var c = JSON.parse(raw), r = c.month;
+      if (r.month !== m || (r.store && r.store !== sid()) || !Array.isArray(r.rows)) throw 0;
+      return c.me === S.me ? r : null;   // 다른 이름이 본 것은 안 씀
+    } catch (e) { lsDel(key); return null; }
+  }
+  /** Once per page, a little after the first getBoot: last month is fetched quietly, so ‹ draws at once too. */
+  function prefetchLastMonth() {
+    var m = addMonths(curMonth(), -1), store = sid(), me = S.me, gen = monthsGen;
+    if (document.hidden || gateOn || S.busy || S.pend || !me || needPw(memberOf(me)) || MONTHS[m] || keptMonth(m)) return;
+    run("getMonth", m, "", false, me, tok(me)).then(function (res) {
+      if (!res || res.month !== m || store !== sid() || me !== S.me || gen !== monthsGen || MONTHS[m]) return;
+      MONTHS[m] = res; keepMonth(res);
+    }, function () {});
+  }
+  /** A month answer as the page holds it in S. */
+  function monthParts(r) {
+    return { rows: r.rows, cancels: r.cancels || [], shifts: r.shifts || [], offs: r.offs || [], others: r.others || [], closed: r.closed && !Array.isArray(r.closed) && Array.isArray(r.closed.rows) ? r.closed : null, own: typeof r.own === "string" ? r.own : null, usual: r.usual || {}, usualEnd: r.usualEnd || {}, members: r.members || S.members };
+  }
   function take(res, force) {
     if (!res || res.month !== S.month || (res.store && res.store !== sid())) return;
     if (!force && S.busy) return;
-    var first = !S.ready;
+    var first = !S.ready, parts = monthParts(res), k;
+    // an answer that says what is on the screen redraws nothing; the rows drawn stay the ones S holds
+    var same = !force && !first && Object.keys(parts).every(function (n) { return JSON.stringify(parts[n]) === JSON.stringify(S[n]); });
     S.ready = true; S.failed = false;
-    S.version = res.version; S.rows = res.rows; S.cancels = res.cancels || []; S.shifts = res.shifts || []; S.offs = res.offs || []; S.others = res.others || []; S.closed = res.closed && !Array.isArray(res.closed) && Array.isArray(res.closed.rows) ? res.closed : null; S.own = typeof res.own === "string" ? res.own : null; S.usual = res.usual || {}; S.usualEnd = res.usualEnd || {}; if (res.members) S.members = res.members;
+    S.version = res.version;
+    for (k in parts) { if (same) res[k] = S[k]; else S[k] = parts[k]; }
     MONTHS[res.month] = res;
-    render();
+    if (!same) render();
     if (first) arrive();
     saveCache(res);
+    keepMonth(res);
   }
   /** The lists rise in softly the first time their data is drawn (after the loading screen). */
   function arrive() {
@@ -3658,7 +3723,7 @@ body.gated { overflow: hidden; }
   /* Last data seen (per store), so the next start draws at once and fixes itself when the server answers. */
   function saveCache(res) {
     if (res.month !== S.months[0]) return;
-    lsSet(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res, me: S.me }));
+    lsPut(K("cache"), JSON.stringify({ months: S.months, live: S.live, month: res, me: S.me }));
   }
   function loadCache() {
     try {
@@ -3672,12 +3737,12 @@ body.gated { overflow: hidden; }
   /** force: ask for the data even if the version is the same. fresh: also skip the server's kept answer (manual refresh). */
   function load(force, fresh) {
     if (S.busy || !S.month) return Promise.resolve();
-    var month = S.month, bar = force;
+    var month = S.month, me = S.me, bar = force;
     if (bar) pend(1);
-    return run("getMonth", month, force ? "" : S.version, !!fresh, S.me, tok(S.me)).then(function (res) {
+    return run("getMonth", month, force ? "" : S.version, !!fresh, me, tok(me)).then(function (res) {
       if (bar) pend(-1);
       setOnline(true);
-      if (res && S.busy === 0 && month === S.month) take(res);
+      if (res && S.busy === 0 && month === S.month && me === S.me) take(res);
     }, function () { if (bar) pend(-1); setOnline(false); });
   }
   /** Ask the server to pull today's 폐기 from BGF (it throttles to once per 50 s for everyone). */
@@ -3716,7 +3781,7 @@ body.gated { overflow: hidden; }
     if (was !== full) S.share = null;
     S.me = full; lsSet(K("me"), S.me); $("picker").hidden = true; S.who = ""; render(); installUrl();
     shLoad();   // the 지분 tab goes by the name (and its password)
-    if (was !== full) { MONTHS = {}; load(true); }   // 등급에 따라 보이는 취식이 달라서 (직원 = 자기 취식만) 새로 받음
+    if (was !== full) { forgetMonths(); load(true); }   // 등급에 따라 보이는 취식이 달라서 (직원 = 자기 취식만) 새로 받음
     galSignedIn(full);
   }
 
@@ -3757,7 +3822,7 @@ body.gated { overflow: hidden; }
     loadIdentity();
     S.busy = 0; PEND = {}; S.refreshing = false; pend(-S.pend);
     S.months = []; S.month = ""; S.version = ""; S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.others = []; S.closed = null; S.usual = {}; S.usualEnd = {}; S.members = [];
-    S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {};
+    S.live = null; S.who = ""; S.q = ""; $("q").value = ""; S.ready = false; S.failed = false; S.online = true; MONTHS = {}; monthsGen++;
     HO = {}; HO_AT = {}; HO_ERR = {}; HO_BUSY = {}; HO_OPEN = {}; HO_NEW = {}; HO_AGAIN = "";
     S.share = null; SH_SEQ++; SHE = null;
     ["picker", "pwSheet", "shiftEd", "hoNoteEd", "shareEd", "confirm"].forEach(function (x) { $(x).hidden = true; });
@@ -4751,7 +4816,9 @@ body.gated { overflow: hidden; }
    *  fresh = a refresh: always ask, past the server's kept answer. Returns the load's promise. */
   function showMonth(m, fresh) {
     S.month = m;
-    if (MONTHS[m]) { take(MONTHS[m], true); window.scrollTo(0, 0); return load(!!fresh, fresh); }
+    var seen = MONTHS[m];
+    if (!seen) { seen = keptMonth(m); if (seen && S.members.length) seen.members = S.members; }   // the names as of now, not as of then
+    if (seen) { take(seen, true); window.scrollTo(0, 0); return load(!!fresh, fresh); }
     S.rows = []; S.cancels = []; S.shifts = []; S.offs = []; S.others = []; S.closed = null; S.version = ""; S.ready = false; render();
     return load(true, fresh);
   }
@@ -4939,7 +5006,7 @@ body.gated { overflow: hidden; }
     if (!pendingPage || reloadingPage || document.hidden || writesInFlight || snackUndoFn || UP.length ||
         document.querySelector(".sheet:not([hidden])") || document.activeElement === $("q")) return;
     // Only reload once the loader can read the new page. Storage can be full or disabled.
-    try { localStorage.setItem("chwisik.page", JSON.stringify(pendingPage)); } catch (e) { return; }
+    if (!lsPut("chwisik.page", JSON.stringify(pendingPage))) return;
     reloadingPage = true;
     location.reload();
   }
@@ -4991,6 +5058,7 @@ body.gated { overflow: hidden; }
       setOnline(true); status("");
       if (res.month) take(res.month, true);
       if (!S.ready) { S.ready = true; render(); arrive(); }
+      if (init.meOk === false) forgetMonths();
       var checked = memberOf(name);
       if (checked && checked.hasPw && tok(name) === token) {
         if (init.meOk === false) setTok(name, "");
@@ -4999,6 +5067,7 @@ body.gated { overflow: hidden; }
       afterBoot(init, name);
       if (started) return;
       started = true;
+      setTimeout(prefetchLastMonth, 3000);
       setInterval(function () { if (!document.hidden && S.month) load(false); }, POLL_MS);
       setInterval(function () { if (!document.hidden) refreshLive(); }, LIVE_MS);
       setInterval(function () { if (!document.hidden && !S.busy && S.view === "shift") render(); }, 60000);
