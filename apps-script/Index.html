@@ -3972,10 +3972,17 @@ body.gated { overflow: hidden; }
           db.onclose = function () { picDbP = null; };
           resolve(db);
         };
-        req.onerror = function () { picDbP = Promise.resolve(null); resolve(null); };
+        req.onerror = req.onblocked = function () { picDbP = Promise.resolve(null); resolve(null); };
       } catch (e) { picDbP = Promise.resolve(null); resolve(null); }
     });
     return picDbP;
+  }
+  function picOpenTimed() {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(null); } }, PIC_WAIT);
+      picOpen().then(function (db) { if (!done) { done = true; clearTimeout(timer); resolve(db); } });
+    });
   }
   function picCap() {
     return new Promise(function (resolve) {
@@ -4086,17 +4093,17 @@ body.gated { overflow: hidden; }
     return p;
   }
   function picPut(store, id, kind, blob) {
-    if (picNoWrite || !store || !id || !kind || !blob || typeof blob.size !== "number" || blob.size <= 0) return Promise.resolve();
+    if (gateOn || picNoWrite || !store || !id || !kind || !blob || typeof blob.size !== "number" || blob.size <= 0) return Promise.resolve();
     var gen = picGen, key = picKey(store, id, kind), need = blob.size;
     return picEnq(function () {
-      if (picNoWrite || gen !== picGen) return;
-      return Promise.all([picOpen(), picCap()]).then(function (both) {
+      if (gateOn || picNoWrite || gen !== picGen) return;
+      return Promise.all([picOpenTimed(), picCap()]).then(function (both) {
         var db = both[0], cap = both[1];
-        if (!db || picNoWrite || gen !== picGen || need > cap) return;
+        if (!db || gateOn || picNoWrite || gen !== picGen || need > cap) return;
         function tryWrite(retried) {
-          if (picNoWrite || gen !== picGen) return;
+          if (gateOn || picNoWrite || gen !== picGen) return;
           return picReadInfo(db).then(function (items) {
-            if (!items || gen !== picGen) return;
+            if (!items || gateOn || gen !== picGen) return;
             var total = 0, others = [];
             for (var i = 0; i < items.length; i++) {
               if (items[i].key === key) continue;
@@ -4131,12 +4138,12 @@ body.gated { overflow: hidden; }
     }).then(null, function () {});
   }
   function picDel(store, id, kind) {
-    if (!store || !id || !kind) return Promise.resolve();
+    if (gateOn || !store || !id || !kind) return Promise.resolve();
     var gen = picGen, key = picKey(store, id, kind);
     return picEnq(function () {
-      if (gen !== picGen) return;
-      return picOpen().then(function (db) {
-        if (!db || gen !== picGen) return;
+      if (gateOn || gen !== picGen) return;
+      return picOpenTimed().then(function (db) {
+        if (!db || gateOn || gen !== picGen) return;
         return new Promise(function (resolve) {
           try {
             var tx = db.transaction(["pic", "info"], "readwrite");
@@ -4149,14 +4156,14 @@ body.gated { overflow: hidden; }
     }).then(null, function () {});
   }
   function picPrune(store, liveIds) {
-    if (!store) return Promise.resolve();
+    if (gateOn || !store) return Promise.resolve();
     var gen = picGen, live = {};
     if (Array.isArray(liveIds)) { for (var i = 0; i < liveIds.length; i++) live[liveIds[i]] = true; }
     else if (liveIds && typeof liveIds === "object") live = liveIds;
     return picEnq(function () {
-      if (gen !== picGen) return;
-      return picOpen().then(function (db) {
-        if (!db || gen !== picGen) return;
+      if (gateOn || gen !== picGen) return;
+      return picOpenTimed().then(function (db) {
+        if (!db || gateOn || gen !== picGen) return;
         return new Promise(function (resolve) {
           try {
             var tx = db.transaction(["pic", "info"], "readwrite");
@@ -4235,7 +4242,7 @@ body.gated { overflow: hidden; }
     } catch (e) { lsDel(galCacheKey(store)); return null; }
   }
   function saveGalCache(store, me, r) {
-    if (!store || !r || !Array.isArray(r.list)) return;
+    if (gateOn || !store || !r || !Array.isArray(r.list)) return;
     var clean = { base: r.base || GAL.base, mv: !!r.mv, mid: !!r.mid, list: r.list, max: r.max || 300 };
     lsSet(galCacheKey(store), JSON.stringify({ me: me || "", at: Date.now(), r: clean }));
   }
@@ -4424,7 +4431,12 @@ body.gated { overflow: hidden; }
       revokeThumbsExcept(keep, GAL.store);
       picPrune(GAL.store, liveIds);
     }
-    Object.keys(TILE).forEach(function (id) { if (TILE[id].classList.contains("gerr")) delete TILE[id]; });   // try those pictures again
+    Object.keys(TILE).forEach(function (id) {
+      if (TILE[id].classList.contains("gerr")) {
+        if (GAL_IO) try { GAL_IO.unobserve(TILE[id]); } catch (e) {}
+        delete TILE[id];
+      }
+    });   // try those pictures again
     if (fromServer) {
       var waiting = Object.keys(THUMB_WAIT);
       THUMB_WAIT = {};
@@ -4437,6 +4449,11 @@ body.gated { overflow: hidden; }
       if (GV) drawView();
     }
   }
+  function failGalWaiting() {
+    var waiting = Object.keys(THUMB_WAIT);
+    THUMB_WAIT = {};
+    waiting.forEach(function (id) { if (TILE[id]) TILE[id].classList.add("gerr"); });
+  }
   function loadGal() {
     var seq = ++GAL.seq, st = GAL.store, me = S.me || "";
     GAL.listBusy = true;
@@ -4446,9 +4463,7 @@ body.gated { overflow: hidden; }
       if (seq !== GAL.seq || GAL.store !== st || (S.me || "") !== me) return;
       GAL.listBusy = false;
       GAL.err = errMsg(e, "사진을 불러오지 못했어요.");
-      var waiting = Object.keys(THUMB_WAIT);
-      THUMB_WAIT = {};
-      waiting.forEach(function (id) { if (TILE[id]) TILE[id].classList.add("gerr"); });
+      failGalWaiting();
       if (GV) clearWaitingLoads(GV, true);
       drawGal();
     });
@@ -4934,7 +4949,10 @@ body.gated { overflow: hidden; }
     }
     gv.renew = p.id; showPhoto(p);
     run("getPhotos", S.me, tok(S.me)).then(go, function (e) {
-      if (seq === GAL.seq && GAL.store === st) { GAL.listBusy = false; GAL.err = errMsg(e, "사진을 불러오지 못했어요."); }
+      if (seq === GAL.seq && GAL.store === st) {
+        GAL.listBusy = false; GAL.err = errMsg(e, "사진을 불러오지 못했어요.");
+        failGalWaiting();
+      }
       go(null); galFail(e, "사진을 불러오지 못했어요.");
     });
   }
@@ -5033,7 +5051,7 @@ body.gated { overflow: hidden; }
     run("deletePhoto", p.id, true, S.me, tok(S.me)).then(function (r) {
       if (seq === GAL.seq && GAL.store === st && (S.me || "") === me) takeGal(r, true);
       else {
-        saveGalCache(st, me, r);
+        if ((S.me || "") === me) saveGalCache(st, me, r);
         picPrune(st, (r.list || []).map(function (x) { return x.id; }));
       }
       snack("사진을 지웠어요.", function () {
@@ -5041,7 +5059,7 @@ body.gated { overflow: hidden; }
         var back = ++GAL.seq, backMe = S.me || "";
         run("deletePhoto", p.id, false, S.me, tok(S.me)).then(function (r2) {
           if (back === GAL.seq && GAL.store === st && (S.me || "") === backMe) takeGal(r2, true);
-          else saveGalCache(st, backMe, r2);
+          else if ((S.me || "") === backMe) saveGalCache(st, backMe, r2);
         }, function (e) { galFail(e, "되돌리지 못했어요."); });
       });
     }, function (e) { if (GAL.store === st) loadGal(); galFail(e, "지우지 못했어요."); });
@@ -5156,7 +5174,7 @@ body.gated { overflow: hidden; }
         GAL.moves--;
         if (seq === GAL.seq && GAL.store === st && (S.me || "") === member) takeGal(r, true);
         else {
-          saveGalCache(st, member, r);
+          if ((S.me || "") === member) saveGalCache(st, member, r);
           if (!GAL.moves && GAL.store === st) loadGal();   // something else asked meanwhile: read once more
         }
         if (undo) snack("순서를 바꿨어요.", undo);
