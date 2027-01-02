@@ -30,6 +30,7 @@ Goal: staff get an app icon on their phone that opens straight to the list, with
 - **History filters**: by person, by product, by day.
 - ~~Faster start, a proper loading screen~~ Done 2026-11-16 (month answers kept in the cache, tab-shaped skeleton, progress bar, retry). ~~Keep the previous month on the phone too~~ Done 2027-01-02 (the last 6 seen, and the 사진첩 pictures). Next, if it still feels slow: a nicer first screen in the app loader (`app/www/index.html`, needs a new APK). (2026-12-30: the loader now has a failure screen with 다시 시도 and the GS25 blue while loading.)
 - ~~사진첩: pictures per store (manuals, frying times), saved to a phone or PC~~ Done 2026-12-30.
+- ~~사진첩: PDF files with a preview~~ Done 2027-01-02.
 
 ## Phase 3 — Engineering
 

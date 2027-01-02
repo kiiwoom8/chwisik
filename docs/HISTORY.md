@@ -757,3 +757,10 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - **Checked by breaking the page on purpose**, one thing at a time (months or pictures never read back, another name's month shown, the gate or a deletion leaving things, a changed month not renewed, the view switch or a full storage forgetting nothing, same rows redrawn, originals not kept): the matching case fails each time, and the real page passes all 17.
 - **Lesson:** the test commit was pushed without the reviewer's OK, because that OK only covered the page commits. Rule: compare the OKs with the list of commits before a push, tests included, and show that a new test fails on a broken page before trusting its pass.
 - `docs/CODEMAP.md` listed `sw.test.js` twice; the shorter line is gone.
+
+## 2027-01-02 — PDFs in 사진첩
+
+- **Asked:** upload a PDF too, with its preview in the gallery.
+- **Added:** `.pdf` up to 5 MB and 1000 pages. Tiles show page 1 with a `PDF · N쪽` badge, the viewer turns pages, 저장 downloads the file. The phone draws page 1 at upload time and pdf.js (4.10.38, hash-checked) loads only when needed. No new sheet column: 형식 holds `pdf:<pages>`. The backup and the 30-day purge include `.pdf`. Details: DEVNOTES → 사진첩.
+- **Checked:** `node tests/server.test.js` (522), `node vm/test.mjs` (181), `node tests/sw.test.js` (12), `gallery_pdf_test.py` (48, new), `gallery_view_test.py` (88), `gallery_drag_test.py` (51), `cache_test.py` (17).
+- **Not checked:** a real phone, the Android app, a Korean PDF without embedded fonts, the VM after deploy.
