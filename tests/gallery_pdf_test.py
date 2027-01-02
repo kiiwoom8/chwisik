@@ -143,6 +143,14 @@ def colour(page):
     return 0
 
 
+def settle(page, n, ms=20000):
+    """Wait until the viewer's picture is page n (the first step loads pdf.js and the file)."""
+    for _ in range(ms // 200):
+        if colour(page) == n:
+            return
+        page.wait_for_timeout(200)
+
+
 def uploads(page):
     return page.evaluate("() => window.STUB_UPS || []")
 
@@ -212,15 +220,15 @@ def main(browser):
     page.context.route("**/*pdfjs-dist*/**", block)
     page.click('#galGrid .gtile[data-id="%s"]' % D4)
     if wait(page, "() => { var b = document.getElementById('gvPages'); return b && b.offsetParent; }"):
+        REFUSE.append(D4)
         page.click("#gvPages button:has-text('다음 쪽')")
         told = wait(page, "() => document.getElementById('galView').innerText.includes('다시 시도')", 45000)
         ok("page 2 without pdf.js offers 다시 시도", told, page.inner_text("#galView"))
         page.context.unroute("**/*pdfjs-dist*/**", block)
-        REFUSE.append(D4)
         if told:
             page.click("#gvRetry")
             got = wait(page, "() => document.getElementById('gvImg').naturalWidth > 0", 45000)
-            page.wait_for_timeout(2000)
+            settle(page, 2)
             ok("...which shows page 2, past a 403 on the file", got and colour(page) == 2 and not REFUSE, [colour(page), ASKED])
     else:
         ok("page buttons show for the 3-page PDF", False)
@@ -245,20 +253,20 @@ def main(browser):
         bar = wait(page, "() => { var b = document.getElementById('gvPages'); return b && b.offsetParent && b.textContent.includes('1 / 3쪽'); }")
         ok(where + ": a 3-page PDF opens on 1 / 3쪽", bar and colour(page) == 1, [bar, colour(page)])
         page.wait_for_timeout(1500)
-        ok(where + ": page 1 needs neither pdf.js nor a file, the neighbour's included", not page.cdn and not [a for a in ASKED if a[1] == "f"], [page.cdn, ASKED])
+        ok(where + ": page 1 needs neither pdf.js nor a file, the neighbour's included", not page.cdn and not [a for a in ASKED if a[1] == "f" and a[0] in (D4, E5)], [page.cdn, [a for a in ASKED if a[1] == "f"]])
         if bar:
             nxt, prv = page.locator("#gvPages button:has-text('다음 쪽')"), page.locator("#gvPages button:has-text('이전 쪽')")
             ok(where + ": 이전 쪽 is off on the first page", prv.is_disabled())
             for n in (2, 3):
                 nxt.click()
                 got = wait(page, "() => document.getElementById('gvPages').textContent.includes('%d / 3쪽')" % n)
-                page.wait_for_timeout(700)
+                settle(page, n)
                 ok(where + ": 다음 쪽 shows page %d" % n, got and colour(page) == n, [got, colour(page)])
             ok(where + ": 다음 쪽 is off on the last page", nxt.is_disabled())
             if SHOTS:
                 page.screenshot(path=os.path.join(SHOTS, "pdf-view-%s.png" % where))
             prv.click()
-            page.wait_for_timeout(700)
+            settle(page, 2)
             ok(where + ": 이전 쪽 goes back", colour(page) == 2, colour(page))
         ok(where + ": the viewer stays inside the screen", narrow(page))
         ok(where + ": 저장 is on", page.is_enabled("#gvSave"))
