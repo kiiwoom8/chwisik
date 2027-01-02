@@ -28,7 +28,7 @@ Goal: staff get an app icon on their phone that opens straight to the list, with
 - ~~Live import of today's 폐기~~ Done 2026-11-08 (on open + every 10 min). ~~Keep the session cookie between runs~~ Done 2026-11-10 (with every 1 min while open, trigger every 5 min). Next: confirm how BGF answers an expired session; if BGF ever offers push or a cheaper "anything new?" call, use it.
 - ~~저회전상품철수 import + 저회전 tab (취식 only)~~ Done 2026-11-09. ~~폐기 on 저회전 too~~ Done 2026-11-15. Next: confirm on the live site; maybe a 저회전 column in 월별 합계 (how much of 취식 came from 저회전).
 - **History filters**: by person, by product, by day.
-- ~~Faster start, a proper loading screen~~ Done 2026-11-16 (month answers kept in the cache, tab-shaped skeleton, progress bar, retry). Next, if it still feels slow: keep the previous month on the phone too; a nicer first screen in the app loader (`app/www/index.html`, needs a new APK). (2026-12-30: the loader now has a failure screen with 다시 시도 and the GS25 blue while loading.)
+- ~~Faster start, a proper loading screen~~ Done 2026-11-16 (month answers kept in the cache, tab-shaped skeleton, progress bar, retry). ~~Keep the previous month on the phone too~~ Done 2027-01-02 (the last 6 seen, and the 사진첩 pictures). Next, if it still feels slow: a nicer first screen in the app loader (`app/www/index.html`, needs a new APK). (2026-12-30: the loader now has a failure screen with 다시 시도 and the GS25 blue while loading.)
 - ~~사진첩: pictures per store (manuals, frying times), saved to a phone or PC~~ Done 2026-12-30.
 
 ## Phase 3 — Engineering

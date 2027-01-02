@@ -724,3 +724,28 @@ The owner's settled choices, and the mistakes already made and corrected. Don't 
 - Found in review and fixed before the push: the blur went away when the file was downloaded, not when it was on screen; the last picture stood under the next one's title; stepping back threw away a good mid size; a tall screenshot was unreadable at 1600 px.
 - Lesson (an agent's own mistake, caught before it was used): a profile with made-up data must use the cell types the importer writes. Date objects in the 폐기목록 date cells (real ones are text) made `formatDate` look like the cause.
 - Checked: `node tests/server.test.js` (514), `node vm/test.mjs` (164), `tests/gallery_drag_test.py` (51), the new `tests/gallery_view_test.py` (88; headless Chrome, 360 px touch and 1280 px mouse). Not verified: a real phone, the Android / iPhone apps. ChatGPT did not judge the pill's look.
+
+## 2027-01-02 — Kept on the phone: past months, the photo list and the pictures
+
+- **Why** (owner): "If possible cache system for data and photo of chwisik app to increase load speed".
+- **What was already there, and stays:** this month on the phone (drawn at once), months in the server's cache, photo links that stay the same for 12 h. The server was no longer the slow part: `/api/stats` over 19 h after yesterday's work: `getBoot` 78 ms on average (964 before; slowest 811), `getMonth` 33, `getPhotos` 21, `getPage` 5.
+- **The gaps, all on the phone side:** a past month showed the loading screen again after every restart; the photo list was asked before anything was drawn; the links change every 12 h, so the browser's cache missed and every thumbnail and 1.7–3.8 MB original came down again the next day; offline there were no past months and no photos.
+- **Changes** (details: docs/DEVNOTES.md → Page behavior → Kept on the phone): the last 6 past months in localStorage, last month fetched quietly after the start; the photo list in localStorage; the pictures in IndexedDB by photo id, at most 150 MB or a tenth of the browser's allowance, originals given up first; thumbnails load when they come near the screen. The kept copy is drawn first and a later check that brings nothing new redraws nothing. The installed page (`sw.js` v6) waits 0.4 s for the network before it opens from the stored copy, not 4 s. No server change.
+- **Decisions:** localStorage for the months, because it can be read before the first draw and the gate already wiped `chwisik.cache*`; IndexedDB for pictures, because it holds files and much more. Pictures are kept by id, never by link. 인수인계 (owner, 2026-12-15), 지분 and 관리 are still never kept on the phone.
+- **Old data:** a kept month is always checked by version; another name, 이름 기준으로 보기, a restore, 월 마감 다시 하기 and a refused or cleared password drop the kept months; the gate removes everything; a deleted picture goes with the next list; a full storage gives up the kept months before a name, a token or a new page is lost.
+- **Before → after** (page stub in headless Chrome at 360 px, 4G simulated at 170 ms / 9 Mbps, server answer 0.6 s, 8 photos, average of 2 runs, both pages measured side by side):
+
+  | | first visit | next day, new photo links | offline |
+  |---|---|---|---|
+  | this month's list, after the page is in | 685 → 774 ms | 57 → 51 ms | 68 → 68 ms |
+  | last month | 526 → 649 ms | 502 → 117 ms | never → 250 ms |
+  | 8 thumbnails | 1,244 → 1,261 ms | 1,193 → 143 ms | never → 259 ms |
+  | open a photo, readable | 591 → 484 ms | 443 → 246 ms | never → 340 ms |
+  | photo data downloaded | 1.5 → 1.5 MB | 1.5 MB → 0 | – |
+
+  A first visit gains nothing: nothing is kept yet, and its differences are within the spread between runs. Real pictures are larger than the stub's (originals 1.7–3.8 MB), so a real phone saves more data than this.
+- **Installed web page on a slow line:** opens from the stored copy after 0.4 s instead of 4 s (`tests/sw.test.js`).
+- Checked: `node tests/server.test.js` (514), `node vm/test.mjs` (164), `node tests/sw.test.js` (12), `tests/gallery_drag_test.py` (51), `tests/gallery_view_test.py` (88), the new `tests/cache_test.py` (16). Not verified: a real phone, the Android / iPhone apps, how much an iPhone really lets a web page keep.
+- **A page jump, older than this work:** tapping ‹ before the first answer (`getBoot`) arrived threw the worker back to this month when it did. Found by the new test; the month opened by hand now stays (`opened`).
+- Found in review and fixed before the push: a refused password of the name asked with opened the password sheet for a name picked meanwhile; a month asked before a name or view change could come back and be kept as the new one's; small writes (name, token) failed silently once kept months filled the storage; this month's kept copy outlived a name or view change.
+- An `android.yml` / `ios.yml` path rule now skips `sw.js` (the apps never use it). This push changes those two files, so it builds both apps once more.
