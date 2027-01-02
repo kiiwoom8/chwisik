@@ -5409,10 +5409,11 @@ body.gated { overflow: hidden; }
     if ((a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || document.querySelector(".sheet:not([hidden])")) return;
     e.preventDefault(); $("q").focus();
   });
+  var opened = "";   // the month opened by hand, while it is not this month: a first answer that comes late leaves it on screen
   /** Open month m. One already seen this session draws at once, then only asks whether it changed;
    *  fresh = a refresh: always ask, past the server's kept answer. Returns the load's promise. */
   function showMonth(m, fresh) {
-    S.month = m;
+    S.month = m; opened = m === curMonth() ? "" : m;
     var seen = MONTHS[m];
     if (!seen) { seen = keptMonth(m); if (seen && S.members.length) seen.members = S.members; }   // the names as of now, not as of then
     if (seen) { take(seen, true); window.scrollTo(0, 0); return load(!!fresh, fresh); }
@@ -5644,27 +5645,31 @@ body.gated { overflow: hidden; }
     S.failed = false;
     if (!S.ready) render();
     pend(1);
-    var name = S.me || carryMe, token = tok(name);
+    var name = S.me || carryMe, token = tok(name), gen = monthsGen;
     run("getBoot", name, token).then(function (res) {
       firstAppUpdate();
       pend(-1);
       if (seq !== bootSeq) return;
       bootTries = 0;
-      var init = res.init;
+      var init = res.init, mon = gen === monthsGen ? res.month : null;   // null: another name or view was picked meanwhile
+      var away = !!opened && S.month === opened, again = away || gen !== monthsGen;
       if (init.stores && init.stores.length) { S.stores = init.stores; lsSet(K_STORES, JSON.stringify(init.stores)); }
-      S.members = init.members; S.months = init.months; S.month = init.months[0]; S.live = init.live;
+      S.members = init.members; S.months = init.months; S.live = init.live;
+      if (!away) { S.month = init.months[0]; S.version = ""; }
       setAdmin(init.admin);
       SH_SEQ++; S.share = init.share || null;
-      S.version = "";
       setOnline(true); status("");
-      if (res.month) take(res.month, true);
-      if (!S.ready) { S.ready = true; render(); arrive(); }
+      if (!again && mon) take(mon, true);
+      else if (mon) { MONTHS[mon.month] = mon; saveCache(mon); }
+      if (again) render();
+      else if (!S.ready) { S.ready = true; render(); arrive(); }
       if (init.meOk === false) forgetMonths();
       var checked = memberOf(name);
       if (checked && checked.hasPw && tok(name) === token) {
         if (init.meOk === false) setTok(name, "");
         else if (token && lsGet(tokenKey(name)) === null) setTok(name, token);
       }
+      if (again) load(!S.ready);   // the month on screen: has it changed?
       afterBoot(init, name);
       if (started) return;
       started = true;
